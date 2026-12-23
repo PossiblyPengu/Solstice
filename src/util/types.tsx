@@ -25,3 +25,24 @@ export interface ClientSettings {
     exclusive: boolean;
 }
 
+// Which preset a stream uses; "auto" follows Moonlight's own settings
+export type StreamMode = "auto" | "handheld" | "docked";
+
+// The stream settings handed to Moonlight's CLI for one preset
+export interface StreamPreset {
+    resolution: string;
+    fps: number;
+    // Kbps, as Moonlight's --bitrate takes it
+    bitrate: number;
+    videoCodec: string;
+    hdr: boolean;
+}
+
+export interface StreamPresets {
+    mode: StreamMode;
+    presets: {
+        handheld: StreamPreset;
+        docked: StreamPreset;
+    };
+}
+

@@ -13,6 +13,26 @@ import {
 import backend from "../util/backend";
 import { ensureShortcuts, launchShortcut, onShortcutEnded } from "../util/steam";
 import { PcWebUiModal } from "./PcWebUiModal";
+import type { StreamMode, StreamPreset, StreamPresets } from "../util/types";
+
+const PRESET_OPTIONS = [
+  { data: "auto", label: "Automatic" },
+  { data: "handheld", label: "Handheld" },
+  { data: "docked", label: "Docked" },
+];
+
+const CODEC_OPTIONS = [
+  { data: "auto", label: "Auto" },
+  { data: "H.264", label: "H.264" },
+  { data: "HEVC", label: "HEVC" },
+  { data: "AV1", label: "AV1" },
+];
+
+const PRESET_LABELS: Record<StreamMode, string> = {
+  auto: "Auto",
+  handheld: "Handheld",
+  docked: "Docked",
+};
 
 // The client (PC -> Deck) side. Solstice keeps Moonlight's own UI for pairing
 // and browsing; this panel only saves the PC host, installs Moonlight, lists
@@ -22,6 +42,8 @@ export const ClientPanel: FC = () => {
   const [host, setHost] = useState<string>("");
   const [app, setApp] = useState<string>("Desktop");
   const [exclusive, setExclusive] = useState<boolean>(true);
+  const [presetMode, setPresetMode] = useState<StreamMode>("auto");
+  const [presets, setPresets] = useState<StreamPresets["presets"] | null>(null);
   const [moonlightInstalled, setMoonlightInstalled] = useState<boolean | null>(null);
   const [scriptPath, setScriptPath] = useState<string | null>(null);
   const [apps, setApps] = useState<string[] | null>(null);
@@ -33,15 +55,20 @@ export const ClientPanel: FC = () => {
 
   useEffect(() => {
     const initialize = async () => {
-      const [settings, installed, path] = await Promise.all([
+      const [settings, installed, path, quality] = await Promise.all([
         backend.getClientSettings(),
         backend.isMoonlightInstalled(),
         backend.getClientScriptPath(),
+        backend.getStreamPresets(),
       ]);
       if (settings) {
         setHost(settings.host);
         setApp(settings.app);
         setExclusive(settings.exclusive);
+      }
+      if (quality) {
+        setPresetMode(quality.mode);
+        setPresets(quality.presets);
       }
       setMoonlightInstalled(installed);
       setScriptPath(path);
@@ -57,6 +84,35 @@ export const ClientPanel: FC = () => {
       setMessage("Could not save the PC settings.");
     }
     return saved;
+  };
+
+  const choosePresetMode = async (mode: StreamMode) => {
+    setPresetMode(mode);
+    setMessage(null);
+    if (presets && !(await backend.setStreamPresets(mode, presets))) {
+      setMessage("Could not save the stream settings.");
+    }
+  };
+
+  // Both presets stay saved: editing one never touches the other, and the
+  // values apply the next time the stream starts.
+  const updatePreset = async (changes: Partial<StreamPreset>) => {
+    if (!presets || presetMode === "auto") {
+      return;
+    }
+    const preset = { ...presets[presetMode], ...changes };
+    const updated = presetMode === "handheld"
+      ? { ...presets, handheld: preset }
+      : { ...presets, docked: preset };
+    setPresets(updated);
+    if (!(await backend.setStreamPresets(presetMode, updated))) {
+      setMessage("Could not save the stream settings.");
+    }
+  };
+
+  const parseNumber = (text: string): number => {
+    const parsed = parseInt(text, 10);
+    return Number.isNaN(parsed) ? 0 : parsed;
   };
 
   const installMoonlight = async () => {
@@ -174,6 +230,16 @@ export const ClientPanel: FC = () => {
     : moonlightInstalled ? "Installed" : "Not installed";
   const canStream = !isLoading && moonlightInstalled === true && host.trim().length > 0 && !isBusy && !isInstalling;
   const pcUrl = host.trim() ? `https://${host.trim()}:47990` : null;
+  // "auto" keeps Moonlight's own stream settings, so there is nothing to edit
+  const activePreset: StreamPreset | null = presets
+    ? (presetMode === "handheld" ? presets.handheld : presetMode === "docked" ? presets.docked : null)
+    : null;
+  const presetSummary = activePreset
+    ? `${activePreset.resolution} · ${activePreset.fps} FPS · ${Math.round(activePreset.bitrate / 1000)} Mbps`
+      + ` · ${activePreset.videoCodec}${activePreset.hdr ? " · HDR" : ""}`
+    : "Whatever is saved in Moonlight's own settings.";
+  const streamLabel = `Stream ${app.trim() || "Desktop"} from PC · ${PRESET_LABELS[presetMode]}`
+    + (activePreset ? ` ${activePreset.resolution}` : "");
 
   return (
     <>
@@ -228,12 +294,64 @@ export const ClientPanel: FC = () => {
         }
       </PanelSection>
 
+      {moonlightInstalled && presets &&
+        <PanelSection title="Stream quality">
+          <PanelSectionRow>
+            <div style={{ display: "contents" }}>
+              <DropdownItem
+                label="Quality preset"
+                description={presetSummary}
+                menuLabel={PRESET_LABELS[presetMode]}
+                rgOptions={PRESET_OPTIONS}
+                selectedOption={presetMode}
+                onChange={(option) => choosePresetMode(option.data as StreamMode)}
+              />
+              {activePreset &&
+                <>
+                  <TextField
+                    label="Resolution"
+                    description="Width x height the PC renders at, for example 1280x800."
+                    value={activePreset.resolution}
+                    onChange={(event) => updatePreset({ resolution: event.target.value })}
+                  />
+                  <TextField
+                    label="FPS"
+                    value={String(activePreset.fps)}
+                    onChange={(event) => updatePreset({ fps: parseNumber(event.target.value) })}
+                  />
+                  <TextField
+                    label="Bitrate (Kbps)"
+                    description={`${Math.round(activePreset.bitrate / 1000)} Mbps`}
+                    value={String(activePreset.bitrate)}
+                    onChange={(event) => updatePreset({ bitrate: parseNumber(event.target.value) })}
+                  />
+                  <DropdownItem
+                    label="Video codec"
+                    description="HEVC is the usual pick on the Deck; AV1 needs a supported host GPU."
+                    menuLabel={activePreset.videoCodec}
+                    rgOptions={CODEC_OPTIONS}
+                    selectedOption={activePreset.videoCodec}
+                    onChange={(option) => updatePreset({ videoCodec: String(option.data) })}
+                  />
+                  <ToggleField
+                    label="HDR"
+                    description="Needs an HDR display and an HDR-capable host."
+                    checked={activePreset.hdr}
+                    onChange={(value: boolean) => updatePreset({ hdr: value })}
+                  />
+                </>
+              }
+            </div>
+          </PanelSectionRow>
+        </PanelSection>
+      }
+
       {moonlightInstalled &&
         <PanelSection title="Start streaming">
           <PanelSectionRow>
             <div style={{ display: "contents" }}>
               <ButtonItem layout="below" disabled={!canStream} onClick={() => streamFromPc()}>
-                {isBusy ? "Starting..." : `Stream ${app.trim() || "Desktop"} from PC`}
+                {isBusy ? "Starting..." : streamLabel}
               </ButtonItem>
               <ButtonItem layout="below" disabled={isBusy || !scriptPath} onClick={() => openMoonlight()}>
                 Open Moonlight (pair / browse)

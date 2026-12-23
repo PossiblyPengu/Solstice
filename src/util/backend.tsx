@@ -1,5 +1,5 @@
 import { call } from "@decky/api";
-import type { ClientSettings, PendingPairing, SunshineVersionInfo, WebUiInfo } from './types';
+import type { ClientSettings, PendingPairing, StreamMode, StreamPresets, SunshineVersionInfo, WebUiInfo } from './types';
 import { LOG_TAG } from "./constants";
 
 class Backend {
@@ -136,6 +136,22 @@ class Backend {
     public getClientScriptPath = async (): Promise<string | null> => {
         const result = await this.call<[], string>("get_client_script_path");
         return typeof result === "string" ? result : null;
+    }
+
+    public getStreamPresets = async (): Promise<StreamPresets | null> => {
+        return await this.call<[], StreamPresets>("get_stream_presets");
+    }
+
+    public setStreamPresets = async (
+        mode: StreamMode,
+        presets: StreamPresets["presets"]
+    ): Promise<boolean> => {
+        const result = await this.call<[mode: StreamMode, presets: StreamPresets["presets"]], boolean>(
+            "set_stream_presets",
+            mode,
+            presets
+        );
+        return result === true;
     }
 
     // Preserves the pre-@decky/api error contract: a failed backend call is

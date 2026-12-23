@@ -140,6 +140,31 @@ class Plugin:
 
     MOONLIGHT_APP_ID = "com.moonlight_stream.Moonlight"
 
+    # Stream quality presets. Moonlight's CLI flags override the stream
+    # settings saved in Moonlight's own UI, so the chosen preset is what
+    # decides resolution, frame rate, bitrate, codec and HDR for a stream
+    # started from Solstice. The "auto" mode sends no flags at all, and so
+    # follows Moonlight's own settings exactly.
+    STREAM_CODECS = {"auto": "auto", "h264": "H.264", "hevc": "HEVC", "av1": "AV1"}
+    STREAM_PRESET_DEFAULTS = {
+        # The Deck's own screen, at a bitrate that keeps 60 FPS fluid on Wi-Fi.
+        "handheld": {
+            "resolution": "1280x800",
+            "fps": 60,
+            "bitrate": 15000,
+            "videoCodec": "HEVC",
+            "hdr": False,
+        },
+        # A 1080p TV, with room for a higher bitrate.
+        "docked": {
+            "resolution": "1920x1080",
+            "fps": 60,
+            "bitrate": 30000,
+            "videoCodec": "HEVC",
+            "hdr": False,
+        },
+    }
+
     @staticmethod
     def _client_config_dir() -> Path:
         return Path(decky.DECKY_USER_HOME) / ".config" / "solstice"
@@ -285,24 +310,124 @@ class Plugin:
         self.settingManager.setSetting("clientExclusive", bool(exclusive))
         return await self._save_client_config(hostname, app)
 
-    async def _save_client_config(self, hostname, app):
+    async def get_stream_presets(self):
+        mode = self.settingManager.getSetting("clientPreset", "auto")
+        return {
+            "mode": mode if mode in self.STREAM_PRESET_DEFAULTS else "auto",
+            "presets": self._stored_presets(),
+        }
+
+    async def set_stream_presets(self, mode, presets):
+        """
+        Save the chosen preset and the presets themselves, and rewrite the
+        flags bin/stream.sh reads. Returns whether the flags were written.
+        """
+        mode = mode if mode in self.STREAM_PRESET_DEFAULTS else "auto"
+        stored = {
+            name: self._normalized_preset(
+                presets.get(name) if isinstance(presets, dict) else None, defaults
+            )
+            for name, defaults in self.STREAM_PRESET_DEFAULTS.items()
+        }
+        self.settingManager.setSetting("clientPreset", mode)
+        self.settingManager.setSetting("clientPresets", stored)
+        saved = await self._save_stream_flags(self._stream_flags(stored, mode))
+        if saved:
+            decky.logger.info(
+                f"Saved stream preset '{mode}'"
+                + (f" ({stored[mode]['resolution']}, {stored[mode]['fps']} FPS)"
+                   if mode in stored else "")
+            )
+        return saved
+
+    def _stored_presets(self):
+        stored = self.settingManager.getSetting("clientPresets", {})
+        if not isinstance(stored, dict):
+            stored = {}
+        return {
+            name: self._normalized_preset(stored.get(name), defaults)
+            for name, defaults in self.STREAM_PRESET_DEFAULTS.items()
+        }
+
+    @classmethod
+    def _normalized_preset(cls, values, defaults):
+        """
+        A preset's settings, keeping the defaults for anything unusable: the
+        panel saves on every keystroke, so half-typed values pass through.
+        """
+        values = values if isinstance(values, dict) else {}
+
+        resolution = str(values.get("resolution", defaults["resolution"])).strip().lower()
+        try:
+            width, height = (int(part) for part in resolution.split("x"))
+        except ValueError:
+            resolution = defaults["resolution"]
+        else:
+            if width <= 0 or height <= 0:
+                resolution = defaults["resolution"]
+
+        def number(key):
+            try:
+                value = int(values.get(key, defaults[key]))
+            except (TypeError, ValueError):
+                return defaults[key]
+            return value if value > 0 else defaults[key]
+
+        codec = cls.STREAM_CODECS.get(
+            str(values.get("videoCodec", defaults["videoCodec"])).strip().lower()
+        )
+        return {
+            "resolution": resolution,
+            "fps": number("fps"),
+            "bitrate": number("bitrate"),
+            "videoCodec": codec or defaults["videoCodec"],
+            "hdr": bool(values.get("hdr", defaults["hdr"])),
+        }
+
+    @staticmethod
+    def _stream_flags(presets, mode):
+        """
+        The Moonlight CLI arguments for a preset. bin/stream.sh reads them
+        from ~/.config/solstice/stream-flags, one per line; automatic mode
+        writes none, leaving Moonlight's own settings in charge.
+        """
+        if mode not in presets:
+            return []
+        preset = presets[mode]
+        return [
+            "--resolution", preset["resolution"],
+            "--fps", str(preset["fps"]),
+            "--bitrate", str(preset["bitrate"]),
+            "--video-codec", preset["videoCodec"],
+            "--hdr" if preset["hdr"] else "--no-hdr",
+        ]
+
+    async def _save_stream_flags(self, flags):
+        return await self._write_client_file("stream-flags", "".join(f + "\n" for f in flags))
+
+    async def _write_client_file(self, name, content):
+        """Write one of the small files bin/stream.sh reads, owned by the deck user."""
         try:
             config_dir = self._client_config_dir()
             config_dir.mkdir(parents=True, exist_ok=True)
             self._chown_to_deck(config_dir)
-            host_path = config_dir / "host"
-            app_path = config_dir / "app"
-            host_path.write_text(hostname + "\n", encoding="utf-8")
-            app_path.write_text(app + "\n", encoding="utf-8")
-            self._chown_to_deck(host_path)
-            self._chown_to_deck(app_path)
-            decky.logger.info(
-                f"Saved client config: host {'set' if hostname else 'empty'}, app '{app}'"
-            )
+            path = config_dir / name
+            path.write_text(content, encoding="utf-8")
+            self._chown_to_deck(path)
             return True
         except OSError as e:
-            decky.logger.error(f"Could not write the client config: {e}")
+            decky.logger.error(f"Could not write {name} in the client config: {e}")
             return False
+
+    async def _save_client_config(self, hostname, app):
+        if not await self._write_client_file("host", hostname + "\n"):
+            return False
+        if not await self._write_client_file("app", app + "\n"):
+            return False
+        decky.logger.info(
+            f"Saved client config: host {'set' if hostname else 'empty'}, app '{app}'"
+        )
+        return True
 
     async def stop_sunshine(self):
         decky.logger.info("Stopping sunshine...")

@@ -1,0 +1,69 @@
+{
+  "name": "solstice",
+  "productName": "Solstice",
+  "version": "0.1.0",
+  "description": "The Solstice client for Steam Deck: your PC's games, one click from the Deck.",
+  "main": "src/main/main.js",
+  "author": "PossiblyPengu",
+  "license": "GPL-3.0",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "check": "node --check src/main/main.js && node --check src/main/config.js && node --check src/main/engine.js && node --check src/main/host.js && node --check src/main/pairing.js && node --check src/main/wake.js && node --check src/main/docked.js && node --check src/main/stats.js && node --check src/main/steam.js && node --check src/main/diagnostics.js && node --check src/main/update.js && node --check scripts/set-release-version.js && node --check src/preload.js && node --check src/renderer/app.js && node --check src/renderer/overlay.js && node --check src/renderer/stats.js",
+    "test": "node test/config.test.js",
+    "test:host": "node test/host.test.js",
+    "test:pairing": "node test/pairing.test.js",
+    "test:wake": "node test/wake.test.js",
+    "test:docked": "node test/docked.test.js",
+    "test:stats": "node test/stats.test.js",
+    "test:steam": "node test/steam.test.js",
+    "dist:linux": "electron-builder --linux AppImage dir --publish never",
+    "dist:win": "electron-builder --win nsis --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "app.solstice.Solstice",
+    "productName": "Solstice",
+    "executableName": "solstice",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "PossiblyPengu",
+        "repo": "Solstice"
+      }
+    ],
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "host-engine",
+        "to": "host-engine"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": true
+    },
+    "linux": {
+      "target": ["AppImage", "dir"],
+      "category": "Game",
+      "executableName": "solstice",
+      "artifactName": "Solstice-${version}.${ext}"
+    },
+    "win": {
+      "target": ["nsis"],
+      "artifactName": "Solstice-Setup-${version}.${ext}"
+    }
+  }
+
+}

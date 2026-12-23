@@ -1,0 +1,585 @@
+'use strict';
+
+// The Windows host: it installs and supervises the bundled host engine, owns
+// the Web UI credentials, opens the firewall, and reports what the PC is doing.
+//
+// The engine is Sunshine, run as a normal user process (which is what makes
+// launching games work without a service account). It is given its own config
+// directory, so Solstice controls where the app list, credentials and log live
+// instead of guessing at an existing installation:
+//
+//   %LOCALAPPDATA%\Solstice\engine\   the engine itself
+//   %LOCALAPPDATA%\Solstice\config\   apps.json, sunshine_state.json, sunshine.log
+//
+// Nothing here runs on a machine that is not Windows: the client app uses the
+// same window, and the host screen stays hidden there.
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawn, spawnSync } = require('node:child_process');
+const { app } = require('electron');
+const pairingApi = require('./pairing');
+const diagnostics = require('./diagnostics');
+
+const ENGINE_EXE = 'sunshine.exe';
+const WEB_UI_PORT = 47990;
+const PORTS_TCP = ['47984', '47989', '48010'];
+const PORTS_UDP = ['47998', '47999', '48000', '48010'];
+const FIREWALL_RULE = 'Solstice Host';
+
+let engineProcess = null;
+let settings = null;
+
+function isSupported() {
+  return process.platform === 'win32';
+}
+
+function baseDir() {
+  // %LOCALAPPDATA%\Solstice: a machine-local home for the engine and its
+  // config, next to the app's own settings rather than in Program Files (which
+  // needs elevation to write).
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  return path.join(local, 'Solstice');
+}
+
+function paths() {
+  const root = baseDir();
+  const engine = path.join(root, 'engine');
+  const config = path.join(root, 'config');
+  return {
+    root,
+    engine,
+    config,
+    exe: path.join(engine, ENGINE_EXE),
+    configFile: path.join(config, 'sunshine.conf'),
+    apps: path.join(config, 'apps.json'),
+    state: path.join(config, 'sunshine_state.json'),
+    log: path.join(config, 'sunshine.log'),
+  };
+}
+
+function settingsFile() {
+  return path.join(app.getPath('userData'), 'solstice-host.json');
+}
+
+function getSettings() {
+  if (!settings) {
+    try {
+      settings = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+    } catch {
+      settings = {};
+    }
+  }
+  return settings;
+}
+
+function saveSettings() {
+  try {
+    fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+    fs.writeFileSync(settingsFile(), JSON.stringify(getSettings(), null, 2), 'utf8');
+    return true;
+  } catch (error) {
+    console.error('Solstice: could not save the host settings', error);
+    diagnostics.record('host', `Could not save the host settings: ${error.message}`);
+    return false;
+  }
+}
+
+// ---- The engine ---------------------------------------------------------
+
+// The engine ships inside the app: resources/host-engine once packaged, the
+// repo's host-engine folder while developing.
+function bundledRoot() {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'host-engine'),
+    path.join(app.getAppPath(), 'host-engine'),
+  ];
+  return candidates.find((candidate) => candidate && fs.existsSync(path.join(candidate, ENGINE_EXE))) || null;
+}
+
+function bundledVersion() {
+  const root = bundledRoot();
+  if (!root) {
+    return null;
+  }
+  try {
+    return fs.readFileSync(path.join(root, 'version.txt'), 'utf8').trim() || 'bundled';
+  } catch {
+    return 'bundled';
+  }
+}
+
+function installedVersion() {
+  try {
+    return fs.readFileSync(path.join(paths().engine, 'version.txt'), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function engineInstalled() {
+  return fs.existsSync(paths().exe);
+}
+
+// Copy the bundled engine into place, and copy it again whenever the app ships
+// a newer one: that is what keeps an installed host up to date.
+function ensureEngine() {
+  if (!isSupported()) {
+    return { ok: false, message: 'The host runs on Windows.' };
+  }
+  const source = bundledRoot();
+  if (!source) {
+    return { ok: false, message: 'This build does not include the host engine.' };
+  }
+  const wanted = bundledVersion();
+  if (engineInstalled() && installedVersion() === wanted) {
+    return { ok: true, version: wanted, updated: false };
+  }
+  try {
+    const target = paths();
+    fs.mkdirSync(target.engine, { recursive: true });
+    // Entry by entry: copying the folder itself would nest it inside the
+    // engine directory on the second install.
+    for (const entry of fs.readdirSync(source)) {
+      fs.cpSync(path.join(source, entry), path.join(target.engine, entry), {
+        recursive: true,
+        force: true,
+      });
+    }
+    fs.mkdirSync(target.config, { recursive: true });
+    // Sunshine keeps its own tray icon, which would sit next to ours; the
+    // setting is written once, before the engine ever runs.
+    ensureConfigLine('system_tray', 'disabled');
+    return { ok: true, version: wanted, updated: true };
+  } catch (error) {
+    console.error('Solstice: could not install the host engine', error);
+    diagnostics.record('host', `Could not install the host engine: ${error.message}`);
+    return { ok: false, message: error.message };
+  }
+}
+
+function ensureConfigLine(key, value) {
+  const file = paths().configFile;
+  let text = '';
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    text = '';
+  }
+  // The engine's config is one `key = value` per line; the key is rewritten
+  // rather than appended so a later run of the same app cannot duplicate it.
+  const lines = text.split(/\r?\n/).filter((line) => !line.trim().startsWith(`${key} =`));
+  const body = lines.filter((line) => line.trim().length > 0);
+  body.push(`${key} = ${value}`);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${body.join('\n')}\n`, 'utf8');
+  } catch (error) {
+    console.error('Solstice: could not write the engine config', error);
+    diagnostics.record('host', `Could not write the engine config: ${error.message}`);
+  }
+}
+
+function running() {
+  return engineProcess !== null;
+}
+
+function start() {
+  if (!isSupported()) {
+    return { ok: false, message: 'The host runs on Windows.' };
+  }
+  if (engineProcess) {
+    return { ok: true, message: 'Already running.' };
+  }
+  const installed = ensureEngine();
+  if (!installed.ok) {
+    return installed;
+  }
+  ensureConfigLine('system_tray', 'disabled');
+  try {
+    engineProcess = spawn(paths().exe, [paths().configFile], {
+      cwd: paths().engine,
+      windowsHide: true,
+      stdio: 'ignore',
+      detached: false,
+    });
+  } catch (error) {
+    return { ok: false, message: error.message };
+  }
+  engineProcess.on('error', () => { engineProcess = null; });
+  engineProcess.on('exit', () => { engineProcess = null; });
+  return { ok: true };
+}
+
+function stop() {
+  if (!engineProcess) {
+    return { ok: true };
+  }
+  const pid = engineProcess.pid;
+  engineProcess = null;
+  try {
+    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
+  } catch (error) {
+    return { ok: false, message: error.message };
+  }
+  return { ok: true };
+}
+
+// ---- Web UI credentials -------------------------------------------------
+
+function credentials() {
+  const stored = getSettings().credentials;
+  return stored && stored.username && stored.password ? stored : null;
+}
+
+// Sunshine's documented way to set the Web UI account, run before the engine
+// starts so first-run visitors never meet an empty login form.
+function createCredentials() {
+  if (!isSupported()) {
+    return { ok: false, message: 'The host runs on Windows.' };
+  }
+  if (!engineInstalled()) {
+    return { ok: false, message: 'The host engine is not installed yet.' };
+  }
+  const username = 'solstice';
+  const password = crypto.randomBytes(9).toString('base64url');
+  // The config path comes first, as it does when the engine starts, so the
+  // account is written into this installation's state file and not into a
+  // Sunshine folder the user may also have.
+  const result = spawnSync(paths().exe, [paths().configFile, '--creds', username, password], {
+    cwd: paths().engine,
+    windowsHide: true,
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) {
+    const detail = (result.stderr || '').trim().slice(-400);
+    console.error('Solstice: setting credentials failed', detail);
+    diagnostics.record('host', `Setting the Web UI credentials failed${detail ? `: ${detail}` : ''}`);
+    return { ok: false, message: 'Could not set the Web UI account. Set it from the Web UI itself.' };
+  }
+  getSettings().credentials = { username, password };
+  saveSettings();
+  return { ok: true, credentials: { username, password } };
+}
+
+// ---- Firewall -----------------------------------------------------------
+
+function firewallInstalled() {
+  if (!isSupported()) {
+    return false;
+  }
+  const result = spawnSync('netsh', ['advfirewall', 'firewall', 'show', 'rule', `name=${FIREWALL_RULE} (TCP)`], {
+    windowsHide: true,
+    encoding: 'utf8',
+  });
+  return result.status === 0 && (result.stdout || '').includes(`${FIREWALL_RULE} (TCP)`);
+}
+
+// The ports Sunshine needs, opened for the private network profile so the
+// Deck can reach the PC. Elevation is requested once, from the app, so the
+// rules stay correct when the engine is updated or reinstalled. The rules are
+// written by a temporary script, which avoids quoting a netsh command line
+// through PowerShell.
+function openFirewall() {
+  if (!isSupported()) {
+    return { ok: false, message: 'The host runs on Windows.' };
+  }
+  const script = [
+    `New-NetFirewallRule -DisplayName '${FIREWALL_RULE} (TCP)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${PORTS_TCP.join(',')} -Profile Private -ErrorAction Stop | Out-Null`,
+    `New-NetFirewallRule -DisplayName '${FIREWALL_RULE} (UDP)' -Direction Inbound -Action Allow -Protocol UDP -LocalPort ${PORTS_UDP.join(',')} -Profile Private -ErrorAction Stop | Out-Null`,
+  ].join('\n');
+
+  const file = path.join(app.getPath('userData'), 'firewall.ps1');
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${script}\n`, 'utf8');
+  } catch (error) {
+    return { ok: false, message: error.message };
+  }
+
+  const result = spawnSync('powershell', [
+    '-NoProfile', '-NonInteractive', '-Command',
+    `Start-Process -Verb RunAs -Wait -WindowStyle Hidden -FilePath powershell ` +
+      `-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${file}'`,
+  ], { windowsHide: true, encoding: 'utf8' });
+
+  if (result.status !== 0 || !firewallInstalled()) {
+    return { ok: false, message: 'Windows did not allow the firewall change. Allow the prompt when it appears.' };
+  }
+  return { ok: true };
+}
+
+// ---- What the host shows ------------------------------------------------
+
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+// apps.json is the engine's own list of what clients may launch.
+function appsOnOffer() {
+  const parsed = readJson(paths().apps);
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+  return parsed
+    .map((entry) => (entry && typeof entry.name === 'string' ? entry.name.trim() : ''))
+    .filter(Boolean);
+}
+
+// The engine keeps paired clients and the Web UI account in its state file.
+// Only the names are needed; the certificates stay where they are.
+function pairedClients() {
+  const parsed = readJson(paths().state);
+  if (!parsed || !parsed.devices) {
+    return [];
+  }
+  const devices = Array.isArray(parsed.devices)
+    ? parsed.devices
+    : Object.entries(parsed.devices).map(([uuid, value]) => ({
+      uuid,
+      ...(value && typeof value === 'object' ? value : {}),
+    }));
+  return devices
+    .filter((device) => device && typeof device === 'object')
+    .map((device) => ({
+      uuid: device.uuid || device.id || null,
+      name: device.name || device.uuid || 'Unknown device',
+    }));
+}
+
+// ---- Pairing ------------------------------------------------------------
+
+// A pairing request the engine is holding, waiting for the PIN the Deck shows.
+function pendingPairings() {
+  if (!isSupported() || !engineInstalled()) {
+    return Promise.resolve({ ok: false, message: 'The host is not running.', pending: [] });
+  }
+  return pairingApi.pending(credentials(), WEB_UI_PORT);
+}
+
+// The devices the user told Solstice to approve without asking again. They are
+// matched on the address the deck paired from, which is what the engine
+// reports for a pending request.
+function trustedDevices() {
+  const list = getSettings().trusted;
+  return Array.isArray(list)
+    ? list.filter((entry) => entry && typeof entry.address === 'string' && entry.address)
+      .map((entry) => ({ name: String(entry.name || entry.address), address: entry.address }))
+    : [];
+}
+
+function trustDevice(name, address) {
+  if (!address) {
+    return trustedDevices();
+  }
+  const list = trustedDevices().filter((entry) => entry.address !== address);
+  list.push({ name: name || address, address });
+  getSettings().trusted = list;
+  saveSettings();
+  return trustedDevices();
+}
+
+function untrustDevice(address) {
+  getSettings().trusted = trustedDevices().filter((entry) => entry.address !== address);
+  saveSettings();
+  return trustedDevices();
+}
+
+function isTrusted(address) {
+  return trustedDevices().some((entry) => entry.address === address);
+}
+
+// Approve a pending request with the PIN the Deck is showing. The address the
+// request came from is what a trusted device is remembered by, so it is read
+// before the request disappears with the approval.
+async function approvePairing({ pairingId, pin, name, trust }) {
+  const before = await pendingPairings();
+  const request = before.ok ? before.pending.find((entry) => entry.id === pairingId) : null;
+  const result = await pairingApi.approve(credentials(), WEB_UI_PORT, { pairingId, pin, name });
+  if (!result.ok) {
+    return result;
+  }
+  if (trust && request && request.address) {
+    trustDevice(name || request.name, request.address);
+  }
+  return { ok: true };
+}
+
+async function cancelPairing(pairingId) {
+  return pairingApi.cancel(credentials(), WEB_UI_PORT, pairingId);
+}
+
+// Unpair a device through the engine's own clients API. Only the uuid is
+// needed: the engine owns the certificate and the state file, so after this
+// the device is gone from the list and can pair again.
+async function unpairClient(uuid) {
+  if (!isSupported()) {
+    return { ok: false, message: 'The host runs on Windows.' };
+  }
+  if (!engineInstalled()) {
+    return { ok: false, message: 'The host engine is not installed yet.' };
+  }
+  const id = typeof uuid === 'string' ? uuid.trim() : '';
+  if (!id) {
+    return { ok: false, message: 'That device has no identity to remove.' };
+  }
+  const result = await pairingApi.unpair(credentials(), WEB_UI_PORT, id);
+  if (!result.ok) {
+    return { ok: false, message: result.message || 'Could not unpair the device.' };
+  }
+  return { ok: true };
+}
+
+// A request from a trusted device whose PIN the engine already knows can be
+// approved without anyone pressing anything; everything else waits for the
+// host to be told the PIN. The list is passed in, so reading it once is enough.
+async function autoApproveTrusted(pending) {
+  if (!isSupported()) {
+    return { approved: 0 };
+  }
+  let approved = 0;
+  for (const request of pending || []) {
+    if (!request.pin || !isTrusted(request.address)) {
+      continue;
+    }
+    const result = await pairingApi.approve(credentials(), WEB_UI_PORT, {
+      pairingId: request.id,
+      pin: request.pin,
+      name: request.name,
+    });
+    if (result.ok) {
+      approved += 1;
+    }
+  }
+  return { approved };
+}
+
+function streaming() {
+  let text = '';
+  try {
+    const file = paths().log;
+    const size = fs.statSync(file).size;
+    const start = Math.max(0, size - 200 * 1024);
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buffer = Buffer.alloc(size - start);
+      fs.readSync(fd, buffer, 0, buffer.length, start);
+      text = buffer.toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+  const connected = text.lastIndexOf('CLIENT CONNECTED');
+  if (connected === -1) {
+    return false;
+  }
+  const ended = Math.max(
+    text.lastIndexOf('CLIENT DISCONNECTED'),
+    text.lastIndexOf('Ping Timeout'),
+  );
+  return connected > ended;
+}
+
+function status() {
+  const supported = isSupported();
+  const bundled = supported ? bundledVersion() : null;
+  const installed = supported ? installedVersion() : null;
+  return {
+    supported,
+    installed: supported ? engineInstalled() : false,
+    version: installed,
+    // The engine that ships with this build, when it is not the one on disk:
+    // that is what the Update engine button installs.
+    updateAvailable: Boolean(supported && bundled && bundled !== installed),
+    running: running(),
+    streaming: running() && streaming(),
+    credentials: credentials(),
+    webUi: supported && engineInstalled()
+      ? { url: `https://localhost:${WEB_UI_PORT}`, address: localAddress() }
+      : null,
+    firewall: supported ? firewallInstalled() : false,
+    clients: supported ? pairedClients() : [],
+    apps: supported ? appsOnOffer() : [],
+    trusted: supported ? trustedDevices() : [],
+    startAtLogin: startAtLogin(),
+    enginePath: supported ? paths().exe : null,
+  };
+}
+
+function localAddress() {
+  const interfaces = os.networkInterfaces();
+  for (const entries of Object.values(interfaces)) {
+    for (const entry of entries || []) {
+      if (entry.family === 'IPv4' && !entry.internal) {
+        return entry.address;
+      }
+    }
+  }
+  return null;
+}
+
+// ---- Staying started ----------------------------------------------------
+
+function startAtLogin() {
+  if (!isSupported()) {
+    return false;
+  }
+  if (typeof getSettings().startAtLogin === 'boolean') {
+    return getSettings().startAtLogin;
+  }
+  return true;
+}
+
+function applyStartAtLogin(enabled) {
+  getSettings().startAtLogin = Boolean(enabled);
+  saveSettings();
+  if (isSupported()) {
+    try {
+      app.setLoginItemSettings({ openAtLogin: Boolean(enabled), openAsHidden: true });
+    } catch (error) {
+      console.error('Solstice: could not change the login item', error);
+      diagnostics.record('host', `Could not change the Windows login item: ${error.message}`);
+    }
+  }
+  return startAtLogin();
+}
+
+module.exports = {
+  isSupported,
+  paths,
+  status,
+  start,
+  stop,
+  running,
+  ensureEngine,
+  ensureConfigLine,
+  createCredentials,
+  credentials,
+  openFirewall,
+  firewallInstalled,
+  startAtLogin,
+  applyStartAtLogin,
+  // The reads that answer "what is happening on this PC", used by the panel
+  // and by the tests, which is why they are reachable on their own.
+  appsOnOffer,
+  pairedClients,
+  streaming,
+  // Pairing: the requests waiting for a PIN, and the devices trusted to skip
+  // the question next time.
+  pendingPairings,
+  approvePairing,
+  cancelPairing,
+  autoApproveTrusted,
+  unpairClient,
+  trustedDevices,
+  trustDevice,
+  untrustDevice,
+};

@@ -1,0 +1,169 @@
+name: App
+
+# Builds the standalone app for both platforms and, on every push to main,
+# publishes both builds as one GitHub release. The app updates itself from
+# those releases (electron-updater's GitHub provider), so every run makes a
+# new version from the workflow run number and attaches the update metadata
+# (latest.yml and latest-linux.yml) with the installers.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        working-directory: app
+        run: npm install --no-audit --no-fund
+
+      - name: Check syntax
+        working-directory: app
+        run: npm run check
+
+      - name: Test
+        working-directory: app
+        run: npm run test && npm run test:host && npm run test:pairing && npm run test:wake && npm run test:docked && npm run test:stats && npm run test:steam
+
+      - name: Set release version
+        id: version
+        working-directory: app
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: node scripts/set-release-version.js
+
+      - name: Build AppImage
+        working-directory: app
+        run: npm run dist:linux
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solstice-app-linux
+          path: |
+            app/dist/*.AppImage
+            app/dist/latest-linux.yml
+            app/dist/*.blockmap
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The host engine ships inside the installer, so installing Solstice is
+      # the only download a PC needs. The portable build is used rather than the
+      # .msi of its own: Solstice owns the engine's folder, config and updates.
+      - name: Fetch the host engine
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/LizardByte/Sunshine/releases/latest' -Headers @{ 'User-Agent' = 'solstice-build' }
+          $asset = $release.assets | Where-Object { $_.name -eq 'Sunshine-Windows-AMD64-lite.zip' } | Select-Object -First 1
+          if (-not $asset) { throw 'The host engine asset was not in the latest release.' }
+          $tmp = Join-Path $env:RUNNER_TEMP 'engine'
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $zip = Join-Path $tmp 'engine.zip'
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $tmp 'unpacked') -Force
+          $exe = Get-ChildItem -Path (Join-Path $tmp 'unpacked') -Filter 'sunshine.exe' -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'sunshine.exe was not in the engine archive.' }
+          New-Item -ItemType Directory -Force -Path 'app\host-engine' | Out-Null
+          Copy-Item -Path (Join-Path $exe.DirectoryName '*') -Destination 'app\host-engine' -Recurse -Force
+          Set-Content -Path 'app\host-engine\version.txt' -Value $release.tag_name -NoNewline
+          Write-Host "Bundled the host engine $($release.tag_name)"
+
+      - name: Install dependencies
+        working-directory: app
+        run: npm install --no-audit --no-fund
+
+      - name: Check syntax
+        working-directory: app
+        run: npm run check
+
+      - name: Test
+        working-directory: app
+        run: npm run test && npm run test:host && npm run test:pairing && npm run test:wake && npm run test:docked && npm run test:stats && npm run test:steam
+
+      - name: Set release version
+        id: version
+        working-directory: app
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: node scripts/set-release-version.js
+
+      - name: Build installer
+        working-directory: app
+        run: npm run dist:win
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solstice-app-windows
+          path: |
+            app/dist/*.exe
+            app/dist/latest.yml
+            app/dist/*.blockmap
+          if-no-files-found: error
+
+  release:
+    needs: [linux, windows]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.linux.outputs.version }}
+        run: |
+          if [ -z "$VERSION" ]; then
+            echo "No release version was computed."
+            exit 1
+          fi
+          for name in latest.yml latest-linux.yml; do
+            if ! find release -type f -name "$name" | grep -q .; then
+              echo "The release is missing $name."
+              exit 1
+            fi
+          done
+          mapfile -t FILES < <(find release -type f \( -name '*.AppImage' -o -name '*.exe' -o -name 'latest.yml' -o -name 'latest-linux.yml' -o -name '*.blockmap' \) | sort)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No release files were downloaded."
+            exit 1
+          fi
+          printf 'Uploading %s\n' "${FILES[@]}"
+          # A re-run of the same workflow run keeps its run number, so replace
+          # the release that run already published instead of failing.
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          fi
+          gh release create "v$VERSION" "${FILES[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Solstice $VERSION" \
+            --notes "Built automatically from ${GITHUB_SHA:0:7} on main." \
+            --latest

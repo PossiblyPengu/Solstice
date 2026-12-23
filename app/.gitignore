@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.AppImage
+
+# Filled by the Windows build: the engine the installer bundles, fetched from
+# Sunshine's releases rather than committed.
+host-engine/

@@ -1,0 +1,1023 @@
+'use strict';
+
+// The main process: one window that is the app, IPC for the renderer, and the
+// engine lifecycle. The renderer never touches Node or the filesystem; it asks
+// for state and calls actions, and everything the user sees comes from here.
+//
+// The same app is both ends of the setup. On a Windows PC it is the host; on
+// the Deck it is the client. Which side it shows follows the platform, with a
+// setting to switch when both would be useful.
+
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, globalShortcut, shell, clipboard } = require('electron');
+const config = require('./config');
+const diagnostics = require('./diagnostics');
+const engine = require('./engine');
+const docked = require('./docked');
+const host = require('./host');
+const wake = require('./wake');
+const stats = require('./stats');
+const steam = require('./steam');
+const update = require('./update');
+
+let window = null;
+let tray = null;
+let overlay = null;
+let statsWindow = null;
+let dockWatcher = null;
+// The preset in use before the Deck was docked, so undocking puts it back.
+let presetBeforeDock = null;
+const OVERLAY_SHORTCUT = 'Control+Shift+S';
+const STATS_SHORTCUT = 'Control+Shift+P';
+
+// The engine's stat block is read as its log arrives; the rest is the
+// measurement the card falls back to until the engine has reported.
+const statsReader = stats.createReader();
+engine.setLogListener((chunk) => statsReader.feed(chunk));
+update.setListener((info) => send('updates:changed', info));
+let statsTimer = null;
+let rxPrev = null;
+let rxPrevAt = 0;
+let measuredMbps = null;
+let measuredMs = null;
+
+function state() {
+  const stored = config.get();
+  const selected = config.selectedHost();
+  return {
+    engine: engine.describe(),
+    host: selected,
+    hosts: stored.hosts,
+    presetMode: stored.presetMode,
+    presets: stored.presets,
+    games: selected ? config.playedGames(selected.id) : [],
+    recent: selected ? config.recentGames(selected.id) : [],
+    pins: selected ? config.pinnedGames(selected.id) : [],
+    gamePresets: selected ? config.gamePresetsFor(selected.id) : {},
+    session: engine.session(),
+    role: role(),
+    hostStatus: host.isSupported() ? host.status() : null,
+    docked: docked.isDocked(),
+    overlayShortcut: OVERLAY_SHORTCUT,
+    overlayShortcutReady: overlayShortcutReady(),
+    statsShortcut: STATS_SHORTCUT,
+    statsShortcutReady,
+    statsOnStart: stored.statsOnStart === true,
+    update: update.snapshot(),
+  };
+}
+
+let shortcutReady = false;
+let statsShortcutReady = false;
+
+function overlayShortcutReady() {
+  return shortcutReady;
+}
+
+// "host" on a PC, "client" on the Deck, unless the user picked one.
+function role() {
+  const chosen = config.get().role;
+  if (chosen === 'host' || chosen === 'client') {
+    return chosen;
+  }
+  return host.isSupported() ? 'host' : 'client';
+}
+
+function send(channel, payload) {
+  if (window && !window.isDestroyed()) {
+    window.webContents.send(channel, payload);
+  }
+  if (overlay && !overlay.isDestroyed()) {
+    overlay.webContents.send(channel, payload);
+  }
+}
+
+// The overlay sits over a running stream: a small always-on-top card with the
+// session's controls, so ending the stream or quitting the game never needs
+// the app window to be found again.
+function createOverlay() {
+  if (overlay) {
+    return overlay;
+  }
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize;
+  overlay = new BrowserWindow({
+    width: 460,
+    height: 320,
+    x: Math.round((width - 460) / 2),
+    y: Math.round((height - 320) / 2),
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  overlay.setAlwaysOnTop(true, 'screen-saver');
+  overlay.loadFile(path.join(__dirname, '..', 'renderer', 'overlay.html'));
+  overlay.on('closed', () => { overlay = null; });
+  return overlay;
+}
+
+function showOverlay() {
+  const session = engine.session();
+  if (!session) {
+    return false;
+  }
+  const view = createOverlay();
+  view.show();
+  view.focus();
+  view.webContents.send('session:changed', session);
+  return true;
+}
+
+function hideOverlay() {
+  if (overlay && !overlay.isDestroyed()) {
+    overlay.hide();
+  }
+}
+
+// ---- the stats card -----------------------------------------------------
+
+// The card sits in the top-left corner of the stream, in a window of its
+// own: it is drawn over the engine's fullscreen window, not inside it. It is
+// shown without focus so the game keeps the controller and the keyboard
+// until the user clicks the card.
+function createStatsWindow() {
+  if (statsWindow && !statsWindow.isDestroyed()) {
+    return statsWindow;
+  }
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    || screen.getPrimaryDisplay();
+  const { x, y } = display.bounds;
+  statsWindow = new BrowserWindow({
+    width: 300,
+    height: 132,
+    x: x + 24,
+    y: y + 24,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    show: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  statsWindow.setAlwaysOnTop(true, 'screen-saver');
+  statsWindow.loadFile(path.join(__dirname, '..', 'renderer', 'stats.html'));
+  statsWindow.on('closed', () => {
+    statsWindow = null;
+    stopStatsMeasure();
+  });
+  return statsWindow;
+}
+
+function showStats() {
+  if (!engine.session()) {
+    return false;
+  }
+  const view = createStatsWindow();
+  view.showInactive();
+  // Over the fullscreen engine window the card has to be above it.
+  view.moveTop();
+  startStatsMeasure();
+  return true;
+}
+
+function hideStats() {
+  if (statsWindow && !statsWindow.isDestroyed()) {
+    statsWindow.hide();
+  }
+  stopStatsMeasure();
+}
+
+// The engine's own stat block is the card's source. Until one has arrived,
+// the card is fed by the edge of the stream (the bytes arriving on this
+// machine, and a handshake to the host's control port); the snapshot says
+// when the values are not from the engine.
+function startStatsMeasure() {
+  if (statsTimer) {
+    return;
+  }
+  measuredMbps = null;
+  measuredMs = null;
+  rxPrev = stats.readRxBytes();
+  rxPrevAt = Date.now();
+  statsTimer = setInterval(() => {
+    const session = engine.session();
+    if (!session) {
+      return;
+    }
+    const now = Date.now();
+    const rx = stats.readRxBytes();
+    if (rx !== null && rxPrev !== null && now > rxPrevAt) {
+      measuredMbps = Math.max(0, ((rx - rxPrev) * 8) / 1e6 / ((now - rxPrevAt) / 1000));
+    }
+    rxPrev = rx;
+    rxPrevAt = now;
+    stats.measureRtt(session.address).then((rtt) => {
+      if (rtt !== null) {
+        measuredMs = rtt;
+      }
+    }).catch(() => {});
+  }, 1000);
+  statsTimer.unref?.();
+}
+
+function stopStatsMeasure() {
+  if (statsTimer) {
+    clearInterval(statsTimer);
+    statsTimer = null;
+  }
+  rxPrev = null;
+  measuredMbps = null;
+  measuredMs = null;
+}
+
+function statSnapshot() {
+  const session = engine.session();
+  if (!session) {
+    return { active: false };
+  }
+  const reported = statsReader.snapshot();
+  const preset = session.preset || null;
+  const engineReported = reported.fps !== null || reported.mbps !== null
+    || reported.ms !== null || reported.loss !== null || reported.codec !== null;
+  return {
+    active: true,
+    app: session.app,
+    fps: reported.fps ?? (preset ? preset.fps : null),
+    mbps: reported.mbps ?? measuredMbps ?? (preset ? preset.bitrate / 1000 : null),
+    ms: reported.ms ?? measuredMs,
+    codec: reported.codec ?? (preset && preset.videoCodec !== 'auto' ? preset.videoCodec : null),
+    loss: reported.loss ?? null,
+    engine: engineReported,
+  };
+}
+
+// The overlay is reached with a hotkey while a stream covers the screen. The
+// registration can fail on a compositor that does not hand out global grabs;
+// the controls are then still in the app window, so state reports that rather
+// than pretending the hotkey exists.
+function registerOverlayShortcut() {
+  if (shortcutReady) {
+    return;
+  }
+  try {
+    shortcutReady = globalShortcut.register(OVERLAY_SHORTCUT, () => {
+      if (overlay && overlay.isVisible()) {
+        hideOverlay();
+      } else {
+        showOverlay();
+      }
+    });
+  } catch (error) {
+    console.error('Solstice: the overlay hotkey could not be registered', error);
+    diagnostics.record('hotkeys', `The overlay hotkey could not be registered: ${error.message}`);
+    shortcutReady = false;
+  }
+}
+
+// The stats card has its own hotkey while a stream runs: it opens the card
+// without the session overlay having to be opened first, and the card's close
+// button (or the hotkey again) closes it back to the stream. Registered on
+// the Deck only when the app starts as the client, like the overlay hotkey.
+function registerStatsShortcut() {
+  if (statsShortcutReady) {
+    return;
+  }
+  try {
+    statsShortcutReady = globalShortcut.register(STATS_SHORTCUT, () => {
+      if (!engine.session()) {
+        return;
+      }
+      if (statsWindow && !statsWindow.isDestroyed() && statsWindow.isVisible()) {
+        hideStats();
+      } else {
+        showStats();
+      }
+    });
+  } catch (error) {
+    console.error('Solstice: the stats hotkey could not be registered', error);
+    diagnostics.record('hotkeys', `The stats hotkey could not be registered: ${error.message}`);
+    statsShortcutReady = false;
+  }
+}
+
+function createWindow() {
+  window = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    fullscreen: true,
+    backgroundColor: '#0b1016',
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  window.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  window.once('ready-to-show', () => window.show());
+  window.on('closed', () => { window = null; });
+}
+
+function trayIcon() {
+  // A tray icon has to be a bitmap; the moon half of the app's mark, drawn
+  // here so no binary asset has to live in the repo.
+  const size = 32;
+  const buffer = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const dx = x - size / 2 + 0.5;
+      const dy = y - size / 2 + 0.5;
+      const inside = dx * dx + dy * dy <= 13 * 13;
+      const lit = inside && dx >= 0 ? 255 : 0;
+      const offset = (y * size + x) * 4;
+      buffer[offset] = 0xe6;
+      buffer[offset + 1] = 0xec;
+      buffer[offset + 2] = 0xf2;
+      buffer[offset + 3] = lit;
+    }
+  }
+  return nativeImage.createFromBuffer(buffer, { width: size, height: size });
+}
+
+// The host lives in the tray: it is the one place that shows the PC is up,
+// whether a session is running, and who is allowed in.
+function buildTray() {
+  if (tray || !host.isSupported()) {
+    return;
+  }
+  tray = new Tray(trayIcon());
+  tray.setToolTip('Solstice Host');
+  tray.on('click', () => {
+    if (window) {
+      window.show();
+      window.focus();
+    } else {
+      createWindow();
+    }
+  });
+  refreshTrayMenu();
+}
+
+function refreshTrayMenu() {
+  if (!tray) {
+    return;
+  }
+  const status = host.status();
+  const streaming = status.streaming ? 'Streaming now' : status.running ? 'Waiting for a Deck' : 'Host stopped';
+  tray.setToolTip(`Solstice Host · ${streaming}`);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: streaming, enabled: false },
+    { type: 'separator' },
+    {
+      label: status.running ? 'Stop host' : 'Start host',
+      click: () => {
+        if (host.running()) {
+          host.stop();
+        } else {
+          const started = host.start();
+          if (!started.ok) {
+            send('host:message', { kind: 'error', text: started.message });
+          }
+        }
+        refreshTrayMenu();
+        send('host:changed', host.status());
+      },
+    },
+    {
+      label: 'Show Solstice',
+      click: () => {
+        if (window) {
+          window.show();
+          window.focus();
+        } else {
+          createWindow();
+        }
+      },
+    },
+    {
+      label: 'Web UI',
+      enabled: Boolean(status.webUi),
+      click: () => {
+        if (status.webUi) {
+          shell.openExternal(status.webUi.url);
+        }
+      },
+    },
+    { type: 'separator' },
+    { label: 'Quit', click: () => app.quit() },
+  ]));
+}
+
+app.whenReady().then(() => {
+  // A host on a PC is installed to keep the PC reachable: start with Windows
+  // and bring the engine up before any window is opened.
+  if (host.isSupported() && role() === 'host' && host.startAtLogin()) {
+    host.applyStartAtLogin(true);
+  }
+  if (host.isSupported() && role() === 'host') {
+    buildTray();
+    const installed = host.ensureEngine();
+    if (installed.ok) {
+      if (!host.credentials()) {
+        host.createCredentials();
+      }
+      host.start();
+      refreshTrayMenu();
+    }
+  }
+
+  createWindow();
+
+  // Look for a newer release quietly once on launch; the update rows in
+  // Settings and on the host screen show the result and its buttons.
+  update.start();
+
+  // The app window owns the Deck's screen between sessions; while one runs it
+  // steps back, and comes forward again when the engine exits for any reason.
+  engine.setListener((session) => {
+    if (session) {
+      statsReader.reset();
+      if (config.get().statsOnStart) {
+        showStats();
+      }
+      if (window) {
+        window.minimize();
+      }
+    } else {
+      hideOverlay();
+      hideStats();
+      statsReader.reset();
+      presetBeforeDock = null;
+      if (window) {
+        window.restore();
+        window.focus();
+      }
+    }
+    send('session:changed', session);
+  });
+
+  // The overlay and the stats card are reached with hotkeys while a stream
+  // covers the screen.
+  if (role() === 'client') {
+    registerOverlayShortcut();
+    registerStatsShortcut();
+  }
+
+  // A docked Deck streams at the Docked preset and a handheld one at the
+  // Handheld preset, without the session being ended by hand. A game with a
+  // preset of its own keeps it, docked or not.
+  dockWatcher = docked.watch((isDocked) => {
+    const session = engine.session();
+    const sessionHost = session
+      ? config.hosts().find((entry) => entry.address === session.address)
+      : null;
+    const ownPreset = sessionHost ? config.gamePreset(sessionHost.id, session.app) : null;
+    if (!session || config.get().presetMode === 'auto' || ownPreset) {
+      presetBeforeDock = null;
+      send('session:dock', { docked: isDocked });
+      return;
+    }
+    const target = isDocked ? 'docked' : (presetBeforeDock || config.get().presetMode);
+    if (!isDocked) {
+      presetBeforeDock = null;
+    } else {
+      presetBeforeDock = config.get().presetMode;
+    }
+    send('session:dock', { docked: isDocked });
+    if (config.get().presetMode === target) {
+      return;
+    }
+    switchPreset(target, isDocked
+      ? 'The Deck was docked, so the stream switched to the Docked preset.'
+      : 'The Deck was undocked, so the stream went back to the preset it had.');
+  });
+
+  // Launched by a Steam library shortcut: open straight into that PC and
+  // game, as if it had been picked in the library.
+  const requested = requestedStream(process.argv.slice(1));
+  if (requested) {
+    const hostEntry = config.hostById(requested.hostId);
+    if (hostEntry) {
+      config.selectHost(hostEntry.id);
+      const started = startStream(hostEntry, requested.appName);
+      if (!started.ok && started.message) {
+        send('session:notice', { text: started.message });
+      }
+    }
+  }
+
+  app.on('activate', () => {
+    if (!window) {
+      createWindow();
+    }
+  });
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
+
+app.on('window-all-closed', () => {
+  engine.stop();
+  // On a PC the host keeps serving from the tray; on the Deck closing the
+  // window quits.
+  if (host.isSupported() && role() === 'host' && tray) {
+    return;
+  }
+  app.quit();
+});
+
+app.on('before-quit', () => {
+  engine.stop();
+  // A pairing left running would leave the engine waiting for a PIN nobody
+  // will send.
+  engine.cancelPairing();
+});
+
+// ---- What the panel asks for -------------------------------------------
+
+ipcMain.handle('state:get', () => state());
+
+ipcMain.handle('hosts:select', (_event, id) => {
+  config.selectHost(id);
+  return state();
+});
+
+ipcMain.handle('hosts:save', (_event, entry) => {
+  const saved = config.upsertHost(entry || {});
+  return saved.ok ? { ok: true, state: state() } : { ok: false, message: saved.message };
+});
+
+ipcMain.handle('hosts:input', (_event, id, input) => {
+  config.setHostInput(id, input || {});
+  return state();
+});
+
+// Fetch the official streaming engine when none was found on this machine.
+// The button only shows while the engine is missing, so a failed download can
+// simply be tried again.
+ipcMain.handle('engine:download', async () => {
+  const result = await engine.downloadEngine();
+  return { ...result, state: state() };
+});
+
+ipcMain.handle('hosts:remove', (_event, id) => {
+  const removed = steam.removeShortcutsForHost(id);
+  if (!removed.ok) {
+    console.error('Solstice: could not remove the PC’s Steam shortcuts', removed.message);
+    diagnostics.record('steam', `Could not remove the PC’s Steam shortcuts: ${removed.message}`);
+  }
+  config.removeHost(id);
+  return state();
+});
+
+ipcMain.handle('apps:refresh', async () => {
+  const selected = config.selectedHost();
+  if (!selected) {
+    return { ok: false, message: 'Add your PC first.' };
+  }
+  const listed = await engine.listApps(selected.address);
+  if (!listed.ok) {
+    return { ok: false, message: listed.message, state: state() };
+  }
+  config.setGames(selected.id, listed.apps);
+  if (!listed.apps.includes(selected.app)) {
+    config.rememberApp(selected.id, listed.apps[0]);
+  }
+  return { ok: true, state: state() };
+});
+
+ipcMain.handle('presets:set', (_event, mode, presets) => {
+  config.setPresets(mode, presets);
+  return state();
+});
+
+ipcMain.handle('presets:mode', (_event, mode) => {
+  config.setPresets(mode, config.get().presets);
+  return state();
+});
+
+// One game's own stream quality choice: Handheld, Docked or Automatic.
+// Starting that game then uses it instead of the global preset.
+ipcMain.handle('games:preset', (_event, appName, mode) => {
+  const selected = config.selectedHost();
+  if (selected && appName) {
+    config.setGamePreset(selected.id, appName, mode);
+  }
+  return state();
+});
+
+// Pin or unpin one game for the selected PC: a pinned game sits in the Pinned
+// row and sorts before the rest of the grid.
+ipcMain.handle('games:pin', (_event, appName, pinned) => {
+  const selected = config.selectedHost();
+  if (selected && appName) {
+    config.setPinned(selected.id, appName, pinned === true);
+  }
+  return state();
+});
+
+// The same start path for a game picked in the library and for a Steam
+// shortcut that launched the app with the PC and game on its command line.
+function startStream(selected, appName) {
+  if (!selected) {
+    return { ok: false, message: 'Add your PC first.' };
+  }
+  if (!appName) {
+    return { ok: false, message: 'Pick a game to stream.' };
+  }
+  const running = state().session;
+  if (running) {
+    return { ok: false, message: `Already streaming ${running.app}.`, state: state() };
+  }
+  config.rememberApp(selected.id, appName);
+  // A game with a choice of its own streams at that preset instead of the
+  // global one; games without a choice keep following the global preset.
+  const presetMode = config.gameModeFor(
+    config.get().presetMode,
+    config.gamePreset(selected.id, appName),
+  );
+  const started = engine.start(selected.address, appName, config.streamingPresetFor(selected.id, appName), {
+    performanceOverlay: config.get().statsOnStart,
+    input: selected.input,
+    presetMode,
+  });
+  if (started.ok) {
+    config.recordStreamed(selected.id, appName);
+  } else if (started.message) {
+    diagnostics.record('engine', `Starting ${appName} failed: ${started.message}`);
+  }
+  return { ...started, state: state() };
+}
+
+ipcMain.handle('stream:start', (_event, appName) => startStream(config.selectedHost(), appName));
+
+// A Steam shortcut launches this app with --solstice-host=<id> and the app
+// name (encoded so a name with spaces stays one argument). Those are the
+// shortcut's launch options, put there when Add to Steam made the shortcut.
+function requestedStream(argv) {
+  const hostArg = argv.find((arg) => arg.startsWith('--solstice-host='));
+  const appArg = argv.find((arg) => arg.startsWith('--solstice-app='));
+  if (!hostArg || !appArg) {
+    return null;
+  }
+  const hostId = hostArg.slice('--solstice-host='.length);
+  const encoded = appArg.slice('--solstice-app='.length);
+  let appName = '';
+  try {
+    appName = Buffer.from(encoded, 'base64url').toString('utf8');
+  } catch {
+    appName = '';
+  }
+  if (!hostId || !appName) {
+    return null;
+  }
+  return { hostId, appName };
+}
+
+// Add a tile to the Steam library: a shortcut that starts this app straight
+// into the selected PC and game. Adding the same game again updates its tile.
+ipcMain.handle('stream:add-steam', (_event, appName) => {
+  const selected = config.selectedHost();
+  if (!selected) {
+    return { ok: false, message: 'Add your PC first.', state: state() };
+  }
+  const added = steam.addGameToSteam({ hostId: selected.id, appName });
+  return { ...added, state: state() };
+});
+
+ipcMain.handle('stream:stop', () => {
+  engine.stop();
+  return state();
+});
+
+// ---- Controlling a running session -------------------------------------
+
+// End the stream here; the game on the PC keeps running, which is what makes a
+// quick "back to the library" different from quitting the game.
+ipcMain.handle('session:end', () => {
+  engine.stop();
+  return state();
+});
+
+// Ask the PC to close the running game, then end the stream: the session has
+// nothing left to show once the app is gone.
+ipcMain.handle('session:quit-game', async () => {
+  const selected = config.selectedHost();
+  const session = engine.session();
+  if (!selected || !session) {
+    return { ok: false, message: 'No stream is running.', state: state() };
+  }
+  const result = await engine.quitApp(selected.address);
+  if (!result.ok) {
+    return { ...result, state: state() };
+  }
+  engine.stop();
+  return { ok: true, state: state() };
+});
+
+// Switch presets inside a running session: the engine restarts with the new
+// flags while the host keeps the game, so the stream returns to the same game.
+async function switchPreset(mode, note) {
+  const selected = config.selectedHost();
+  const session = engine.session();
+  if (!selected || !session) {
+    return { ok: false, message: 'No stream is running.', state: state() };
+  }
+  config.setPresets(mode, config.get().presets);
+  const started = await engine.switchPreset(selected.address, session.app, config.streamingPreset(), mode);
+  if (started.ok) {
+    send('session:notice', { text: note || `Streaming at the ${mode === 'docked' ? 'Docked' : 'Handheld'} preset.` });
+  }
+  return { ...started, state: state() };
+}
+
+ipcMain.handle('session:preset', (_event, mode) => switchPreset(mode));
+
+ipcMain.handle('session:overlay', () => {
+  const session = engine.session();
+  if (!session) {
+    return { ok: false, message: 'No stream is running.' };
+  }
+  const shown = overlay && overlay.isVisible();
+  if (shown) {
+    hideOverlay();
+  } else {
+    showOverlay();
+  }
+  return { ok: true, visible: !shown, state: state() };
+});
+
+ipcMain.handle('session:hide-overlay', () => {
+  hideOverlay();
+  return state();
+});
+
+// ---- the stats card -----------------------------------------------------
+
+ipcMain.handle('stats:get', () => statSnapshot());
+
+ipcMain.handle('stats:open', () => {
+  const opened = showStats();
+  return { ok: opened, state: state() };
+});
+
+ipcMain.handle('stats:hide', () => {
+  hideStats();
+  return { ok: true };
+});
+
+ipcMain.handle('stats:on-start', (_event, enabled) => {
+  config.get().statsOnStart = Boolean(enabled);
+  config.save();
+  return state();
+});
+
+// ---- Diagnostics --------------------------------------------------------
+
+// What the Diagnostics screen shows: the engine in use (its label, path and
+// version), the saved PC and whether it answers, and the last errors the app
+// kept. The probe is the same short-timeout check the library uses.
+ipcMain.handle('diagnostics:get', async () => {
+  const selected = config.selectedHost();
+  const described = engine.describe();
+  const online = selected ? await engine.probe(selected.address) : null;
+  return {
+    engine: {
+      ...described,
+      version: described.available ? engine.version() : null,
+    },
+    host: selected
+      ? { name: selected.name, address: selected.address, online: online === true }
+      : null,
+    errors: diagnostics.list(),
+  };
+});
+
+ipcMain.handle('diagnostics:copy', (_event, text) => {
+  clipboard.writeText(String(text || ''));
+  return { ok: true };
+});
+
+// ---- App updates -------------------------------------------------------
+
+ipcMain.handle('updates:check', () => update.check());
+
+ipcMain.handle('updates:download', () => update.download());
+
+ipcMain.handle('updates:install', () => update.install());
+
+// ---- Pairing -----------------------------------------------------------
+
+// The Deck half: it picks the PIN, starts the engine's pairing, and shows that
+// PIN while the PC approves it.
+ipcMain.handle('pair:start', async () => {
+  const selected = config.selectedHost();
+  if (!selected) {
+    return { ok: false, message: 'Add your PC first.' };
+  }
+  const pin = String(crypto.randomInt(1000, 10000));
+  const started = engine.startPairing(selected.address, pin, async (result) => {
+    send('pair:result', { ...result, address: selected.address, pin });
+    if (result.ok) {
+      // The PIN was accepted, so the app list is now readable: refresh it so
+      // the library is ready when the dialog closes.
+      const listed = await engine.listApps(selected.address);
+      if (listed.ok) {
+        config.setGames(selected.id, listed.apps);
+        if (!listed.apps.includes(selected.app)) {
+          config.rememberApp(selected.id, listed.apps[0]);
+        }
+        send('pair:apps', { apps: listed.apps });
+      }
+    }
+  });
+  if (!started.ok) {
+    return { ...started, state: state() };
+  }
+  return { ok: true, pin, address: selected.address, state: state() };
+});
+
+ipcMain.handle('pair:cancel', () => {
+  const cancelled = engine.cancelPairing();
+  return { ...cancelled, state: state() };
+});
+
+ipcMain.handle('pair:state', () => engine.pairingState());
+
+// The PC half: what the engine is holding, and approving it with the PIN the
+// Deck is showing.
+ipcMain.handle('pair:pending', async () => {
+  const listed = await host.pendingPairings();
+  if (!listed.ok) {
+    return { ...listed, pending: [], state: state() };
+  }
+  if (!listed.pending.length) {
+    return { ok: true, pending: [], state: state() };
+  }
+  // A trusted device whose request already carries its PIN needs no one's
+  // help, so it is approved here and never shows up as a question.
+  const auto = await host.autoApproveTrusted(listed.pending);
+  if (auto.approved > 0) {
+    const after = await host.pendingPairings();
+    return {
+      ok: true,
+      pending: after.ok ? after.pending : [],
+      approved: auto.approved,
+      state: state(),
+    };
+  }
+  return { ok: true, pending: listed.pending, state: state() };
+});
+
+ipcMain.handle('pair:approve', async (_event, request) => {
+  const approved = await host.approvePairing(request || {});
+  return { ...approved, state: state() };
+});
+
+ipcMain.handle('pair:deny', async (_event, pairingId) => {
+  const denied = await host.cancelPairing(pairingId);
+  return { ...denied, state: state() };
+});
+
+ipcMain.handle('host:unpair-client', async (_event, uuid) => {
+  const unpaired = await host.unpairClient(uuid);
+  refreshTrayMenu();
+  return { ...unpaired, state: state() };
+});
+
+ipcMain.handle('trust:add', (_event, device) => {
+  host.trustDevice(device?.name, device?.address);
+  return state();
+});
+
+ipcMain.handle('trust:remove', (_event, address) => {
+  host.untrustDevice(address);
+  return state();
+});
+
+// ---- The PC side -------------------------------------------------------
+
+ipcMain.handle('host:status', () => (host.isSupported() ? host.status() : null));
+
+ipcMain.handle('role:set', (_event, role) => {
+  const next = role === 'host' || role === 'client' ? role : null;
+  config.get().role = next;
+  config.save();
+  if (role() === 'client') {
+    registerOverlayShortcut();
+    registerStatsShortcut();
+  }
+  if (next === 'host' && host.isSupported()) {
+    buildTray();
+    if (host.startAtLogin()) {
+      host.applyStartAtLogin(true);
+    }
+    const installed = host.ensureEngine();
+    if (installed.ok) {
+      if (!host.credentials()) {
+        host.createCredentials();
+      }
+      host.start();
+    }
+    refreshTrayMenu();
+  }
+  return state();
+});
+
+ipcMain.handle('host:start', () => {
+  const started = host.start();
+  refreshTrayMenu();
+  return { ...started, state: state() };
+});
+
+ipcMain.handle('host:stop', () => {
+  const stopped = host.stop();
+  refreshTrayMenu();
+  return { ...stopped, state: state() };
+});
+
+ipcMain.handle('host:install', () => {
+  const installed = host.ensureEngine();
+  refreshTrayMenu();
+  return { ...installed, state: state() };
+});
+
+ipcMain.handle('host:credentials', () => {
+  const made = host.createCredentials();
+  return { ...made, state: state() };
+});
+
+ipcMain.handle('host:firewall', () => {
+  const opened = host.openFirewall();
+  return { ...opened, state: state() };
+});
+
+ipcMain.handle('host:start-at-login', (_event, enabled) => {
+  host.applyStartAtLogin(enabled);
+  return state();
+});
+
+ipcMain.handle('host:open-web-ui', () => {
+  const status = host.status();
+  if (status.webUi) {
+    shell.openExternal(status.webUi.url);
+    return { ok: true };
+  }
+  return { ok: false, message: 'The host engine is not installed yet.' };
+});
+
+ipcMain.handle('host:probe', async (_event, address) => engine.probe(address));
+
+// ---- Waking the PC -----------------------------------------------------
+
+// Wake the saved PC and wait for it to answer. A machine that was asleep comes
+// back in seconds; one that was powered off, or has Wake-on-LAN switched off,
+// does not come back at all, and that is what the answer says.
+ipcMain.handle('host:wake', async () => {
+  const selected = config.selectedHost();
+  if (!selected) {
+    return { ok: false, message: 'Add your PC first.' };
+  }
+  if (!selected.mac) {
+    return {
+      ok: false,
+      message: 'Save this PC\'s MAC address in Settings first: without it there is nothing to wake.',
+    };
+  }
+  const result = await wake.wakeAndWait({
+    mac: selected.mac,
+    address: selected.address,
+    probe: engine.probe,
+  });
+  return { ...result, state: state() };
+});
+
+ipcMain.handle('window:quit', () => {
+  app.quit();
+  return true;
+});

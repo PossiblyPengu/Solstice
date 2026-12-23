@@ -1,13 +1,78 @@
 # Solstice
 
-One Decky Loader plugin for both ends of the Moonlight + Sunshine setup, made for the Steam Deck.
+One project for both ends of the Moonlight + Sunshine setup, made for the Steam Deck.
 
-- **Host** — run Sunshine on the Steam Deck and stream it to Moonlight on another device.
-- **Client** — stream from Sunshine on your PC to Moonlight on the Steam Deck.
+There are two parts:
 
-Solstice is a personal fork that combines the two halves of the setup behind one panel. It does not replace Moonlight or Sunshine: the host side drives the official Sunshine Flatpak, and the client side drives the official Moonlight Flatpak.
+- **The app** (`app/`) — one application, both ends of the setup. On a Windows PC it installs, runs and supervises the streaming host; on the Deck it lists the games your PC offers and starts a session when you pick one. This is what replaces the plugin's client side.
+- **The plugin** (the repository root) — the original Decky Loader plugin. Its host side still runs Sunshine on the Deck and streams it to other devices; its client side is superseded by the app.
 
-## What it does
+Solstice still does not reimplement the streaming: the app drives the official Moonlight engine and starts the session itself, so Moonlight's own UI is never in front of you, and it installs and drives the official Sunshine engine on the PC so a desktop never needs a second download.
+
+## The Deck app
+
+Install the AppImage from the [latest release](https://github.com/PossiblyPengu/Solstice/releases), then add it to Steam as a non-Steam game and launch it from Game Mode (that is what gives it the Deck's fullscreen session and the controller). Every push to main publishes a new release, and **App updates** in Settings checks the newest one, downloads it and restarts into it.
+
+- **Add PC** — the address of the PC running the stream host, saved with a name of your choosing
+- **Games** — the PC's app list, kept between launches; **Refresh** asks the PC again. Games are ordered with the most recently streamed first, and a small **Recently played** row sits above the grid from the app's own record of when each game was last streamed, so it needs nothing from the PC
+- **Pin games** — with a game selected, **Pin** in the stream bar saves it per PC: pinned games appear in a **Pinned** row above Recently played, sort before the rest of the grid and carry a small pin marker on their tile; **Unpin** returns the game to the recent-first order, and removing a PC removes its pins
+- **Stream** — starts a session with the chosen preset and steps the app window back; picking the same game twice streams it
+- **Handheld / Docked / Automatic** — the same two presets as the plugin (`1280x800` at 60 FPS, and `1080p` for a TV), passed to the engine as `--resolution`, `--fps`, `--bitrate`, `--video-codec` and `--hdr`
+- **Per-game preset** — each game keeps its own stream quality choice (Automatic, Handheld or Docked), shown on its tile and changed with the tile's preset button; starting that game uses its choice instead of the global preset, and games left on Automatic keep following the global preset and dock switching
+- **Input** — Settings → Input saves per PC how its controls are sent: gamepad type (`--gamepad`), swap A/B and X/Y (`--swap-gamepad-buttons`), capture system keys (`--capture-system-keys`) and absolute mouse (`--absolute-mouse`), passed on every stream so a controller that behaves wrongly in a game can be fixed without opening the engine's own UI
+- **Add to Steam** — every game tile's **Add to Steam** writes a Steam library shortcut named `Solstice: <game>` that launches the app straight into that PC and game; adding the same game again updates its existing shortcut instead of making a second tile, and removing a PC removes the shortcuts that pointed at it
+- **Download engine** — when no engine is found, Settings offers **Download engine**: it fetches the official Moonlight build for this platform (the x86_64 AppImage on Linux, the x64 portable ZIP on Windows) into the app's data folder, checks that `--version` runs, and uses that engine for sessions; the bundled binary, PATH lookup and Flatpak stay as fallbacks, and a failed download can be tried again
+- **Diagnostics** — Settings → **Open diagnostics** shows the streaming engine in use (its label, path and version), the saved PC and whether it answers, and the last errors the app kept this session (each with its time and source), with a **Copy report** button that copies the whole screen as text to share when a stream will not start or looks wrong
+- **App updates** — Settings → **App updates** (and the same section at the bottom of the Windows host screen) shows the installed version, checks the newest release, downloads it with progress and restarts into it; the check also runs quietly when the app opens. Releases come from the `App` workflow, which publishes one on every push to main with the update files (`latest.yml` and `latest-linux.yml`) attached, so the Linux build updates as an AppImage and the Windows build through its installer
+- **End stream**, or just quit the game: the app comes back when the engine exits
+
+The app finds the engine in this order: `SOLSTICE_ENGINE_BIN`, the engine Solstice downloaded into its data folder, a `bin/moonlight` shipped next to the app, `moonlight` on `PATH`, then the Moonlight Flatpak. Pairing a new PC still happens once in the engine's own window.
+
+## The Windows host
+
+The same app is both ends of the setup: on a Windows PC it starts as the host, on the Deck it starts as the client, and the chip in the top bar switches between them.
+
+Installing the Windows installer from the [latest release](https://github.com/PossiblyPengu/Solstice/releases) gives one app that:
+
+- **Brings the engine with it** — the host engine ships inside the installer, is copied to `%LOCALAPPDATA%\Solstice\engine` and updated whenever Solstice ships a newer one, so there is no second download and no separate Sunshine install
+- **Creates the Web UI account** on first install, with the engine's own `--creds`, and shows it in the window (use it once to pair a Deck)
+- **Opens the ports** on the private network profile for the Deck: TCP 47984, 47989, 48010 and UDP 47998–48000, 48010 (`Allow through firewall` asks Windows once)
+- **Starts with Windows** and brings the host up, so a Deck finds the PC without anyone opening a window
+- **Shows what the PC is doing**: whether a stream is running (read from the engine's own `CLIENT CONNECTED` / `CLIENT DISCONNECTED` lines), which Decks are paired, the games on offer from its app list, and the Web UI address
+- **Unpairs a Deck** — each device in the paired list has an **Unpair** button that removes it through the engine's own `/api/clients/unpair` with the Web UI account Solstice created; the device disappears from the list and can pair with the PC again
+- **Lives in the tray** while it hosts, with start/stop and the Web UI one click away
+
+## Waking the PC
+
+A PC that is asleep answers nothing, so the Deck can wake it:
+
+- **Status** — the library shows whether the saved PC answers, checked with a short timeout, with a **Refresh** button
+- **MAC address** — saved per PC in Settings (Network adapter → Physical address, or `getmac` on Windows)
+- **Wake PC** — sends a wake-on-LAN magic packet to the broadcast address and the PC's own subnet, then waits up to 90 seconds for it to answer
+- **Stream on a sleeping PC** — pressing Stream while the PC is off offers to wake it first and starts the game as soon as it answers, or says plainly that it did not come up (which usually means Wake-on-LAN is off in the BIOS or on the adapter)
+
+## While a stream is running
+
+The stream covers the screen, so its controls come to it:
+
+- **Overlay** — `Ctrl+Shift+S` opens a small card over the stream with **End stream**, **Quit game on PC** and the preset buttons. The hotkey is registered when the app starts as the client; if the compositor refuses it, the same controls are in the app window whenever it is brought back
+- **End stream** — ends the stream on the Deck and returns to the game list; the game on the PC keeps running
+- **Quit game on PC** — asks the PC's engine to close the running game (`moonlight quit <host>`, using the pairing it already has) and then ends the stream
+- **Switch preset** — changing between Handheld and Docked reconnects the stream with the new flags while the PC keeps the game running, so it comes back into the same game instead of starting it over
+- **Stats** — in the session overlay opens the stats card in the top-left corner of the stream: the engine's reported FPS, Mbps and latency (refreshed about once a second), with codec and packet loss on the quiet line, and a ✕ that closes it back to the stream. With **Stats card on every stream** on in Settings, streams start with the engine's `--performance-overlay` flag and the card opens by itself
+- **Docking** — a Deck that is docked streams at Docked and a handheld one at Handheld; undocking goes back to the preset that was in use before, and neither needs a click. This follows the global presets and only the games without a preset of their own: with **Automatic** the engine's own settings apply
+
+## Pairing
+
+Both ends pair each other, with no engine window and no browser tab:
+
+1. On the Deck, **Pair** (in Settings, or from an empty library) — the app chooses a four-digit PIN and shows it.
+2. On the PC, the request appears under **Pairing requests** with the Deck's name and address. Enter that PIN and press **Approve**, with **Trust** ticked to remember the device.
+3. Both apps say the pairing worked; the Deck then loads the PC's games by itself.
+
+A trusted device is approved without the question next time, matched by the address it paired from, and can be forgotten again under **Trusted devices**. Decks paired through Moonlight before this stay paired: pairing lives in the engines' own files, and Solstice only adds to it.
+
+## The plugin
 
 ### Host (Deck → other devices)
 
@@ -22,6 +87,7 @@ Carried over from [Decky Sunshine](https://github.com/s0t7x/decky-sunshine):
 
 - Installs Moonlight from Flathub if it is missing
 - Saves your PC's address and an app name (for example `Desktop`)
+- **Stream quality** — *Handheld* (1280x800, 60 FPS, tuned for the Deck), *Docked* (1080p for a TV) or *Automatic* presets for resolution, FPS, bitrate, video codec and HDR, passed to Moonlight's CLI when the stream starts
 - **Find apps on PC** — asks Moonlight for its app list and lets you pick one
 - **Stream** — launches Moonlight through Steam so the stream runs in Game Mode like a game in the library (`Solstice Stream`)
 - **Open Moonlight** — opens Moonlight's own UI for pairing and browsing (`Solstice Moonlight`)
@@ -53,10 +119,10 @@ After deploying, open the Quick Access Menu → Decky → **Solstice**.
 
 A Decky plugin cannot simply spawn a fullscreen game and have Gamescope show it reliably. Solstice adds two non-Steam shortcuts to your Steam library the first time they are needed:
 
-- **Solstice Stream** runs `/bin/bash` on `bin/stream.sh`, which reads the host and app saved by the plugin (`~/.config/solstice/host` and `~/.config/solstice/app`) and runs:
+- **Solstice Stream** runs `/bin/bash` on `bin/stream.sh`, which reads the host and app saved by the plugin (`~/.config/solstice/host` and `~/.config/solstice/app`), plus the stream quality flags of the chosen preset (`~/.config/solstice/stream-flags`), and runs:
 
   ```
-  flatpak run com.moonlight_stream.Moonlight --quit-after stream <host> <app>
+  flatpak run com.moonlight_stream.Moonlight --quit-after stream <host> <app> <quality flags>
   ```
 
 - **Solstice Moonlight** runs the same script with `gui`, opening Moonlight's normal UI for pairing.
@@ -65,9 +131,11 @@ Press **Stream** in Solstice and Steam launches the shortcut; you can also start
 
 ## Notes and limitations (v0.1)
 
-- Pairing, Moonlight settings (resolution, bitrate, codec) and HDR stay in Moonlight's own UI; Solstice does not override them.
+- Pairing and Moonlight's own UI stay Moonlight's: with **Automatic** selected, Solstice overrides nothing; a quality preset (Handheld or Docked) passes resolution, FPS, bitrate, codec and HDR to that stream only, leaving Moonlight's saved settings untouched.
 - The host panel is based on Decky Sunshine, so host features behave as they do there.
 - The client shortcut path is fixed at `/bin/bash` plus `bin/stream.sh`; if a launch fails after a manual Steam shortcut edit, launch **Stream** from Solstice again to repair it.
+- The stats card reads the engine's own stat block (the same block its performance overlay draws) from the engine's log. Where a build only writes that block as a session ends, the card fills in until then with the preset's FPS and codec and with bitrate and round-trip latency measured at the edge of the connection — the card's snapshot says whether the numbers came from the engine.
+- **Add to Steam** writes Steam's `shortcuts.vdf` directly, so Steam has to be closed when it runs: Steam rewrites that file from memory when it exits and would drop shortcuts added while it is open. Restart Steam afterwards to see the shortcut in the library.
 - Built for personal use on Steam Deck; the included GitHub Actions workflow checks the Python syntax and builds the plugin ZIP.
 
 ## Credits and licence
