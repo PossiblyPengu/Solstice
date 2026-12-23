@@ -1,8 +1,8 @@
 'use strict';
 
-// Talking to a PC the way the engine does, for the two things the engine only
-// does with a window of its own on the screen: pairing with a PC, and closing
-// the game that is open there.
+// Talking to a PC the way the engine does, for what the engine only does with
+// a window of its own on the screen: pairing with a PC, closing the game that
+// is open there, and fetching the pictures of its games.
 //
 // Pairing proves to both sides that the same PIN was typed on the PC as is
 // shown here, and leaves each with the other's certificate. The PIN never goes
@@ -16,7 +16,10 @@ const discover = require('./discover');
 
 const REQUEST_MS = 10000;
 const CLOSE_GAME_MS = 30000;
-const MAX_ANSWER = 256 * 1024;
+const MAX_ANSWER = 1024 * 1024;
+const MAX_PICTURE = 24 * 1024 * 1024;
+// How long a PC gets to sort out a Deck it knew already; see the end of pair().
+const SETTLE_MS = 8000;
 
 class Refused extends Error {}
 
@@ -52,31 +55,25 @@ function signatureOf(pem) {
   return der.subarray(signature.start + 1, signature.end);
 }
 
-// Ask the PC something and get its answer as text. With `trusted` it goes over
-// the encrypted port, where this machine shows its certificate and the PC has
-// to be the one that certificate belongs to.
-function ask({ address, port, path, query = {}, trusted = null, identity, timeoutMs = REQUEST_MS, signal }) {
+// Get something from the PC. With `trusted` it goes over the encrypted port,
+// where this machine shows its certificate and the PC has to be the one that
+// certificate belongs to.
+function get({ address, port, path, query = {}, trusted = null, identity, timeoutMs = REQUEST_MS, signal, limit = MAX_ANSWER }) {
   const search = new URLSearchParams(query);
   search.append('uuid', crypto.randomUUID().replaceAll('-', ''));
   const options = { host: address, port, path: `/${path}?${search}`, agent: false, signal };
   return new Promise((resolve, reject) => {
     const answered = (response) => {
-      let text = '';
-      response.setEncoding('utf8');
+      const chunks = [];
+      let size = 0;
       response.on('data', (chunk) => {
-        text += chunk;
-        if (text.length > MAX_ANSWER) {
+        chunks.push(chunk);
+        size += chunk.length;
+        if (size > limit) {
           request.destroy(new Error('The answer is too long'));
         }
       });
-      response.on('end', () => {
-        const code = Number(/<root\b[^>]*\bstatus_code="(\d+)"/.exec(text)?.[1]);
-        if (code === 200) {
-          resolve(text);
-        } else {
-          reject(new Refused(/<root\b[^>]*\bstatus_message="([^"]*)"/.exec(text)?.[1] || `HTTP ${code || response.statusCode}`));
-        }
-      });
+      response.on('end', () => resolve({ status: response.statusCode, body: Buffer.concat(chunks) }));
       response.on('error', reject);
     };
     const request = trusted
@@ -97,6 +94,17 @@ function ask({ address, port, path, query = {}, trusted = null, identity, timeou
   });
 }
 
+// Ask it something it answers with yes or no, and get the answer's text.
+async function ask(options) {
+  const { status, body } = await get(options);
+  const text = body.toString('utf8');
+  const code = Number(/<root\b[^>]*\bstatus_code="(\d+)"/.exec(text)?.[1]);
+  if (code === 200) {
+    return text;
+  }
+  throw new Refused(/<root\b[^>]*\bstatus_message="([^"]*)"/.exec(text)?.[1] || `HTTP ${code || status}`);
+}
+
 // ---- pairing ------------------------------------------------------------
 
 const PAIR_MESSAGES = {
@@ -105,6 +113,7 @@ const PAIR_MESSAGES = {
   expired: 'Nobody typed the PIN on the PC in time.',
   busy: 'The PC is still busy with an earlier request. Try again in a few minutes.',
   pin: 'The PIN typed on the PC was not the one shown here.',
+  twice: 'The PC knew this Deck already, and now turns it away. On the PC, unpair it under Devices, then pair again.',
   failed: 'The PC did not finish the pairing.',
 };
 
@@ -122,7 +131,7 @@ const refusal = (text) => {
  * Resolves to { ok, computer } with what the engine has to remember, or to
  * { ok: false, reason, message, detail }.
  */
-async function pair({ address, pin, identity, name = 'Steam Deck', port = discover.HOST_PORT, signal }) {
+async function pair({ address, pin, identity, name = 'Steam Deck', port = discover.HOST_PORT, signal, settleMs = SETTLE_MS }) {
   const failed = (reason, detail) => ({ ok: false, reason, message: PAIR_MESSAGES[reason], detail });
   const info = await discover.identify(address, { timeoutMs: 5000, port });
   if (!info) {
@@ -194,7 +203,15 @@ async function pair({ address, pin, identity, name = 'Steam Deck', port = discov
       clientpairingsecret: Buffer.concat([secret, crypto.sign('sha256', secret, identity.key)]).toString('hex'),
     }), 'the last step');
     // From here on the PC knows this machine: that has to hold where it counts.
-    accepted(await step({ phrase: 'pairchallenge' }, { port: info.securePort, trusted: certificate }), 'the encrypted port');
+    // A Sunshine that knew it before now has it twice, and then lets it in not
+    // at all. Solstice on the PC takes the older one off, a moment from now.
+    const settled = Date.now() + settleMs;
+    while (!await knows({ address, info, identity, certificate, signal })) {
+      if (Date.now() > settled || signal?.aborted) {
+        return failed('twice', 'paired, but turned away on the encrypted port');
+      }
+      await new Promise((done) => setTimeout(done, 400));
+    }
     return { ok: true, computer: { address, port, uid: info.uid, name: info.name, certificate } };
   } catch (error) {
     if (started && !signal?.aborted) {
@@ -205,6 +222,52 @@ async function pair({ address, pin, identity, name = 'Steam Deck', port = discov
     const reason = error instanceof Refused ? refusal(error.message) : started ? 'failed' : 'unreachable';
     return failed(reason, error.message);
   }
+}
+
+// Whether the PC lets this machine in: true, or false when it says no. A PC
+// that cannot be asked is an error.
+async function knows({ address, info, identity, certificate, signal }) {
+  try {
+    const answer = await ask({
+      address,
+      port: info.securePort,
+      path: 'pair',
+      query: { uniqueid: crypto.randomBytes(8).toString('hex'), phrase: 'pairchallenge' },
+      trusted: certificate,
+      identity,
+      signal,
+    });
+    return discover.xmlValue(answer, 'paired') === '1';
+  } catch (error) {
+    if (error instanceof Refused) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+// ---- the games ----------------------------------------------------------
+
+// What the PC offers: [{ id, name }]. A game's id changes with its picture.
+async function games({ address, info, identity, certificate }) {
+  const answer = await ask({ address, port: info.securePort, path: 'applist', trusted: certificate, identity });
+  return [...answer.matchAll(/<App>([\s\S]*?)<\/App>/g)]
+    .map(([, app]) => ({ id: Number(discover.xmlValue(app, 'ID')), name: discover.xmlValue(app, 'AppTitle').trim() }))
+    .filter((game) => Number.isSafeInteger(game.id) && game.id > 0 && game.name);
+}
+
+// A game's picture as the PC has it, or null when it has none to give.
+async function picture({ address, info, identity, certificate, id }) {
+  const { status, body } = await get({
+    address,
+    port: info.securePort,
+    path: 'appasset',
+    query: { appid: id, AssetType: 2, AssetIdx: 0 },
+    trusted: certificate,
+    identity,
+    limit: MAX_PICTURE,
+  });
+  return status === 200 && body.length ? body : null;
 }
 
 // ---- closing the game ---------------------------------------------------
@@ -232,4 +295,4 @@ async function closeGame({ address, info, identity, certificate, port = discover
     : { ok: true };
 }
 
-module.exports = { pair, closeGame, signatureOf };
+module.exports = { pair, knows, games, picture, closeGame, signatureOf };

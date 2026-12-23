@@ -77,6 +77,29 @@ assert.strictEqual(engineConfig.encode('\u0001a'), '"\\x1\\x61"');
   assert.strictEqual((await close({ identity: fakePc.identity() })).ok, false, 'the PC does not listen to just anybody');
   await pc.stop();
 
+  // ---- the games and their pictures ----
+
+  const known = { address: '127.0.0.1', info, identity: me, certificate: pc.own.certificate };
+  pc = await pcFor({ typed: '4821' });
+  const again = await pairWith(pc);
+  assert.strictEqual(await gamestream.knows({ ...known, info: { securePort: pc.securePort }, certificate: again.computer.certificate }), true);
+  const asked = { ...known, info: { securePort: pc.securePort }, certificate: again.computer.certificate };
+  pc.games = [{ id: 11, title: 'Tom &amp; Jo', picture: fakePc.png(600, 900) }, { id: 12, title: ' Bare ' }, { id: 0, title: 'No number' }];
+  assert.deepStrictEqual(await gamestream.games(asked), [{ id: 11, name: 'Tom & Jo' }, { id: 12, name: 'Bare' }]);
+  assert.deepStrictEqual(await gamestream.picture({ ...asked, id: 11 }), fakePc.png(600, 900));
+  assert.strictEqual(await gamestream.picture({ ...asked, id: 12 }), null);
+  assert.strictEqual(await gamestream.knows({ ...asked, identity: fakePc.identity() }), false);
+  await assert.rejects(gamestream.knows({ ...asked, certificate: me.certificate }), /Another PC/);
+
+  // A PC that has this Deck already then has it twice, and turns it away until
+  // the older one is taken off.
+  setTimeout(() => pc.paired.shift(), 900);
+  assert.strictEqual((await pairWith(pc)).ok, true);
+  const twice = await pairWith(pc, { settleMs: 300 });
+  assert.deepStrictEqual([twice.ok, twice.reason], [false, 'twice']);
+  assert.match(twice.message, /unpair it under Devices/);
+  await pc.stop();
+
   // ---- when it does not work out ----
 
   pc = await pcFor({ typed: '0000' });
@@ -246,6 +269,29 @@ esac
   assert.strictEqual(engine.pairingState(), null);
   assert.deepStrictEqual(called(), ['list look=', 'list look='], 'the engine is never asked to pair');
 
+  // Its pictures come from the PC, are kept, and go when no game has them.
+  const folder = path.join(home, 'art');
+  const file = (id) => path.join(folder, `${id}.png`);
+  pc.games = [
+    { id: 21, title: 'Hades', picture: fakePc.png(600, 900, 'one') },
+    { id: 22, title: 'Desktop', picture: fakePc.png(130, 180) },
+    { id: 23, title: 'Gone' },
+  ];
+  assert.deepStrictEqual(await engine.listArt(address, folder), { art: { Hades: file(21) }, ids: { Hades: 21, Desktop: 22, Gone: 23 } });
+  assert.deepStrictEqual(fs.readFileSync(file(21)), fakePc.png(600, 900, 'one'));
+  pc.asked.length = 0;
+  pc.games[0] = { id: 31, title: 'Hades', picture: fakePc.png(600, 900, 'two') };
+  assert.deepStrictEqual((await engine.listArt(address, folder)).art, { Hades: file(31) });
+  assert.deepStrictEqual(fs.readdirSync(folder).sort(), ['22.png', '31.png']);
+  assert.strictEqual(pc.asked.filter((what) => what.includes('appasset')).length, 2, 'only what is new is fetched');
+  assert.deepStrictEqual(called(), []);
+
+  // A Deck the PC knows is done at once, without anybody typing a PIN there.
+  pc.asked.length = 0;
+  assert.strictEqual((await pair(address)).ok, true);
+  assert.deepStrictEqual(called(), ['list look=']);
+  assert.ok(!pc.asked.some((what) => what.includes('getservercert')), pc.asked.join());
+
   // Closing the game goes past the engine too.
   pc.game = 7;
   assert.deepStrictEqual(await engine.quitApp(address), { ok: true });
@@ -264,6 +310,7 @@ esac
 
   // An engine that does not take the pairing gets to do the next one itself.
   fs.writeFileSync(path.join(home, 'deaf'), '');
+  pc.paired.length = 0;
   const deaf = await pair(address);
   assert.strictEqual(deaf.ok, false);
   assert.match(deaf.message, /window of its own/);

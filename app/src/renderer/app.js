@@ -689,6 +689,37 @@ const ACTIONS = {
     report(removed, `${name} is no longer on offer. The game itself is untouched.`);
   },
 
+  // ---- their covers ----
+
+  cover: ({ index, name }) => {
+    say(null);
+    openSheet({ kind: 'cover', index: Number(index), name, query: '', covers: [] });
+    return searchCovers();
+  },
+
+  'cover-search': () => searchCovers(),
+
+  'cover-use': ({ cover: key }) => {
+    view.sheet.using = key;
+    return changeCover((game) => window.solstice.useCover(game, key));
+  },
+
+  'cover-file': () => changeCover((game) => window.solstice.useCoverFile(game)),
+
+  'cover-clear': () => changeCover((game) => window.solstice.clearCover(game)),
+
+  'find-covers': () => during('find-covers', async () => {
+    const result = await window.solstice.findMissingCovers();
+    take(result.state);
+    if (!result.ok) {
+      say(result.message, 'error');
+      return;
+    }
+    const found = `${result.found || 'No'} cover${result.found === 1 ? '' : 's'} found.`;
+    const left = result.left ? ` Pick a game that is still without one to search for it yourself.` : ' Your Deck shows them the next time it opens or refreshes.';
+    say(`${found}${left}`, result.found ? 'ok' : 'info');
+  }),
+
   // ---- pairing, from the PC ----
 
   'pair-trust': ({ id }) => {
@@ -725,6 +756,37 @@ const ACTIONS = {
     render();
   },
 };
+
+// Look for covers for the game the sheet is about: by its own name, or by what
+// was typed instead.
+async function searchCovers() {
+  const open = view.sheet;
+  open.searching = true;
+  render();
+  const { index, name, query } = open;
+  const result = await window.solstice.searchCovers({ index, name }, query).finally(() => { open.searching = false; });
+  open.covers = result.covers;
+  open.message = result.ok
+    ? (result.covers.length ? null : 'No covers found. Try a shorter name, or the English one.')
+    : result.message;
+  render();
+}
+
+async function changeCover(change) {
+  const { index, name } = view.sheet;
+  const open = view.sheet;
+  await during('cover', async () => {
+    const result = await change({ index, name });
+    take(result.state);
+    if (result.canceled) {
+      return;
+    }
+    if (result.ok && view.sheet === open) {
+      view.sheet = null;
+    }
+    report(result, `The cover of ${name} was changed. Your Deck shows it the next time it opens or refreshes.`);
+  });
+}
 
 async function act(action, data = {}) {
   try {

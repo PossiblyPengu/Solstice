@@ -28,12 +28,22 @@ exports.identity = (name = 'NVIDIA GameStream Client') => {
   const text = run('x509', '-in', certificate, '-noout', '-text', '-certopt', 'no_pubkey,no_subject,no_extensions,no_validity,no_issuer,no_serial,no_version,no_header');
   const signature = Buffer.from([...text.matchAll(/^\s+((?:[0-9a-f]{2}:?)+)\s*$/gm)].map((match) => match[1].replaceAll(':', '')).join(''), 'hex');
   const made = {
+    cert: fs.readFileSync(certificate),
     certificate: fs.readFileSync(certificate, 'latin1'),
     key: fs.readFileSync(key, 'latin1'),
     signature,
   };
   fs.rmSync(folder, { recursive: true, force: true });
   return made;
+};
+
+// As much of a PNG as says what size it is.
+exports.png = (width, height, rest = '') => {
+  const header = Buffer.alloc(24);
+  header.write('\x89PNG\r\n\x1a\n\0\0\0\rIHDR', 'latin1');
+  header.writeUInt32BE(width, 16);
+  header.writeUInt32BE(height, 20);
+  return Buffer.concat([header, Buffer.from(rest)]);
 };
 
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest();
@@ -44,7 +54,7 @@ const sha256 = (data) => crypto.createHash('sha256').update(data).digest();
  */
 exports.start = async ({ address, port = 0, typed, uid = 'PC-1', name = 'Desk', game = 0, clientSignature }) => {
   const own = exports.identity('Sunshine Gamestream Host');
-  const pc = { own, uid, game, asked: [], paired: [], waiting: null, closes: true };
+  const pc = { own, uid, game, asked: [], paired: [], waiting: null, closes: true, games: [] };
   const sessions = new Map();
 
   const answer = (response, fields, code = 200, message = '') => {
@@ -62,13 +72,25 @@ exports.start = async ({ address, port = 0, typed, uid = 'PC-1', name = 'Desk', 
     pc.asked.push(`${secure ? 'https' : 'http'} ${url.pathname}${query.get('phrase') ? ` ${query.get('phrase')}` : ''}`);
     if (secure) {
       const shown = request.socket.getPeerCertificate().raw;
-      if (!pc.paired.some((client) => shown && new crypto.X509Certificate(client.certificate).raw.equals(shown))) {
+      // Sunshine up to 2026.914 only lets in who it has once.
+      if (pc.paired.filter((client) => shown && new crypto.X509Certificate(client.certificate).raw.equals(shown)).length !== 1) {
         answer(response, {}, 401, 'The client is not authorized. Certificate verification failed.');
         return;
       }
     }
     if (url.pathname === '/serverinfo') {
       answer(response, { hostname: name, uniqueid: uid, HttpsPort: pc.securePort, PairStatus: secure ? 1 : 0, currentgame: pc.game });
+      return;
+    }
+    if (url.pathname === '/applist' && secure) {
+      response.end(`<?xml version="1.0" encoding="utf-8"?>\n<root status_code="200">${pc.games.map(({ id, title }) => (
+        `<App><IsHdrSupported>0</IsHdrSupported><AppTitle>${title}</AppTitle><ID>${id}</ID></App>`)).join('')}</root>`);
+      return;
+    }
+    if (url.pathname === '/appasset' && secure) {
+      const asked = pc.games.find(({ id }) => id === Number(query.get('appid')));
+      response.statusCode = asked?.picture ? 200 : 404;
+      response.end(asked?.picture);
       return;
     }
     if (url.pathname === '/cancel' && secure) {

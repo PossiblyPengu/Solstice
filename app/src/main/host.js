@@ -26,6 +26,7 @@ const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { app, nativeImage } = require('electron');
+const covers = require('./covers');
 const games = require('./games');
 const pairingApi = require('./pairing');
 const diagnostics = require('./diagnostics');
@@ -381,10 +382,12 @@ function readJson(file) {
 }
 
 // apps.json is the engine's own list of what clients may launch: { env, apps }.
+// Its API names an entry by its place in it.
 function appEntries() {
   const parsed = readJson(paths().apps);
   return parsed && Array.isArray(parsed.apps)
-    ? parsed.apps.filter((entry) => entry && typeof entry.name === 'string' && entry.name.trim())
+    ? parsed.apps.map((entry, index) => ({ ...entry, index }))
+      .filter((entry) => typeof entry.name === 'string' && entry.name.trim())
     : [];
 }
 
@@ -406,6 +409,7 @@ function offers() {
   return appEntries().map((entry) => ({
     name: plainValue(entry.name).trim(),
     id: typeof entry['solstice-id'] === 'string' ? entry['solstice-id'] : null,
+    index: entry.index,
     art: coverUrl(entry),
   }));
 }
@@ -449,25 +453,61 @@ async function scanGames(options) {
   };
 }
 
-// The engine only sends PNG pictures, and Steam's are JPEG. A game whose
-// picture cannot be read is added without one.
-function saveCover(game) {
-  if (!game.cover) {
-    return null;
-  }
-  try {
-    const image = nativeImage.createFromPath(game.cover);
+// The engine only sends PNG pictures, and Steam's are JPEG. Each picture is a
+// file of its own, so one that changes is a new one for whoever shows it.
+const isPng = (data) => data.length > 24 && data.toString('latin1', 1, 4) === 'PNG';
+// More than any screen here shows, and it all has to go to the Deck.
+const COVER_HEIGHT = 1200;
+
+function saveCover(id, data) {
+  let png = data;
+  if (!isPng(data)) {
+    let image = nativeImage.createFromBuffer(data);
     if (image.isEmpty()) {
-      return null;
+      throw new Error('it cannot be read');
     }
-    const file = path.join(paths().covers, `${game.id.replace(/[^\w.-]+/g, '-')}.png`);
-    fs.mkdirSync(paths().covers, { recursive: true });
-    fs.writeFileSync(file, image.toPNG());
-    return file;
-  } catch (error) {
-    diagnostics.record('games', `Could not save the picture of ${game.name}: ${error.message}`);
-    return null;
+    if (image.getSize().height > COVER_HEIGHT) {
+      image = image.resize({ height: COVER_HEIGHT, quality: 'best' });
+    }
+    png = image.toPNG();
   }
+  const version = crypto.createHash('sha256').update(png).digest('hex').slice(0, 8);
+  const file = path.join(paths().covers, `${id.replace(/[^\w.-]+/g, '-')}-${version}.png`);
+  fs.mkdirSync(paths().covers, { recursive: true });
+  fs.writeFileSync(file, png);
+  return file;
+}
+
+// The picture for a game, saved, or null: the one its launcher has here, the
+// one its shop has, the one in the database of covers. A game is as good on
+// offer without one, so whatever goes wrong only leaves it out.
+async function findCover(game) {
+  const steam = /^steam:(\d+)$/.exec(game.id)?.[1];
+  const sources = [
+    () => steam && game.cover && fs.readFileSync(game.cover),
+    () => steam && covers.steamPicture(steam),
+    async () => {
+      const found = await covers.best(game);
+      return found && covers.picture(found);
+    },
+    // The Xbox app has no more than a logo.
+    () => !steam && game.cover && fs.readFileSync(game.cover),
+  ];
+  let trouble = null;
+  for (const source of sources) {
+    try {
+      const data = await source();
+      if (data) {
+        return saveCover(game.id, data);
+      }
+    } catch (error) {
+      trouble = trouble || error;
+    }
+  }
+  if (trouble) {
+    diagnostics.record('games', `Could not get a picture of ${game.name}: ${trouble.message}`);
+  }
+  return null;
 }
 
 // The engine reads its list of games when it starts and when it changes it
@@ -519,11 +559,12 @@ async function addGames(ids) {
   }
   const before = appEntries();
   const wanted = lastScan.filter((game) => Array.isArray(ids) && ids.includes(game.id) && !onOffer(game, before));
+  const pictures = await covers.each(wanted, findCover);
   let added = 0;
   for (const game of wanted) {
     // A Deck starts a game by its name, so two games cannot share one.
     const taken = appEntries().some((entry) => sameText(plainValue(entry.name).trim(), game.name));
-    const cover = saveCover(game);
+    const cover = pictures[wanted.indexOf(game)];
     const close = closeCommand(game.folder);
     const saved = await ask('/api/apps', 'POST', {
       index: -1,
@@ -542,6 +583,125 @@ async function addGames(ids) {
     added += 1;
   }
   return { ok: true, added };
+}
+
+// ---- Pictures ------------------------------------------------------------
+
+// A game as covers.js looks for it. One added by hand has no id of Solstice's,
+// but a command for Steam says as much.
+function coverGame(entry) {
+  const own = entry['solstice-id'];
+  const steam = /steam:\/\/(?:rungameid|run)\/(\d+)/i.exec([entry.cmd, entry.detached].flat().join(' '))?.[1];
+  const name = plainValue(entry.name).trim();
+  return {
+    id: typeof own === 'string' && own ? own : steam ? `steam:${steam}` : `own:${name}`,
+    name: name.replace(/ \((Steam|Epic Games|GOG|Ubisoft|Xbox)\)$/, ''),
+  };
+}
+
+// The entry the window means. The list can have changed since it was drawn.
+function entryOf(game) {
+  const entries = appEntries().filter((entry) => plainValue(entry.name).trim() === game?.name);
+  return entries.find((entry) => entry.index === game.index) || entries[0] || null;
+}
+
+const gone = (game) => ({ ok: false, message: `${game?.name || 'That game'} is no longer on offer.` });
+
+// Give a game on offer another picture, or none. Its file in Solstice's folder
+// goes when no other game shows it.
+async function setCover(game, file) {
+  if (running() && streaming()) {
+    return { ok: false, message: LIST_IN_USE };
+  }
+  const entry = entryOf(game);
+  if (!entry) {
+    return gone(game);
+  }
+  const { 'image-path': before, ...rest } = entry;
+  const saved = await ask('/api/apps', 'POST', { ...rest, ...(file ? { 'image-path': escapeValue(file) } : {}) });
+  if (!saved.ok) {
+    return { ok: false, message: saved.message };
+  }
+  const old = plainValue(before);
+  const used = appEntries().some((other) => plainValue(other['image-path']) === old);
+  if (old && !used && path.dirname(old) === paths().covers) {
+    fs.rmSync(old, { force: true });
+  }
+  return { ok: true };
+}
+
+// What the last search found, by key: only those can be picked.
+let lastCovers = new Map();
+
+async function searchCovers(game, query) {
+  const entry = entryOf(game);
+  if (!entry) {
+    return { ...gone(game), covers: [] };
+  }
+  const wanted = coverGame(entry);
+  const text = typeof query === 'string' && query.trim() ? query.trim().slice(0, 100) : wanted.name;
+  try {
+    const found = await covers.search(text);
+    const steam = /^steam:(\d+)$/.exec(wanted.id)?.[1];
+    const own = steam && text === wanted.name ? await covers.steamPicture(steam).catch(() => null) : null;
+    if (own) {
+      found.unshift({ key: 'steam', name: 'From Steam', year: null, data: own, thumb: `data:image/jpeg;base64,${own.toString('base64')}` });
+    }
+    lastCovers = new Map(found.map((cover) => [cover.key, cover]));
+    return { ok: true, query: text, covers: found.map(({ key, name, year, thumb }) => ({ key, name, year, thumb })) };
+  } catch (error) {
+    diagnostics.record('games', `Could not look for covers: ${error.message}`);
+    return { ok: false, query: text, covers: [], message: 'The covers could not be reached. Check that this PC is online.' };
+  }
+}
+
+// Save a picture for a game and show it from now on.
+async function giveCover(game, read) {
+  const entry = entryOf(game);
+  if (!entry) {
+    return gone(game);
+  }
+  let file;
+  try {
+    file = saveCover(coverGame(entry).id, await read());
+  } catch (error) {
+    diagnostics.record('games', `Could not save a picture of ${game.name}: ${error.message}`);
+    return { ok: false, message: `The picture could not be used: ${error.message}.` };
+  }
+  return setCover(game, file);
+}
+
+async function useCover(game, key) {
+  const cover = lastCovers.get(key);
+  return cover
+    ? giveCover(game, () => cover.data || covers.picture(cover))
+    : { ok: false, message: 'Search again: that cover is no longer listed.' };
+}
+
+const useCoverFile = (game, file) => giveCover(game, () => fs.readFileSync(file));
+
+// Look for a picture for every game that shows none.
+async function findMissingCovers() {
+  if (running() && streaming()) {
+    return { ok: false, message: LIST_IN_USE };
+  }
+  const bare = appEntries().filter((entry) => !coverUrl(entry));
+  const files = await covers.each(bare, (entry) => {
+    const game = coverGame(entry);
+    const scanned = lastScan.find(({ id }) => id === game.id);
+    return findCover({ ...game, cover: scanned?.cover });
+  });
+  let found = 0;
+  for (const [at, file] of files.entries()) {
+    if (file) {
+      const saved = await setCover({ index: bare[at].index, name: plainValue(bare[at].name).trim() }, file);
+      if (!saved.ok) {
+        return { ...saved, found };
+      }
+      found += 1;
+    }
+  }
+  return { ok: true, found, left: bare.length - found };
 }
 
 async function removeGame(id) {
@@ -621,6 +781,8 @@ function isTrusted(address) {
 // Approve a pending request with the PIN the Deck is showing. The address the
 // request came from is what a trusted device is remembered by, so it is read
 // before the request disappears with the approval.
+const dropDoubles = () => pairingApi.dropDoubles(credentials(), WEB_UI_PORT, readJson(paths().state)?.root?.named_devices || []);
+
 async function approvePairing({ pairingId, pin, name, trust }) {
   const before = await pendingPairings();
   const request = before.ok ? before.pending.find((entry) => entry.id === pairingId) : null;
@@ -631,6 +793,7 @@ async function approvePairing({ pairingId, pin, name, trust }) {
   if (trust && request && request.address) {
     trustDevice(name || request.name, request.address);
   }
+  await dropDoubles();
   return { ok: true };
 }
 
@@ -679,6 +842,9 @@ async function autoApproveTrusted(pending) {
     if (result.ok) {
       approved += 1;
     }
+  }
+  if (approved) {
+    await dropDoubles();
   }
   return { approved };
 }
@@ -809,6 +975,12 @@ module.exports = {
   scanGames,
   addGames,
   removeGame,
+  // Their pictures.
+  setCover,
+  searchCovers,
+  useCover,
+  useCoverFile,
+  findMissingCovers,
   // Pairing: the requests waiting for a PIN, and the devices trusted to skip
   // the question next time.
   pendingPairings,

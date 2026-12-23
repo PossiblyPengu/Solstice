@@ -552,21 +552,65 @@ function parseArt(output) {
   return { art, ids, missing };
 }
 
-// The pictures of a PC's games. The engine fetches the ones it does not have
-// while it lists them, so those are only there to be read the second time.
-async function listArt(address) {
-  let result = { art: {}, ids: {}, missing: [] };
-  for (let round = 0; round < 2; round += 1) {
-    const listed = await runEngine(['list', address, '--csv'], ART_TIMEOUT_MS);
-    if (!listed.ok || listed.code !== 0) {
-      break;
-    }
-    result = parseArt(listed.stdout);
-    if (!result.missing.length) {
-      break;
+// The pictures of a PC's games, kept in `folder`: { art: { name: file }, ids:
+// { name: number } }. The engine starts to fetch them when it lists the games,
+// but gives up on every one as soon as the list is written, so all it has is
+// what its own window once showed. They are fetched here instead.
+async function listArt(address, folder) {
+  const known = await acquainted(address);
+  return known ? fetchArt(known, folder) : engineArt(address);
+}
+
+// At a time, so that the PC is not swamped.
+const PICTURES_AT_ONCE = 4;
+
+async function fetchArt(known, folder) {
+  const games = await gamestream.games(known);
+  const fileOf = (game) => path.join(folder, `${game.id}.png`);
+  fs.mkdirSync(folder, { recursive: true });
+  // A game with another picture is another number: what no game has any more
+  // can go, and what is there is never out of date.
+  const current = new Set(games.map((game) => path.basename(fileOf(game))));
+  for (const name of fs.readdirSync(folder)) {
+    if (!current.has(name)) {
+      fs.rmSync(path.join(folder, name), { force: true });
     }
   }
-  return result;
+
+  const waiting = games.filter((game) => !fs.existsSync(fileOf(game)));
+  let failure = null;
+  await Promise.all(Array.from({ length: PICTURES_AT_ONCE }, async () => {
+    for (let game = waiting.shift(); game; game = waiting.shift()) {
+      try {
+        const picture = await gamestream.picture({ ...known, id: game.id });
+        if (picture) {
+          fs.writeFileSync(`${fileOf(game)}.part`, picture);
+          fs.renameSync(`${fileOf(game)}.part`, fileOf(game));
+        }
+      } catch (error) {
+        failure = failure || error;
+      }
+    }
+  }));
+  if (failure) {
+    diagnostics.record('engine', `Some game pictures could not be fetched: ${failure.message}`);
+  }
+
+  const art = {};
+  const ids = {};
+  for (const game of games) {
+    ids[game.name] ??= game.id;
+    if (realPicture(fileOf(game))) {
+      art[game.name] ??= fileOf(game);
+    }
+  }
+  return { art, ids };
+}
+
+// The ones the engine has, where the PC cannot be asked in its place.
+async function engineArt(address) {
+  const listed = await runEngine(['list', address, '--csv'], ART_TIMEOUT_MS);
+  return listed.ok && listed.code === 0 ? parseArt(listed.stdout) : { art: {}, ids: {}, missing: [] };
 }
 
 function streamArgs(address, appName, preset, options = {}) {
@@ -869,6 +913,15 @@ async function pairWith(attempt) {
     return pairInWindow(attempt);
   }
 
+  // A Deck the PC knows needs no PIN: what is missing then is only here.
+  const known = await acquainted(address);
+  if (known && await gamestream.knows(known).catch(() => false)) {
+    const listed = await listApps(address);
+    if (listed.ok) {
+      return { ok: true, listed };
+    }
+  }
+
   const paired = await gamestream.pair({ address, pin, identity, name: machineName(), signal: controller.signal });
   if (!paired.ok || controller.signal.aborted) {
     return paired;
@@ -968,19 +1021,26 @@ function session() {
     : null;
 }
 
-// Closing the game on the PC uses the pairing there is: no Web UI account is
-// needed on this side. The engine has a command for it, which opens a window,
-// so the PC is asked directly wherever the engine's settings can be read.
-async function quitApp(address) {
+// What it takes to ask a paired PC something in the engine's place, or null
+// where the engine's settings cannot be read or do not hold this PC.
+async function acquainted(address) {
   const found = wrapper();
   const file = found && engineConfig.file(found.kind);
   const identity = file && engineConfig.identity(file);
   const info = identity ? await discover.identify(address, { timeoutMs: 5000 }) : null;
   const certificate = info && engineConfig.computerCertificate(file, { address, uid: info.uid });
-  if (!certificate) {
+  return certificate ? { address, info, identity, certificate } : null;
+}
+
+// Closing the game on the PC uses the pairing there is: no Web UI account is
+// needed on this side. The engine has a command for it, which opens a window,
+// so the PC is asked directly wherever that is possible.
+async function quitApp(address) {
+  const known = await acquainted(address);
+  if (!known) {
     return quitInWindow(address);
   }
-  const closed = await gamestream.closeGame({ address, info, identity, certificate });
+  const closed = await gamestream.closeGame(known);
   if (!closed.ok) {
     console.error('Solstice: quitting the app on the PC failed', closed.detail);
     diagnostics.record('engine', `Quitting the game on the PC failed: ${closed.detail}`);

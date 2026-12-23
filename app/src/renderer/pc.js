@@ -99,26 +99,63 @@ function overviewScreen() {
 
 function offeredScreen() {
   const { apps } = view.data.hostStatus;
+  const bare = apps.filter((game) => !game.art).length;
+  const looking = view.busy === 'find-covers';
   return `
     <div class="scroller page">
       <div class="titleline">
         <div>
           <h1>Games on offer</h1>
-          <p class="quiet">What a paired Deck can start on this PC.</p>
+          <p class="quiet">What a paired Deck can start on this PC.${apps.length ? ' Pick one to change its cover.' : ''}</p>
         </div>
         ${button('Find games on this PC', 'scan-games', { kind: 'primary', first: true })}
       </div>
+      ${bare ? row(bare === 1 ? 'One game has no cover' : `${bare} games have no cover`, `Solstice can look ${bare === 1 ? 'it' : 'them'} up by name.`,
+        button(looking ? 'Looking…' : 'Find covers', 'find-covers', { off: looking })) : ''}
       <div class="shelf">
         ${apps.map((game) => `
           <div class="tile still" data-key="${escapeHtml(game.id || game.name)}">
-            ${cover(game.name, game.art)}
-            <span class="tilename">${escapeHtml(game.name)}</span>
+            <button class="tile" data-action="cover" data-index="${game.index}" data-name="${escapeHtml(game.name)}"
+              title="Change the cover of ${escapeHtml(game.name)}">
+              ${cover(game.name, game.art)}
+              <span class="tilename">${escapeHtml(game.name)}</span>
+            </button>
             ${game.id ? `<button class="remove" data-action="remove-game" data-id="${escapeHtml(game.id)}" data-name="${escapeHtml(game.name)}"
               title="Stop offering ${escapeHtml(game.name)}" aria-label="Stop offering ${escapeHtml(game.name)}">${icon('close')}</button>` : ''}
           </div>`).join('')}
       </div>
       ${apps.length ? '' : '<p class="quiet">Nothing yet.</p>'}
     </div>`;
+}
+
+// Sunshine's cover finder, for one game.
+function coverSheet(open) {
+  const game = view.data.hostStatus.apps.find(({ index, name }) => index === open.index && name === open.name);
+  const saving = view.busy === 'cover';
+  const results = open.searching
+    ? '<p class="quiet">Looking for covers…</p>'
+    : open.message
+      ? `<p class="quiet">${escapeHtml(open.message)}</p>`
+      : `
+      <div class="covers">
+        ${open.covers.map((found) => `
+          <button class="tile ${saving && open.using === found.key ? 'on' : ''}" data-key="${escapeHtml(found.key)}" data-action="cover-use"
+            data-cover="${escapeHtml(found.key)}"${saving ? ' disabled' : ''}>
+            ${cover(found.name, found.thumb)}
+            <span class="tilename" title="${escapeHtml(found.name)}">${escapeHtml(found.name)}</span>
+            <span class="tilehint">${found.year || ''}</span>
+          </button>`).join('')}
+      </div>`;
+  return sheetFrame(`A cover for ${open.name}`, `
+    <div class="own">
+      ${field('Search by name', 'query', open.query, open.name, true)}
+      ${button('Search', 'cover-search', { kind: 'primary', off: open.searching || saving })}
+    </div>
+    ${results}`,
+  `${button('Choose a file…', 'cover-file', { off: saving })}
+   ${game?.art ? button('Remove cover', 'cover-clear', { off: saving }) : ''}
+   <span class="spacer"></span>
+   ${button(saving ? 'Saving…' : 'Close', 'close-sheet', { off: saving })}`, 'wide');
 }
 
 function scanScreen() {

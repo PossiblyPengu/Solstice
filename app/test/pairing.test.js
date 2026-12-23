@@ -79,5 +79,26 @@ assert.strictEqual(
   assert.strictEqual(unpaired.ok, false);
   assert.ok(unpaired.message);
 
+  // Of a Deck that is there more than once only the newest stays.
+  const server = require('node:https').createServer(require('./fake-pc').identity(), (request, response) => {
+    let text = '';
+    request.on('data', (chunk) => { text += chunk; });
+    request.on('end', () => {
+      if (request.method === 'POST') {
+        dropped.push([request.url, JSON.parse(text).uuid]);
+      }
+      response.end('{"status":true,"csrf_token":"t"}');
+    });
+  });
+  const dropped = [];
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const devices = [
+    { uuid: 'a-1', cert: 'A\nA' }, { uuid: 'b-1', cert: 'B' }, { uuid: 'a-2', cert: 'A\r\nA\n' }, { uuid: 'c' }, null, { uuid: 'a-3', cert: 'AA' },
+  ];
+  assert.strictEqual(await pairing.dropDoubles({ username: 'u', password: 'p' }, server.address().port, devices), 2);
+  assert.deepStrictEqual(dropped, [['/api/clients/unpair', 'a-1'], ['/api/clients/unpair', 'a-2']]);
+  assert.strictEqual(await pairing.dropDoubles({ username: 'u', password: 'p' }, 1, devices.slice(0, 2)), 0);
+  server.close();
+
   console.log('pairing tests passed');
 })();

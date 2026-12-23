@@ -8,9 +8,10 @@
 // the Deck it is the client. Which side it shows follows the platform, with a
 // setting to switch when both would be useful.
 
+const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, globalShortcut, shell, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, globalShortcut, shell, clipboard, dialog } = require('electron');
 const config = require('./config');
 const diagnostics = require('./diagnostics');
 const discover = require('./discover');
@@ -622,8 +623,13 @@ ipcMain.handle('hosts:remove', (_event, id) => {
     diagnostics.record('steam', `Could not remove the PC’s Steam shortcuts: ${removed.message}`);
   }
   config.removeHost(id);
+  if (id) {
+    fs.rmSync(artFolder(id), { recursive: true, force: true });
+  }
   return state();
 });
+
+const artFolder = (id) => path.join(app.getPath('userData'), 'art', String(id).replace(/[^\w-]+/g, '-'));
 
 // Keep what a PC offers, then fetch the games' pictures behind the window's
 // back: the list is useful at once, and the pictures follow when they are in.
@@ -636,7 +642,7 @@ async function refreshApps(entry, known = null) {
   if (!listed.apps.includes(entry.app)) {
     config.rememberApp(entry.id, listed.apps[0]);
   }
-  engine.listArt(entry.address).then((listing) => {
+  engine.listArt(entry.address, artFolder(entry.id)).then((listing) => {
     config.setArt(entry.id, listing);
     send('games:art', { id: entry.id });
   }).catch((error) => diagnostics.record('engine', `Fetching the game pictures failed: ${error.message}`));
@@ -1042,6 +1048,27 @@ ipcMain.handle('host:scan-games', () => host.scanGames());
 ipcMain.handle('host:add-games', async (_event, ids) => ({ ...await host.addGames(ids), state: state() }));
 
 ipcMain.handle('host:remove-game', async (_event, id) => ({ ...await host.removeGame(id), state: state() }));
+
+// The pictures a Deck shows for them. The window names a game by its place in
+// the list and its name, and a picture by the key it was found under.
+ipcMain.handle('covers:search', (_event, game, query) => host.searchCovers(game, query));
+
+ipcMain.handle('covers:use', async (_event, game, key) => ({ ...await host.useCover(game, key), state: state() }));
+
+ipcMain.handle('covers:file', async (_event, game) => {
+  const chosen = await dialog.showOpenDialog(window, {
+    title: `A picture for ${game?.name}`,
+    properties: ['openFile'],
+    filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] }],
+  });
+  return chosen.canceled || !chosen.filePaths.length
+    ? { ok: true, canceled: true, state: state() }
+    : { ...await host.useCoverFile(game, chosen.filePaths[0]), state: state() };
+});
+
+ipcMain.handle('covers:clear', async (_event, game) => ({ ...await host.setCover(game, null), state: state() }));
+
+ipcMain.handle('covers:missing', async () => ({ ...await host.findMissingCovers(), state: state() }));
 
 ipcMain.handle('host:firewall', async () => {
   const opened = await host.openFirewall();

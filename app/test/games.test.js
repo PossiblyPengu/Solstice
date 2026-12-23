@@ -20,10 +20,33 @@ Module._resolveFilename = function (request, ...rest) {
 };
 // Stands in for Electron's picture reader: a file that says "bad" is no picture.
 require('./electron-stub.js').nativeImage = {
-  createFromPath: (file) => {
-    const text = fs.readFileSync(file, 'utf8');
-    return { isEmpty: () => text === 'bad', toPNG: () => Buffer.from(`png of ${text}`) };
+  createFromBuffer: (data) => {
+    const text = data.toString('utf8');
+    return {
+      isEmpty: () => text === 'bad',
+      getSize: () => ({ width: 600, height: text === 'huge' ? 9000 : 900 }),
+      resize: ({ height }) => ({ toPNG: () => Buffer.from(`png of ${text} at ${height}`) }),
+      toPNG: () => Buffer.from(`png of ${text}`),
+    };
   },
+};
+// And for the database of covers, once the PC is online: one game, and one that
+// Steam has a picture for.
+let online = false;
+globalThis.fetch = async (url) => {
+  if (!online) {
+    throw new TypeError('fetch failed');
+  }
+  const answers = {
+    '/buckets/ox.json': '{"7":{"name":"Oxenfree"},"8":{"name":"Oxenfree II"}}',
+    '/games/7.json': '{"cover":{"url":"//images.igdb.com/igdb/image/upload/t_thumb/ox1.jpg"},"release_dates":[{"y":2016}]}',
+    '/games/8.json': '{"cover":{"url":"//images.igdb.com/igdb/image/upload/t_thumb/ox2.jpg"}}',
+    '/apps/413150/library_600x900.jpg': 'stardew from steam',
+    '/t_cover_big_2x/ox1.png': 'oxenfree',
+    '/t_cover_big_2x/ox2.png': 'oxenfree two',
+  };
+  const found = Object.keys(answers).find((end) => url.endsWith(end));
+  return found ? new Response(answers[found]) : new Response('', { status: 404 });
 };
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'solstice-games-'));
@@ -132,7 +155,9 @@ const query = async () => ({
   } : {});
   assert.deepStrictEqual(await host.addGames(['steam:1145360', 'nothing:1']), { ok: true, added: 1 });
   let list = JSON.parse(fs.readFileSync(apps, 'utf8'));
-  const cover = path.join(host.paths().covers, 'steam-1145360.png');
+  const cover = list.apps[1]['image-path'];
+  assert.strictEqual(path.dirname(cover), host.paths().covers);
+  assert.match(path.basename(cover), /^steam-1145360-[0-9a-f]{8}\.png$/);
   assert.deepStrictEqual(list, {
     env: {},
     apps: [
@@ -179,6 +204,55 @@ const query = async () => ({
     'Desktop', 'Forza', 'Hades', 'Hades (Epic Games)', 'My Knight', 'Oxenfree', 'Stardew Valley', 'Witcher $3',
   ]);
 
+  // ---- their covers ----
+
+  const all = () => JSON.parse(fs.readFileSync(apps, 'utf8')).apps;
+  const shown = (name) => {
+    const file = all().find((app) => app.name === name)['image-path'];
+    return file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  };
+  const without = all();
+  assert.deepStrictEqual(await host.findMissingCovers(), { ok: true, found: 1, left: 6 }, 'offline there is only what Steam keeps here');
+  assert.match(shown('My Knight'), /^png of /, 'also for a game added by hand');
+  assert.strictEqual((await host.searchCovers({ name: 'Oxenfree' })).ok, false);
+
+  online = true;
+  assert.deepStrictEqual(await host.findMissingCovers(), { ok: true, found: 2, left: 4 });
+  assert.strictEqual(shown('Stardew Valley'), 'png of stardew from steam');
+  assert.strictEqual(shown('Oxenfree'), 'png of oxenfree');
+  assert.strictEqual(shown('Hades'), 'png of hades', 'one that is there stays');
+  for (const app of all()) {
+    const { 'image-path': _picture, ...rest } = app;
+    const { 'image-path': _before, ...then } = without.find(({ name }) => name === app.name);
+    assert.deepStrictEqual(rest, then, 'nothing else about a game changes');
+  }
+
+  const game = { name: 'Oxenfree', index: 99 };
+  const search = await host.searchCovers(game);
+  assert.deepStrictEqual(search.covers.map(({ key, name, year }) => [key, name, year]), [['igdb-7', 'Oxenfree', 2016], ['igdb-8', 'Oxenfree II', null]]);
+  assert.ok(search.covers.every((found) => !('url' in found)));
+  assert.strictEqual((await host.useCover(game, 'igdb-1')).ok, false, 'only what the search found');
+  const first = all().find((app) => app.name === 'Oxenfree')['image-path'];
+  assert.deepStrictEqual(await host.useCover(game, 'igdb-8'), { ok: true });
+  assert.strictEqual(shown('Oxenfree'), 'png of oxenfree two');
+  assert.strictEqual(fs.existsSync(first), false, 'the one before is cleared away');
+  assert.deepStrictEqual((await host.searchCovers({ name: 'Stardew Valley' })).covers.map(({ key }) => key), ['steam']);
+
+  // One of the user's own, which is only read.
+  const mine = write(path.join(root, 'huge.jpg'), 'huge');
+  assert.deepStrictEqual(await host.useCoverFile(game, mine), { ok: true });
+  assert.strictEqual(shown('Oxenfree'), 'png of huge at 1200');
+  assert.match((await host.useCoverFile(game, write(path.join(root, 'bad.jpg'), 'bad'))).message, /cannot be read/);
+  assert.strictEqual(shown('Oxenfree'), 'png of huge at 1200');
+  assert.ok(fs.existsSync(mine));
+  assert.deepStrictEqual(await host.setCover(game, null), { ok: true });
+  assert.strictEqual('image-path' in all().find((app) => app.name === 'Oxenfree'), false);
+  // The engine's own pictures are not Solstice's to delete.
+  const own = write(path.join(host.paths().engine, 'assets', 'desktop.png'), 'desktop');
+  assert.deepStrictEqual(await host.setCover({ name: 'Desktop' }, null), { ok: true });
+  assert.ok(fs.existsSync(own));
+  assert.match((await host.setCover({ name: 'Nobody' }, null)).message, /no longer on offer/);
+
   // ---- closing a game that its launcher started ----
 
   const command = host.closeCommand('D:\\Games\\Hades $2\\');
@@ -222,6 +296,8 @@ const query = async () => ({
   fs.writeFileSync(host.paths().log, 'Info: CLIENT CONNECTED\n', 'utf8');
   assert.match((await host.addGames(['gog:1'])).message, /streaming/);
   assert.match((await host.removeGame('steam:1145360')).message, /streaming/);
+  assert.match((await host.setCover({ name: 'Hades' }, null)).message, /streaming/);
+  assert.match((await host.findMissingCovers()).message, /streaming/);
   assert.strictEqual(fakeEngine.asked.length, asked);
   fs.rmSync(host.paths().log);
 

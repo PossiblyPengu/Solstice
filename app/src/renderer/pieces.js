@@ -101,10 +101,10 @@ function pick(label, field, data = {}) {
 
 // ---- the sheet -------------------------------------------------------------------
 
-function sheetFrame(title, content, actions) {
+function sheetFrame(title, content, actions, kind = '') {
   return `
     <div class="scrim" data-action="close-sheet">
-      <div class="sheet" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
+      <div class="sheet ${kind}" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
         <h2>${escapeHtml(title)}</h2>
         <div class="sheetbody">${content}</div>
         ${actions ? `<div class="actions end">${actions}</div>` : ''}
@@ -152,6 +152,9 @@ function sheet() {
       <p>If it is asleep, Solstice can wake it and start ${escapeHtml(open.app)} as soon as it answers. A PC that was shut down can take a minute.</p>`,
     `${button('Cancel', 'close-sheet')}${button(view.busy === 'wake' ? 'Waking…' : 'Wake and stream', 'wake-stream',
       { kind: 'primary', first: true, off: view.busy === 'wake' })}`);
+  }
+  if (open.kind === 'cover') {
+    return coverSheet(open);
   }
   if (open.kind === 'confirm') {
     return sheetFrame(open.title, `<p>${escapeHtml(open.text)}</p>`,

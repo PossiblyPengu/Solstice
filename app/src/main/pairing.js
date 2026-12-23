@@ -161,4 +161,17 @@ function unpair(credentials, port, uuid) {
   }).then((result) => ({ ok: result.ok, message: result.message, error: result.error }));
 }
 
-module.exports = { request, authHeader, parsePairings, pending, approve, cancel, unpair };
+// A Deck that pairs again is added again by Sunshine up to 2026.914, which then
+// turns it away because it is there twice. The newest of each stays. `devices`
+// is the list in the engine's state file, in the order they were paired.
+async function dropDoubles(credentials, port, devices) {
+  const plain = (certificate) => String(certificate || '').replace(/\s+/g, '');
+  const newest = new Map(devices.filter((device) => device?.cert).map((device) => [plain(device.cert), device]));
+  const older = devices.filter((device) => device?.cert && device.uuid && newest.get(plain(device.cert)) !== device);
+  for (const device of older) {
+    await unpair(credentials, port, device.uuid);
+  }
+  return older.length;
+}
+
+module.exports = { dropDoubles, request, authHeader, parsePairings, pending, approve, cancel, unpair };

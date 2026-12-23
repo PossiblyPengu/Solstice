@@ -374,6 +374,30 @@ button.small {
   color: #2b0d05;
 }
 
+/* A game on offer: all of it opens its covers, but for the button that takes it
+   off the list. */
+.still > .tile {
+  display: block;
+  width: 100%;
+}
+
+.covers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.6rem, 1fr));
+  align-items: start;
+  gap: 1.1rem 1rem;
+  padding: 1.1rem 0.2rem 0.4rem;
+}
+
+/* The end of a name is what tells one edition from another. */
+.covers .tilename {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-height: 1.25;
+  white-space: normal;
+}
+
 /* ---- the library ---- */
 
 .library,
@@ -900,6 +924,29 @@ input::placeholder {
   border-radius: 1.25rem;
   background: var(--dusk);
   cursor: default;
+}
+
+.sheet.wide {
+  width: min(56rem, 94vw);
+  height: min(44rem, 90vh);
+}
+
+.sheet.wide .sheetbody {
+  flex: 1;
+  padding-top: 0;
+}
+
+.sheet.wide .sheetbody > .quiet {
+  margin-top: 1.1rem;
+}
+
+.sheet.wide .own {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  margin: 0;
+  padding: 0.4rem 0 0.6rem;
+  background: var(--dusk);
 }
 
 .sheet h2 {

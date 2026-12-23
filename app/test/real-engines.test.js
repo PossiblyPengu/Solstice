@@ -31,7 +31,9 @@ Module._resolveFilename = function (request, ...rest) {
 };
 const discover = require('../src/main/discover');
 const engine = require('../src/main/engine');
+const engineConfig = require('../src/main/engine-config');
 const host = require('../src/main/pairing');
+const fakePc = require('./fake-pc');
 const diagnostics = require('../src/main/diagnostics');
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -68,6 +70,8 @@ async function watching(work) {
 }
 
 (async () => {
+  const picture = path.join(root, 'clock.png');
+  fs.writeFileSync(picture, fakePc.png(600, 900));
   const conf = path.join(root, 'sunshine', 'sunshine.conf');
   fs.mkdirSync(path.dirname(conf), { recursive: true });
   fs.writeFileSync(conf, [
@@ -82,7 +86,7 @@ async function watching(work) {
     `cert = ${path.join(root, 'sunshine', 'cert.pem')}`,
     '',
   ].join('\n'));
-  fs.writeFileSync(path.join(root, 'sunshine', 'apps.json'), JSON.stringify({ env: {}, apps: [{ name: 'Desktop' }, { name: 'Clock', cmd: 'sleep 600' }] }));
+  fs.writeFileSync(path.join(root, 'sunshine', 'apps.json'), JSON.stringify({ env: {}, apps: [{ name: 'Desktop' }, { name: 'Clock', cmd: 'sleep 600', 'image-path': picture }] }));
   assert.strictEqual(spawnSync(sunshine, [conf, '--creds', account.username, account.password], { encoding: 'utf8' }).status, 0);
   const pc = spawn(sunshine, [conf], { stdio: 'ignore' });
   let failed = null;
@@ -123,9 +127,30 @@ async function watching(work) {
     assert.strictEqual(right.result.ok, true, JSON.stringify([right.result, diagnostics.list()]));
     assert.deepStrictEqual(right.result.listed.apps, ['Clock', 'Desktop']);
     assert.deepStrictEqual([...wrong.seen, ...right.seen], [], 'nothing appears on the screen');
-    // Once more, over what Moonlight has written by now.
-    assert.strictEqual((await pair('4821')).ok, true);
-    assert.strictEqual((await engine.listArt(PC)).ids.Clock > 0, true);
+    // Again, over what Moonlight has written by now: there is nothing to do, so
+    // nobody has to type anything.
+    const again = await watching(() => new Promise((done) => engine.startPairing(PC, '1111', done)));
+    assert.deepStrictEqual([again.result.ok, again.seen], [true, []], JSON.stringify(diagnostics.list()));
+
+    // And with the PC forgotten here but not there. It then has this Deck twice,
+    // which Solstice on the PC sorts out.
+    const settings = engineConfig.file('binary');
+    fs.writeFileSync(settings, fs.readFileSync(settings, 'latin1').replace(/^\d+\\srvcert=.*$/gm, ''), 'latin1');
+    const forgotten = pair('4821');
+    const state = path.join(root, 'sunshine', 'state.json');
+    const devices = () => JSON.parse(fs.readFileSync(state, 'utf8')).root.named_devices;
+    for (let tries = 0; devices().length < 2 && tries < 40; tries += 1) {
+      await wait(250);
+    }
+    console.log('on the PC twice', devices().length === 2, 'taken off', await host.dropDoubles(account, PORT, devices()));
+    assert.strictEqual((await forgotten).ok, true, JSON.stringify(diagnostics.list()));
+    assert.strictEqual(devices().length, 1);
+
+    // The pictures, without the engine.
+    const folder = path.join(root, 'art');
+    const { art, ids } = await engine.listArt(PC, folder);
+    assert.deepStrictEqual([Object.keys(art), Object.keys(ids).sort()], [['Clock'], ['Clock', 'Desktop']]);
+    assert.ok(fs.readFileSync(art.Clock).equals(fs.readFileSync(picture)));
 
     // ---- a stream ----
 

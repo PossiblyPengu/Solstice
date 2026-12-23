@@ -25,7 +25,9 @@ process.env.LOCALAPPDATA = root;
 const stub = require('./electron-stub.js');
 stub.app.getAppPath = () => path.join(__dirname, '..');
 stub.app.getPath = () => path.join(root, 'Jos\u00e9');
-stub.nativeImage = { createFromPath: () => ({ isEmpty: () => true }) };
+stub.nativeImage = { createFromBuffer: () => ({ isEmpty: () => true }) };
+// The covers come from files here, not from the internet.
+globalThis.fetch = async () => { throw new TypeError('offline'); };
 const Module = require('node:module');
 const stubPath = require.resolve('./electron-stub.js');
 const resolve = Module._resolveFilename;
@@ -143,6 +145,10 @@ assert.strictEqual(service.state(), 'missing', 'hosting is already set up on thi
     ok(right.approved);
     ok(right.paired);
     assert.deepStrictEqual(host.pairedClients().map((client) => client.name).sort(), ['Deck in the kitchen', 'Steam Deck']);
+    // The same Deck once more: this Sunshine would have it twice and let it in
+    // no more, so the older one goes.
+    ok((await pairing('4821')).paired);
+    assert.strictEqual(host.pairedClients().length, 2);
     const deckInfo = await discover.identify('127.0.0.1');
     ok(await gamestream.closeGame({ address: '127.0.0.1', info: deckInfo, identity, certificate: right.paired.computer.certificate }));
 
@@ -161,6 +167,17 @@ assert.strictEqual(service.state(), 'missing', 'hosting is already set up on thi
     assert.deepStrictEqual(anno.detached, ['uplay://launch/720/0']);
     assert.match(anno['prep-cmd'][0].undo, /close-game\.ps1/);
     assert.strictEqual(anno['prep-cmd'][0].elevated, false);
+
+    // A picture for one of them, as the Deck then gets it.
+    const deck = { address: '127.0.0.1', info: deckInfo, identity, certificate: right.paired.computer.certificate };
+    const annoAt = async () => (await gamestream.games(deck)).find((game) => game.name === 'Anno').id;
+    const bare = await annoAt();
+    const picture = path.join(host.paths().engine, 'assets', 'steam.png');
+    ok(await host.useCoverFile({ name: 'Anno' }, picture));
+    assert.notStrictEqual(await annoAt(), bare, 'another picture is another number');
+    assert.ok((await gamestream.picture({ ...deck, id: await annoAt() })).equals(fs.readFileSync(picture)));
+    const kept = JSON.parse(fs.readFileSync(host.paths().apps, 'utf8')).apps.find((app) => app.name === 'Anno');
+    assert.deepStrictEqual({ ...kept, 'image-path': undefined }, { ...anno, 'image-path': undefined });
     ok(await host.removeGame('steam:1145360'));
     const names = host.offers().map((game) => game.name);
     assert.ok(!names.includes('Hades') && names.includes('The Witcher 3') && names.includes('Desktop'), names.join());
