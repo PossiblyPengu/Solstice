@@ -87,7 +87,14 @@ function parseShortcuts(buffer) {
   if (root !== 'shortcuts') {
     throw new Error('Not a shortcuts map');
   }
-  return readMap();
+  const entries = {};
+  for (const [key, field] of Object.entries(readMap())) {
+    if (!field || field.type !== 0) {
+      throw new Error('Shortcut is not a map');
+    }
+    entries[key] = field.value;
+  }
+  return entries;
 }
 
 function serializeShortcuts(entries) {
@@ -131,7 +138,15 @@ function serializeShortcuts(entries) {
 
   parts.push(Buffer.from([0x00]));
   pushString('shortcuts');
-  writeMap(entries || {});
+  for (const [key, entry] of Object.entries(entries || {})) {
+    if (!entry || typeof entry !== 'object') {
+      throw new Error(`Bad shortcut ${key}`);
+    }
+    parts.push(Buffer.from([0x00]));
+    pushString(key);
+    writeMap(entry);
+  }
+  parts.push(Buffer.from([0x08]));
   return Buffer.concat(parts);
 }
 
