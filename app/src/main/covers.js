@@ -3,7 +3,8 @@
 // Covers for games, from where Sunshine's own "Find Cover" gets them: the
 // GameDB LizardByte publishes, a copy of IGDB's list as plain files, and the
 // pictures at IGDB. No account and no key. The list is split by the first two
-// letters of a game's name, so those are all that is told about a search.
+// letters of a game's name; what matches in such a part is found here, and only
+// the entries that do are asked for.
 const DATABASE = 'https://raw.githubusercontent.com/LizardByte/GameDB/gh-pages';
 const PICTURES = 'https://images.igdb.com/igdb/image/upload';
 const STEAM = 'https://shared.steamstatic.com/store_item_assets/steam/apps';

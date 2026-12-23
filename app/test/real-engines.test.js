@@ -180,6 +180,7 @@ async function watching(work) {
       await wait(100);
     }
     console.log('after closing the game', JSON.stringify({ session: engine.session(), troubles }));
+    assert.deepStrictEqual(troubles, [], 'a stream that ends because the game was closed is no trouble');
     engine.stop();
     for (let tries = 0; tries < 80 && engine.session(); tries += 1) {
       await wait(100);

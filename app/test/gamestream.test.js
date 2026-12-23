@@ -247,7 +247,16 @@ case "$1" in
     [ -f '${home}/deaf' ] || ! grep -q 'srvcert="@ByteArray(-----BEGIN' "$conf" || { echo Desktop; echo Hades; exit 0; }
     echo 'Computer Desk has not been paired.' >&2; exit 255 ;;
   pair) exit 0 ;;
-  stream) echo "00:00:02 - Qt Critical: Failed to find application Hades" >&2; sleep 60 ;;
+  stream)
+    if [ "$5" = Desktop ]; then
+      echo "00:00:02 - SDL Info (0): Starting input stream..." >&2
+      while [ ! -f '${home}/over' ]; do sleep 0.1; done
+      echo "00:00:03 - Qt Critical: Connection terminated" >&2
+      echo "00:00:03 - SDL Info (0): Cleaning up platform..." >&2
+    else
+      echo "00:00:02 - Qt Critical: Failed to find application Hades" >&2
+    fi
+    exec sleep 60 ;;
 esac
 `, { mode: 0o755 });
   const called = () => {
@@ -308,6 +317,17 @@ esac
   await until(() => !engine.session(), 'the engine to go');
   assert.deepStrictEqual(seen, [false, null]);
   assert.deepStrictEqual(called(), ['stream look=#0e1220']);
+
+  // One that ends because its game was closed from here is no trouble.
+  let trouble = null;
+  engine.setTroubleListener((text) => { trouble = text; });
+  assert.deepStrictEqual(engine.start(address, 'Desktop', null), { ok: true });
+  await until(() => engine.session()?.onScreen, 'the stream');
+  assert.deepStrictEqual(await engine.quitApp(address), { ok: true });
+  fs.writeFileSync(path.join(home, 'over'), '');
+  await until(() => !engine.session(), 'the engine to go');
+  assert.strictEqual(trouble, null);
+  called();
 
   // An engine that does not take the pairing gets to do the next one itself.
   fs.writeFileSync(path.join(home, 'deaf'), '');

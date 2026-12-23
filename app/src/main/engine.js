@@ -776,7 +776,7 @@ function start(address, appName, preset, options = {}) {
       if (!current || current.child !== child || current.stopping) {
         return;
       }
-      if (text) {
+      if (text && !current.quitting) {
         diagnostics.record('engine', `The stream of ${appName} ended: ${text}`);
         troubleListener?.(text);
       }
@@ -1056,8 +1056,16 @@ async function quitApp(address) {
   if (!known) {
     return quitInWindow(address);
   }
+  // Its stream breaks off with it, which is then no news.
+  const streaming = current && current.address === address ? current : null;
+  if (streaming) {
+    streaming.quitting = true;
+  }
   const closed = await gamestream.closeGame(known);
   if (!closed.ok) {
+    if (streaming) {
+      streaming.quitting = false;
+    }
     console.error('Solstice: quitting the app on the PC failed', closed.detail);
     diagnostics.record('engine', `Quitting the game on the PC failed: ${closed.detail}`);
   }
