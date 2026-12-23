@@ -1,6 +1,13 @@
-import { sleep, type Unregisterable } from "@decky/ui";
+import { sleep } from "@decky/ui";
 import backend from "./backend";
 import { LOG_TAG } from "./constants";
+
+// @decky/ui names the return type of its RegisterFor* calls Unregisterable in
+// its own declarations, but does not export it from the package root; this is
+// the only bit of it we use.
+interface Unregisterable {
+  unregister(): void;
+}
 
 // Shortcut ids are persisted so a redeploy or reopening the panel reuses the
 // same Steam shortcuts instead of piling up duplicates.
@@ -178,15 +185,22 @@ export async function launchShortcut(appId: number): Promise<boolean> {
 
 /** Callback once the shortcut stops running (for example when Moonlight ends). */
 export function onShortcutEnded(appId: number, callback: () => void): () => void {
-  let registration: Unregisterable | undefined;
+  let registration: Unregisterable | null = null;
+  const unregister = () => {
+    if (registration !== null) {
+      registration.unregister();
+      registration = null;
+    }
+  };
+
   try {
     registration = SteamClient.GameSessions.RegisterForAppLifetimeNotifications((data) => {
       if (data.unAppID === appId && !data.bRunning) {
-        registration?.unregister();
+        unregister();
         callback();
       }
     });
-    return () => registration?.unregister();
+    return unregister;
   } catch (error) {
     console.error(LOG_TAG, "Could not watch for the shortcut to end", error);
     return () => {};
