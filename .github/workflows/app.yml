@@ -36,7 +36,7 @@ jobs:
 
       - name: Test
         working-directory: app
-        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam
+        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam
 
       - name: Set release version
         id: version
@@ -100,7 +100,7 @@ jobs:
 
       - name: Test
         working-directory: app
-        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam
+        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam
 
       - name: Set release version
         id: version
@@ -142,6 +142,53 @@ jobs:
             app/dist/latest.yml
             app/dist/*.blockmap
           if-no-files-found: error
+
+  # Solstice pairs in Moonlight's place and keeps its windows away, which rests
+  # on how Moonlight stores and logs things. This runs the real ones: the
+  # newest, which is what Solstice downloads, and the one before it. It does
+  # not hold a release up, since a new Moonlight can be what fails it.
+  engines:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        moonlight: [latest, tags/v6.1.0]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch the engines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir engines && cd engines
+          asset() {
+            gh api "repos/$1/releases/$2" --jq "[.assets[] | select(.name | test(\"$3\"))][0].browser_download_url"
+          }
+          curl -fsSL -o moonlight "$(asset moonlight-stream/moonlight-qt '${{ matrix.moonlight }}' '^Moonlight-.*x86_64[.]AppImage$')"
+          curl -fsSL -o sunshine.deb "$(asset LizardByte/Sunshine latest '^sunshine-ubuntu-24[.]04-amd64[.]deb$')"
+          chmod +x moonlight
+          sudo apt-get update -q
+          sudo apt-get install -qy ./sunshine.deb xvfb x11-utils imagemagick libgl1 libegl1 libopengl0
+
+      - name: Pair and stream with them
+        working-directory: app
+        env:
+          SOLSTICE_ENGINE_BIN: ${{ github.workspace }}/engines/moonlight
+          SUNSHINE_BIN: sunshine
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          SHOTS_DIR: ${{ github.workspace }}/shots
+        run: xvfb-run -a -s '-screen 0 1280x800x24' npm run test:real-engines
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engines-${{ matrix.moonlight == 'latest' && 'latest' || 'before' }}
+          path: shots
+          if-no-files-found: ignore
 
   release:
     needs: [linux, windows]

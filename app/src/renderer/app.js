@@ -916,7 +916,7 @@ async function load() {
   window.solstice.onHostChanged(reload);
   window.solstice.onNotice(async (notice) => {
     take(await window.solstice.getState());
-    say(notice?.text || null);
+    say(notice?.text || null, notice?.kind);
   });
   window.solstice.onUpdateChanged((info) => {
     view.data.update = info;

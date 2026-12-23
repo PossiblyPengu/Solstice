@@ -143,7 +143,7 @@ function sheet() {
     return sheetFrame(`Pair with ${open.name}`, `
       <p>On the PC, open Solstice and type this PIN into the request that appears.</p>
       <div class="pin">${escapeHtml(open.pin || '····')}</div>
-      <p class="quiet">Waiting for the PC. The PIN works for about a minute.</p>`,
+      <p class="quiet">Waiting for the PC. The PIN works for a few minutes.</p>`,
     button('Cancel', 'cancel-pairing', { first: true }));
   }
   if (open.kind === 'wake') {

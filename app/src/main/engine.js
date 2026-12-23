@@ -14,9 +14,13 @@ const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const https = require('node:https');
 const net = require('node:net');
+const os = require('node:os');
 const path = require('node:path');
 const { app } = require('electron');
 const diagnostics = require('./diagnostics');
+const discover = require('./discover');
+const engineConfig = require('./engine-config');
+const gamestream = require('./gamestream');
 
 const FLATPAK_ID = 'com.moonlight_stream.Moonlight';
 const LIST_TIMEOUT_MS = 25000;
@@ -30,6 +34,7 @@ const REQUEST_TIMEOUT_MS = 30000;
 let current = null;
 let listener = null;
 let logListener = null;
+let troubleListener = null;
 
 // The stream engine's log (its stderr) carries the stats block the stats
 // card shows. Kept separate from the session listener: stats want every
@@ -38,10 +43,16 @@ function setLogListener(fn) {
   logListener = fn;
 }
 
-// The app's window follows the session: it steps back while a stream runs and
-// comes back when the engine exits, however the session ended.
+// The app's window follows the session: it steps back once the engine has the
+// screen and comes back when the engine exits, however the session ended.
 function setListener(fn) {
   listener = fn;
+}
+
+// What went wrong with a stream, in words: the engine would show them in a
+// dialog of its own.
+function setTroubleListener(fn) {
+  troubleListener = fn;
 }
 
 function notify() {
@@ -398,17 +409,43 @@ function version() {
   return foundVersion;
 }
 
-function commandFor(args) {
+function commandFor(args, env = {}) {
   const found = wrapper();
   if (!found) {
     return null;
   }
   return found.kind === 'flatpak'
-    ? { command: found.command, args: ['run', FLATPAK_ID, ...args] }
-    : { command: found.command, args };
+    ? {
+        command: found.command,
+        args: ['run', ...Object.entries(env).map(([name, value]) => `--env=${name}=${value}`), FLATPAK_ID, ...args],
+        env: process.env,
+      }
+    : { command: found.command, args, env: { ...process.env, ...env } };
 }
 
+// The runs that are under way without anything on the screen.
+const runs = new Set();
+
 function runEngine(args, timeoutMs) {
+  const run = { args, child: null };
+  run.done = listenToEngine(run, args, timeoutMs).finally(() => runs.delete(run));
+  runs.add(run);
+  return run.done;
+}
+
+// The engine writes its settings when it ends, over whatever they are by then.
+// Before Solstice changes them, nothing of it may be running: a list of games
+// is waited for, and pictures can be fetched another time.
+async function engineAtRest() {
+  for (const run of runs) {
+    if (run.args.includes('--csv')) {
+      run.child?.kill('SIGTERM');
+    }
+  }
+  await Promise.all([...runs].map((run) => run.done));
+}
+
+function listenToEngine(run, args, timeoutMs) {
   return new Promise((resolve) => {
     const launched = commandFor(args);
     if (!launched) {
@@ -422,6 +459,7 @@ function runEngine(args, timeoutMs) {
       resolve({ ok: false, message: error.message });
       return;
     }
+    run.child = child;
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
@@ -568,11 +606,81 @@ function streamArgs(address, appName, preset, options = {}) {
   return args;
 }
 
+// The engine shows a page of its own while a stream starts, with a line for
+// every step it takes. In the colours of Solstice's night, the text's included,
+// nothing is left of it but the sun going round.
+const NIGHT = '#0e1220';
+const QUIET_LOOK = {
+  QT_QUICK_CONTROLS_MATERIAL_BACKGROUND: NIGHT,
+  QT_QUICK_CONTROLS_MATERIAL_PRIMARY: NIGHT,
+  QT_QUICK_CONTROLS_MATERIAL_FOREGROUND: NIGHT,
+  QT_QUICK_CONTROLS_MATERIAL_ACCENT: '#ffb938',
+};
+
+// How long the engine may still be there once a stream is over before it must
+// be showing a dialog, which it does until somebody closes it.
+const DIALOG_MS = 600;
+const ENDING_MS = 2000;
+// The engine has the screen by then, whatever its log says.
+const ON_SCREEN_MS = 12000;
+
+/**
+ * Follow a stream in the engine's log. Calls onScreen() when the stream has
+ * been set up, and ended(text) when it is over but the engine is not: `text`
+ * is then what its dialog says, or null when there is nothing to tell.
+ */
+function followLog({ onScreen, ended }) {
+  let rest = '';
+  let shown = false;
+  let step = null;
+  let failure = null;
+  let said = null;
+  let timer = null;
+  const over = (ms) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => ended(said || (shown ? null : failure || 'The PC did not start the stream.')), ms);
+  };
+  const read = (line) => {
+    // A dialog's text is the only thing of this kind the engine itself logs.
+    // What its toolkit has to say starts with the name of a part of it.
+    const dialog = / - Qt Critical: (.+)$/.exec(line)?.[1];
+    if (dialog && !/^(Q[A-Z]\w+|qrc:|file:)/.test(dialog)) {
+      said = dialog.trim();
+      if (!shown) {
+        over(DIALOG_MS);
+      }
+      return;
+    }
+    const text = / - SDL \w+ \(\d+\): (.*)$/.exec(line)?.[1] ?? '';
+    if (/^(Starting|Initializing|Resolving) .*\.\.\.$/.test(text)) {
+      step = text.replace('...', '');
+    }
+    if (!shown && /failed: -?\d+$/.test(text)) {
+      failure = `The PC did not start the stream (${step ? `${step}: ` : ''}${text}).`;
+    }
+    if (/^Received first video packet|^Starting input stream/.test(text) && !shown) {
+      shown = true;
+      onScreen();
+    }
+    if (/^Cleaning up platform/.test(text)) {
+      over(said ? DIALOG_MS : ENDING_MS);
+    }
+  };
+  return {
+    feed(chunk) {
+      const lines = (rest + chunk).split(/\r?\n/);
+      rest = lines.pop().slice(-4096);
+      lines.forEach(read);
+    },
+    stop: () => clearTimeout(timer),
+  };
+}
+
 function start(address, appName, preset, options = {}) {
   if (current) {
     return { ok: false, message: 'A stream is already running.' };
   }
-  const launched = commandFor(streamArgs(address, appName, preset, options));
+  const launched = commandFor(streamArgs(address, appName, preset, options), QUIET_LOOK);
   if (!launched) {
     return { ok: false, message: 'The streaming engine is not installed.' };
   }
@@ -582,7 +690,11 @@ function start(address, appName, preset, options = {}) {
     // Detached puts the engine in its own process group, so ending a session
     // stops the engine and the decoder it started, not just a wrapper. Its
     // stderr is piped so the stats card can read the engine's stat block.
-    child = spawn(launched.command, launched.args, { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+    child = spawn(launched.command, launched.args, {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      detached: true,
+      env: launched.env,
+    });
   } catch (error) {
     return { ok: false, message: error.message };
   }
@@ -590,9 +702,36 @@ function start(address, appName, preset, options = {}) {
   // The last of the engine's own log is kept just for the Diagnostics
   // screen: a session that ends with an error has its reason on record.
   let tail = '';
+  const onScreen = () => {
+    clearTimeout(waiting);
+    if (current && current.child === child && !current.onScreen) {
+      current.onScreen = true;
+      notify();
+    }
+  };
+  const waiting = setTimeout(onScreen, ON_SCREEN_MS);
+  waiting.unref?.();
+  const follower = followLog({
+    onScreen,
+    ended: (text) => {
+      if (!current || current.child !== child || current.stopping) {
+        return;
+      }
+      if (text) {
+        diagnostics.record('engine', `The stream of ${appName} ended: ${text}`);
+        troubleListener?.(text);
+      }
+      stop();
+    },
+  });
+  child.once('exit', () => {
+    clearTimeout(waiting);
+    follower.stop();
+  });
   if (child.stderr) {
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk) => {
+      follower.feed(chunk);
       tail = (tail + chunk).slice(-2000);
       if (logListener) {
         logListener(chunk);
@@ -622,6 +761,7 @@ function start(address, appName, preset, options = {}) {
     presetMode: options.presetMode || 'auto',
     input: options.input || null,
     performanceOverlay: Boolean(options.performanceOverlay),
+    onScreen: false,
     onExit,
   };
   child.on('exit', onExit);
@@ -631,14 +771,15 @@ function start(address, appName, preset, options = {}) {
 
 // ---- Pairing ------------------------------------------------------------
 
-// A pairing is a stream-less engine run: `pair` asks the host for a pairing
-// and waits while the host approves the PIN. Moonlight would show that PIN in
-// its own window; here the app shows it, and the host is told it.
-function pairArgs(address, pin) {
-  return ['pair', address, '--pin', pin];
-}
-
+// The engine can only pair in a window: it opens one over the app, and leaves
+// a dialog there to be closed at the end. So Solstice does the pairing itself,
+// as the engine: with the engine's certificate, and by putting the PC in the
+// engine's own list. The engine is asked at the end whether it agrees.
 let pairing = null;
+let pairingListener = null;
+// Set when the engine did not agree. It then gets to do the next one itself,
+// window and all, rather than leave the Deck without a way to pair.
+let ownWindow = false;
 
 function pairingState() {
   return pairing
@@ -652,81 +793,126 @@ function notifyPairing() {
   }
 }
 
-function cancelPairing() {
-  if (!pairing) {
-    return { ok: false, message: 'No pairing is running.' };
-  }
-  const { child } = pairing;
-  pairing = null;
-  try {
-    child.kill('SIGTERM');
-    // The engine may have been started through a wrapper (the Flatpak), so the
-    // process group is what actually goes away.
-    process.kill(-child.pid, 'SIGTERM');
-  } catch {
-    // Already gone.
-  }
-  notifyPairing();
-  return { ok: true };
-}
-
-let pairingListener = null;
-
 function setPairingListener(fn) {
   pairingListener = fn;
 }
 
-// onResult is called once, with {ok, message}: the engine decides whether the
-// pairing worked, so the app does not have to guess from a timeout.
+// What the PC shows while it asks for the PIN.
+function machineName() {
+  const name = os.hostname().split('.')[0].slice(0, 60);
+  return !name || /^steamdeck$/i.test(name) ? 'Steam Deck' : name;
+}
+
+function cancelPairing() {
+  if (!pairing) {
+    return { ok: false, message: 'No pairing is running.' };
+  }
+  const { child, controller } = pairing;
+  pairing = null;
+  controller.abort();
+  if (child) {
+    try {
+      child.kill('SIGTERM');
+      // The engine may have been started through a wrapper (the Flatpak), so the
+      // process group is what actually goes away.
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {
+      // Already gone.
+    }
+  }
+  notifyPairing();
+  return { ok: true };
+}
+
+// onResult is called once, with {ok, message} and, after a pairing that
+// worked, `listed`: the games the engine got from the PC with it.
 function startPairing(address, pin, onResult) {
   if (pairing) {
     return { ok: false, message: 'A pairing is already running.' };
   }
-  const launched = commandFor(pairArgs(address, pin));
-  if (!launched) {
+  if (!wrapper()) {
     return { ok: false, message: 'The streaming engine is not installed.' };
   }
 
-  let child;
-  try {
-    child = spawn(launched.command, launched.args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      detached: true,
-    });
-  } catch (error) {
-    return { ok: false, message: error.message };
-  }
-
-  pairing = { child, address, pin, startedAt: Date.now() };
-  let stderr = '';
-  child.stderr.on('data', (chunk) => { stderr += chunk; });
-  child.stdout.on('data', (chunk) => { stderr += chunk; });
-
-  const finish = (result) => {
-    if (pairing && pairing.child === child) {
+  const attempt = { address, pin, controller: new AbortController(), child: null };
+  pairing = attempt;
+  pairWith(attempt)
+    .catch((error) => ({ ok: false, message: 'The pairing could not be done.', detail: error.message }))
+    .then((result) => {
+      if (pairing !== attempt) {
+        return;
+      }
       pairing = null;
+      if (!result.ok) {
+        console.error('Solstice: pairing failed', result.detail);
+        diagnostics.record('engine', `Pairing failed: ${result.detail || result.message}`);
+      }
       notifyPairing();
       onResult(result);
-    }
-  };
-
-  child.on('error', (error) => finish({ ok: false, message: error.message }));
-  child.on('exit', (code) => {
-    if (code === 0) {
-      finish({ ok: true });
-      return;
-    }
-    const detail = stderr.trim().slice(-500);
-    console.error('Solstice: pairing failed', detail);
-    diagnostics.record('engine', `Pairing failed${detail ? `: ${detail}` : ''}`);
-    finish({
-      ok: false,
-      message: 'The PC did not accept the PIN. Check that the PIN shown here was approved on the PC.',
     });
-  });
 
   notifyPairing();
   return { ok: true };
+}
+
+async function pairWith(attempt) {
+  const { address, pin, controller } = attempt;
+  const file = engineConfig.file(wrapper().kind);
+  let identity = file && engineConfig.identity(file);
+  if (file && !identity) {
+    // An engine that never ran has no certificate yet. It makes one whatever
+    // it is asked, and a list is what it can be asked without a window.
+    await runEngine(['list', address], LIST_TIMEOUT_MS);
+    identity = engineConfig.identity(file);
+  }
+  if (!identity || ownWindow) {
+    return pairInWindow(attempt);
+  }
+
+  const paired = await gamestream.pair({ address, pin, identity, name: machineName(), signal: controller.signal });
+  if (!paired.ok || controller.signal.aborted) {
+    return paired;
+  }
+  await engineAtRest();
+  engineConfig.saveComputer(file, paired.computer);
+  const listed = await listApps(address);
+  if (!listed.ok) {
+    ownWindow = true;
+    return {
+      ok: false,
+      message: 'The PC took the PIN, but the streaming engine does not know the PC yet. Try again: this time the engine asks for itself, in a window of its own.',
+      detail: 'the engine does not see the pairing Solstice made',
+    };
+  }
+  return { ok: true, listed };
+}
+
+// The engine's own pairing, where it cannot be done for it: on Windows, and
+// with an engine whose settings are not where they should be.
+function pairArgs(address, pin) {
+  return ['pair', address, '--pin', pin];
+}
+
+function pairInWindow(attempt) {
+  const launched = commandFor(pairArgs(attempt.address, attempt.pin));
+  return new Promise((resolve) => {
+    const child = spawn(launched.command, launched.args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    });
+    attempt.child = child;
+    let output = '';
+    child.stderr.on('data', (chunk) => { output += chunk; });
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.on('error', (error) => resolve({ ok: false, message: error.message }));
+    child.on('exit', (code) => resolve(code === 0
+      ? { ok: true }
+      : {
+          ok: false,
+          message: 'The PC did not accept the PIN. Check that the PIN shown here was approved on the PC.',
+          detail: output.trim().slice(-500),
+        }));
+  });
 }
 
 function signal(sig) {
@@ -761,6 +947,7 @@ function stop() {
     if (current && current.child === child) {
       signal('SIGKILL');
       current = null;
+      notify();
     }
   }, 5000);
   forced.unref();
@@ -776,17 +963,36 @@ function session() {
         preset: current.preset,
         presetMode: current.presetMode,
         performanceOverlay: current.performanceOverlay,
+        onScreen: current.onScreen,
       }
     : null;
 }
 
-// The engine's own quit action asks the host to close the running app, using
-// the pairing it already has: no Web UI account is needed on this side.
+// Closing the game on the PC uses the pairing there is: no Web UI account is
+// needed on this side. The engine has a command for it, which opens a window,
+// so the PC is asked directly wherever the engine's settings can be read.
+async function quitApp(address) {
+  const found = wrapper();
+  const file = found && engineConfig.file(found.kind);
+  const identity = file && engineConfig.identity(file);
+  const info = identity ? await discover.identify(address, { timeoutMs: 5000 }) : null;
+  const certificate = info && engineConfig.computerCertificate(file, { address, uid: info.uid });
+  if (!certificate) {
+    return quitInWindow(address);
+  }
+  const closed = await gamestream.closeGame({ address, info, identity, certificate });
+  if (!closed.ok) {
+    console.error('Solstice: quitting the app on the PC failed', closed.detail);
+    diagnostics.record('engine', `Quitting the game on the PC failed: ${closed.detail}`);
+  }
+  return closed;
+}
+
 function quitArgs(address) {
   return ['quit', address];
 }
 
-function quitApp(address) {
+function quitInWindow(address) {
   return new Promise((resolve) => {
     const launched = commandFor(quitArgs(address));
     if (!launched) {
@@ -897,5 +1103,5 @@ function probe(address, timeoutMs = 1500) {
   });
 }
 
-module.exports = { describe, version, listApps, listArt, parseArt, start, stop, session, probe, streamArgs, setListener, setLogListener, pairArgs, startPairing, cancelPairing, pairingState, setPairingListener, quitArgs, quitApp, switchPreset, pickAsset, downloadEngine };
+module.exports = { describe, version, listApps, listArt, parseArt, start, stop, session, probe, streamArgs, followLog, setListener, setLogListener, setTroubleListener, pairArgs, startPairing, cancelPairing, pairingState, setPairingListener, quitArgs, quitApp, switchPreset, pickAsset, downloadEngine };
 

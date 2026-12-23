@@ -21,6 +21,7 @@ const MDNS_ADDRESS = '224.0.0.251';
 const MDNS_PORT = 5353;
 // The same control port the rest of the app uses to reach a PC.
 const HOST_PORT = 47989;
+const SECURE_PORT = 47984;
 const TYPE_A = 1;
 const TYPE_PTR = 12;
 const MAX_ANSWER = 64 * 1024;
@@ -133,6 +134,8 @@ function parseServerInfo(xml) {
     name: xmlValue(text, 'hostname').slice(0, 64),
     // The engine's number for the game open on the PC, 0 for none.
     game: Number.parseInt(xmlValue(text, 'currentgame'), 10) || 0,
+    // Where a paired machine talks to it.
+    securePort: Number.parseInt(xmlValue(text, 'HttpsPort'), 10) || SECURE_PORT,
   };
 }
 
@@ -339,6 +342,8 @@ async function discover({
 }
 
 module.exports = {
+  HOST_PORT,
+  xmlValue,
   buildQuery,
   parseAnswer,
   parseServerInfo,

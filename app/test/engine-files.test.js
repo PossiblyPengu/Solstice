@@ -32,6 +32,9 @@ const resolve = Module._resolveFilename;
 Module._resolveFilename = function (request, ...rest) {
   return request === 'electron' ? stubPath : resolve.call(this, request, ...rest);
 };
+const fakePc = require('./fake-pc');
+const discover = require('../src/main/discover');
+const gamestream = require('../src/main/gamestream');
 const host = require('../src/main/host');
 const service = require('../src/main/service');
 const diagnostics = require('../src/main/diagnostics');
@@ -118,6 +121,31 @@ assert.strictEqual(service.state(), 'missing', 'hosting is already set up on thi
     assert.strictEqual(owner, 'SYSTEM');
     assert.deepStrictEqual((await host.pendingPairings()).ok, true, 'the account works');
 
+    // ---- a Deck asks to pair ----
+
+    const identity = fakePc.identity();
+    const pairing = async (typed) => {
+      const asked = gamestream.pair({ address: '127.0.0.1', pin: '4821', identity, name: 'Deck in the kitchen' });
+      let waiting = [];
+      for (let tries = 0; !waiting.length && tries < 40; tries += 1) {
+        await wait(250);
+        waiting = (await host.pendingPairings()).pending;
+      }
+      assert.deepStrictEqual(waiting.map((request) => request.name), ['Deck in the kitchen']);
+      const started = Date.now();
+      const approved = await host.approvePairing({ pairingId: waiting[0].id, pin: typed, name: waiting[0].name });
+      console.log(`PIN ${typed}: ${JSON.stringify(approved)} after ${Date.now() - started} ms`);
+      return { approved, paired: await asked };
+    };
+    const wrong = await pairing('0000');
+    assert.deepStrictEqual([wrong.approved.ok, wrong.paired.reason], [false, 'pin']);
+    const right = await pairing('4821');
+    ok(right.approved);
+    ok(right.paired);
+    assert.deepStrictEqual(host.pairedClients().map((client) => client.name).sort(), ['Deck in the kitchen', 'Steam Deck']);
+    const deckInfo = await discover.identify('127.0.0.1');
+    ok(await gamestream.closeGame({ address: '127.0.0.1', info: deckInfo, identity, certificate: right.paired.computer.certificate }));
+
     // ---- games and settings, through the engine ----
 
     await host.scanGames({
@@ -155,7 +183,8 @@ assert.strictEqual(service.state(), 'missing', 'hosting is already set up on thi
     assert.ok(host.offers().some((game) => game.name === 'The Witcher 3'));
     assert.strictEqual(host.options().gamepad, 'x360');
     ok(await host.start());
-    assert.deepStrictEqual(host.pairedClients(), [{ uuid: 'A-1', name: 'Steam Deck' }]);
+    assert.ok(host.pairedClients().some((client) => client.uuid === 'A-1'), JSON.stringify(host.pairedClients()));
+    assert.strictEqual(host.pairedClients().length, 2);
     ok(await host.stop());
     assert.strictEqual(service.state(), 'stopped');
     assert.strictEqual(powershell('@(Get-Process sunshine -ErrorAction SilentlyContinue).Count'), '0');

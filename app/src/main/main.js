@@ -473,14 +473,18 @@ app.whenReady().then(() => {
 
   // The app window owns the Deck's screen between sessions; while one runs it
   // steps back, and comes forward again when the engine exits for any reason.
+  // Until the stream is there it stays, so the desktop never shows through.
   engine.setListener((session) => {
     if (session) {
-      statsReader.reset();
-      if (config.get().statsOnStart) {
-        showStats();
-      }
-      if (window) {
-        window.minimize();
+      if (!session.onScreen) {
+        statsReader.reset();
+      } else {
+        if (config.get().statsOnStart) {
+          showStats();
+        }
+        if (window) {
+          window.minimize();
+        }
       }
     } else {
       hideOverlay();
@@ -494,6 +498,9 @@ app.whenReady().then(() => {
     }
     send('session:changed', session);
   });
+
+  // What the engine would have said in a dialog.
+  engine.setTroubleListener((text) => send('session:notice', { text, kind: 'error' }));
 
   // The overlay and the stats card are reached with hotkeys while a stream
   // covers the screen.
@@ -620,8 +627,8 @@ ipcMain.handle('hosts:remove', (_event, id) => {
 
 // Keep what a PC offers, then fetch the games' pictures behind the window's
 // back: the list is useful at once, and the pictures follow when they are in.
-async function refreshApps(entry) {
-  const listed = await engine.listApps(entry.address);
+async function refreshApps(entry, known = null) {
+  const listed = known || await engine.listApps(entry.address);
   if (!listed.ok) {
     return listed;
   }
@@ -889,8 +896,7 @@ ipcMain.handle('updates:install', () => update.install());
 
 // ---- Pairing -----------------------------------------------------------
 
-// The Deck half: it picks the PIN, starts the engine's pairing, and shows that
-// PIN while the PC approves it.
+// The Deck half: it picks the PIN and shows it while the PC is asked for it.
 ipcMain.handle('pair:start', async () => {
   const selected = config.selectedHost();
   if (!selected) {
@@ -898,11 +904,11 @@ ipcMain.handle('pair:start', async () => {
   }
   const pin = String(crypto.randomInt(1000, 10000));
   const started = engine.startPairing(selected.address, pin, async (result) => {
-    send('pair:result', { ...result, address: selected.address, pin });
+    send('pair:result', { ok: result.ok, message: result.message, address: selected.address, pin });
     if (result.ok) {
-      // The PIN was accepted, so the app list is now readable: refresh it so
-      // the library is ready when the dialog closes.
-      const listed = await refreshApps(selected);
+      // The PIN was accepted, so the app list is now readable: keep it so the
+      // library is ready when the dialog closes.
+      const listed = await refreshApps(selected, result.listed);
       if (listed.ok) {
         send('pair:apps', { apps: listed.apps });
       }

@@ -80,7 +80,7 @@ function heroPanel() {
     const mode = session.presetMode || presetMode;
     const other = mode === 'handheld' ? 'docked' : 'handheld';
     text = `
-      <div class="eyebrow">Streaming from ${escapeHtml(host?.name || session.address)}${view.data.docked ? ', docked' : ''}</div>
+      <div class="eyebrow">${session.onScreen ? 'Streaming' : 'Starting'} from ${escapeHtml(host?.name || session.address)}${view.data.docked ? ', docked' : ''}</div>
       <h1>${escapeHtml(name)}</h1>
       <div class="hostline"><span>${escapeHtml(presetName(mode))}: ${escapeHtml(qualityText(mode))}</span></div>
       <div class="actions">
