@@ -4,12 +4,14 @@
 // the Web UI credentials, opens the firewall, and reports what the PC is doing.
 //
 // The engine is Sunshine, run as a normal user process (which is what makes
-// launching games work without a service account). It is given its own config
-// directory, so Solstice controls where the app list, credentials and log live
-// instead of guessing at an existing installation:
+// launching games work without a service account). It lives in a folder of its
+// own, so an installation the user already has is left alone:
 //
-//   %LOCALAPPDATA%\Solstice\engine\   the engine itself
-//   %LOCALAPPDATA%\Solstice\config\   apps.json, sunshine_state.json, sunshine.log
+//   %LOCALAPPDATA%\Solstice\engine\          the engine itself
+//   %LOCALAPPDATA%\Solstice\engine\config\   what the engine writes: apps.json,
+//                                            sunshine_state.json, sunshine.log
+//   %LOCALAPPDATA%\Solstice\config\          what Solstice writes: sunshine.conf
+//                                            and the covers of added games
 //
 // Nothing here runs on a machine that is not Windows: the client app uses the
 // same window, and the host screen stays hidden there.
@@ -17,9 +19,11 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
-const { app } = require('electron');
+const { app, nativeImage } = require('electron');
+const games = require('./games');
 const pairingApi = require('./pairing');
 const diagnostics = require('./diagnostics');
 
@@ -48,15 +52,19 @@ function paths() {
   const root = baseDir();
   const engine = path.join(root, 'engine');
   const config = path.join(root, 'config');
+  // The engine keeps its own files next to its program, wherever the config
+  // file it is started with may be.
+  const data = path.join(engine, 'config');
   return {
     root,
     engine,
     config,
     exe: path.join(engine, ENGINE_EXE),
     configFile: path.join(config, 'sunshine.conf'),
-    apps: path.join(config, 'apps.json'),
-    state: path.join(config, 'sunshine_state.json'),
-    log: path.join(config, 'sunshine.log'),
+    covers: path.join(config, 'covers'),
+    apps: path.join(data, 'apps.json'),
+    state: path.join(data, 'sunshine_state.json'),
+    log: path.join(data, 'sunshine.log'),
   };
 }
 
@@ -142,7 +150,9 @@ function ensureEngine() {
     fs.mkdirSync(target.engine, { recursive: true });
     // Entry by entry: copying the folder itself would nest it inside the
     // engine directory on the second install.
-    for (const entry of fs.readdirSync(source)) {
+    // Its config folder is this PC's own app list and pairings: an update
+    // never writes there.
+    for (const entry of fs.readdirSync(source).filter((name) => name.toLowerCase() !== 'config')) {
       fs.cpSync(path.join(source, entry), path.join(target.engine, entry), {
         recursive: true,
         force: true,
@@ -321,34 +331,159 @@ function readJson(file) {
   }
 }
 
-// apps.json is the engine's own list of what clients may launch.
-function appsOnOffer() {
+// apps.json is the engine's own list of what clients may launch: { env, apps }.
+function appEntries() {
   const parsed = readJson(paths().apps);
-  if (!Array.isArray(parsed)) {
-    return [];
+  return parsed && Array.isArray(parsed.apps)
+    ? parsed.apps.filter((entry) => entry && typeof entry.name === 'string' && entry.name.trim())
+    : [];
+}
+
+// The engine expands $(NAME) in what it reads and takes $$ for a plain $.
+const escapeValue = (value) => value.replace(/\$/g, '$$$$');
+const plainValue = (value) => String(value || '').replace(/\$\$/g, '$');
+
+// A picture named without a folder is one of the engine's own.
+function coverUrl(entry) {
+  const image = plainValue(entry['image-path']);
+  const file = [path.join(paths().engine, 'assets', image), image]
+    .find((candidate) => image && path.isAbsolute(candidate) && fs.existsSync(candidate));
+  return file ? pathToFileURL(file).href : null;
+}
+
+// The games on offer, with their pictures. Only the ones Solstice added carry
+// an id: those it can also take off the list again.
+function offers() {
+  return appEntries().map((entry) => ({
+    name: plainValue(entry.name).trim(),
+    id: typeof entry['solstice-id'] === 'string' ? entry['solstice-id'] : null,
+    art: coverUrl(entry),
+  }));
+}
+
+// ---- Adding games -------------------------------------------------------
+
+// What the last scan found. The window asks for games by id, so only what
+// this PC's own launchers listed can ever become a command.
+let lastScan = [];
+
+const sameText = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+// A game added by hand in the Web UI is on offer just as much, so its command
+// counts as well as the id Solstice writes.
+function onOffer(game, entries) {
+  const target = (game.detached || game.cmd).toLowerCase();
+  return entries.some((entry) => entry['solstice-id'] === game.id
+    || [entry.cmd, ...(Array.isArray(entry.detached) ? entry.detached : [])]
+      .some((command) => plainValue(command).toLowerCase().includes(target)));
+}
+
+async function scanGames(options) {
+  const { found, failed } = await games.scan(options);
+  lastScan = found;
+  for (const { source, message } of failed) {
+    diagnostics.record('games', `Could not look for ${source} games: ${message}`);
   }
-  return parsed
-    .map((entry) => (entry && typeof entry.name === 'string' ? entry.name.trim() : ''))
-    .filter(Boolean);
+  const entries = appEntries();
+  return {
+    found: found.map((game) => ({
+      id: game.id,
+      name: game.name,
+      source: game.source,
+      art: game.cover ? pathToFileURL(game.cover).href : null,
+      added: onOffer(game, entries),
+    })),
+    failed: failed.map(({ source }) => source),
+  };
+}
+
+// The engine only sends PNG pictures, and Steam's are JPEG. A game whose
+// picture cannot be read is added without one.
+function saveCover(game) {
+  if (!game.cover) {
+    return null;
+  }
+  try {
+    const image = nativeImage.createFromPath(game.cover);
+    if (image.isEmpty()) {
+      return null;
+    }
+    const file = path.join(paths().covers, `${game.id.replace(/[^\w.-]+/g, '-')}.png`);
+    fs.mkdirSync(paths().covers, { recursive: true });
+    fs.writeFileSync(file, image.toPNG());
+    return file;
+  } catch (error) {
+    diagnostics.record('games', `Could not save the picture of ${game.name}: ${error.message}`);
+    return null;
+  }
+}
+
+// Change the engine's app list, keeping everything else in the file. The
+// engine reads it again whenever a Deck asks for the games, so nothing has to
+// be restarted. A list that cannot be read is left as it is.
+function changeApps(change) {
+  const file = paths().apps;
+  let list = null;
+  try {
+    // Before the engine's first start there is only the list it ships with.
+    const source = [file, path.join(paths().engine, 'assets', 'apps.json')].find((name) => fs.existsSync(name));
+    list = source ? JSON.parse(fs.readFileSync(source, 'utf8')) : { env: {}, apps: [] };
+    if (!Array.isArray(list.apps)) {
+      throw new Error('It holds no list of apps.');
+    }
+    // The engine refuses a list without this.
+    list.env = list.env || {};
+    list.apps = change(list.apps);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.new`, JSON.stringify(list, null, 4), 'utf8');
+    fs.renameSync(`${file}.new`, file);
+    return { ok: true };
+  } catch (error) {
+    diagnostics.record('games', `Could not change the list of games: ${error.message}`);
+    return { ok: false, message: `The list of games could not be changed: ${error.message}` };
+  }
+}
+
+function addGames(ids) {
+  const wanted = lastScan.filter((game) => Array.isArray(ids) && ids.includes(game.id));
+  let added = 0;
+  const result = changeApps((entries) => {
+    const next = [...entries];
+    for (const game of wanted.filter((entry) => !onOffer(entry, entries))) {
+      // A Deck starts a game by its name, so two games cannot share one.
+      const taken = next.some((entry) => sameText(plainValue(entry.name).trim(), game.name));
+      const cover = saveCover(game);
+      next.push({
+        name: escapeValue(taken ? `${game.name} (${game.source})` : game.name),
+        ...(game.cmd ? { cmd: escapeValue(game.cmd) } : {}),
+        ...(game.detached ? { detached: [escapeValue(game.detached)] } : {}),
+        ...(game.dir ? { 'working-dir': escapeValue(game.dir) } : {}),
+        ...(cover ? { 'image-path': escapeValue(cover) } : {}),
+        'solstice-id': game.id,
+      });
+      added += 1;
+    }
+    return next;
+  });
+  return { ...result, added };
+}
+
+function removeGame(id) {
+  if (typeof id !== 'string' || !id) {
+    return { ok: false, message: 'Only games Solstice added can be removed here.' };
+  }
+  return changeApps((entries) => entries.filter((entry) => entry['solstice-id'] !== id));
 }
 
 // The engine keeps paired clients and the Web UI account in its state file.
 // Only the names are needed; the certificates stay where they are.
 function pairedClients() {
   const parsed = readJson(paths().state);
-  if (!parsed || !parsed.devices) {
-    return [];
-  }
-  const devices = Array.isArray(parsed.devices)
-    ? parsed.devices
-    : Object.entries(parsed.devices).map(([uuid, value]) => ({
-      uuid,
-      ...(value && typeof value === 'object' ? value : {}),
-    }));
-  return devices
+  const devices = parsed?.root?.named_devices;
+  return (Array.isArray(devices) ? devices : [])
     .filter((device) => device && typeof device === 'object')
     .map((device) => ({
-      uuid: device.uuid || device.id || null,
+      uuid: device.uuid || null,
       name: device.name || device.uuid || 'Unknown device',
     }));
 }
@@ -507,7 +642,7 @@ function status() {
       : null,
     firewall: supported ? firewallInstalled() : false,
     clients: supported ? pairedClients() : [],
-    apps: supported ? appsOnOffer() : [],
+    apps: supported ? offers() : [],
     trusted: supported ? trustedDevices() : [],
     startAtLogin: startAtLogin(),
     enginePath: supported ? paths().exe : null,
@@ -569,9 +704,13 @@ module.exports = {
   applyStartAtLogin,
   // The reads that answer "what is happening on this PC", used by the panel
   // and by the tests, which is why they are reachable on their own.
-  appsOnOffer,
+  offers,
   pairedClients,
   streaming,
+  // The games on this PC, and putting them on offer.
+  scanGames,
+  addGames,
+  removeGame,
   // Pairing: the requests waiting for a PIN, and the devices trusted to skip
   // the question next time.
   pendingPairings,

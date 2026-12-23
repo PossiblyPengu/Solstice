@@ -6,6 +6,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
 const { app } = require('electron');
 const wake = require('./wake');
@@ -160,6 +161,8 @@ const state = {
   // The last app list each PC offered, so the library shows something the
   // moment the app opens instead of an empty screen.
   games: {},
+  // Where the engine keeps each game's picture, per PC and by name.
+  art: {},
   // "host" or "client" when the user has chosen a side; null follows the
   // platform, which is a PC for the host and the Deck for the client.
   role: null,
@@ -228,6 +231,7 @@ function get() {
         docked: normalizePreset(stored.presets?.docked, DEFAULT_PRESETS.docked),
       };
       state.games = stored.games && typeof stored.games === 'object' ? stored.games : {};
+      state.art = stored.art && typeof stored.art === 'object' ? stored.art : {};
       state.role = stored.role === 'host' || stored.role === 'client' ? stored.role : null;
       state.statsOnStart = stored.statsOnStart === true;
       state.recent = normalizeRecent(stored.recent);
@@ -354,6 +358,7 @@ function removeHost(id) {
   const stored = get();
   stored.hosts = stored.hosts.filter((host) => host.id !== id);
   delete stored.games[id];
+  delete stored.art[id];
   delete stored.recent[id];
   delete stored.gamePresets[id];
   delete stored.pins[id];
@@ -373,6 +378,26 @@ function gamesFor(id) {
 function setGames(id, names) {
   get().games[id] = names;
   save();
+}
+
+// The pictures to show, as addresses the window can load. One the engine has
+// since cleared away is left out.
+function artFor(id) {
+  const entries = Object.entries(get().art[id] || {})
+    .filter(([, file]) => typeof file === 'string' && fs.existsSync(file));
+  return Object.fromEntries(entries.map(([name, file]) => [name, pathToFileURL(file).href]));
+}
+
+function setArt(id, art) {
+  if (hostById(id)) {
+    get().art[id] = art;
+    save();
+  }
+}
+
+// When each game was last streamed from here, for the PC's own games only.
+function playedTimes(id) {
+  return { ...(get().recent[id] || {}) };
 }
 
 function rememberApp(id, appName) {
@@ -525,6 +550,9 @@ module.exports = {
   removeHost,
   gamesFor,
   setGames,
+  artFor,
+  setArt,
+  playedTimes,
   rememberApp,
   recordStreamed,
   playedGames,

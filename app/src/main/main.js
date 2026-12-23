@@ -53,7 +53,9 @@ function state() {
     presetMode: stored.presetMode,
     presets: stored.presets,
     games: selected ? config.playedGames(selected.id) : [],
-    recent: selected ? config.recentGames(selected.id) : [],
+    recent: selected ? config.recentGames(selected.id, 7) : [],
+    played: selected ? config.playedTimes(selected.id) : {},
+    art: selected ? config.artFor(selected.id) : {},
     pins: selected ? config.pinnedGames(selected.id) : [],
     gamePresets: selected ? config.gamePresetsFor(selected.id) : {},
     session: engine.session(),
@@ -326,8 +328,12 @@ function createWindow() {
   window = new BrowserWindow({
     width: 1280,
     height: 800,
-    fullscreen: true,
-    backgroundColor: '#0b1016',
+    minWidth: 900,
+    minHeight: 600,
+    // The Deck gives the library its whole screen; on the PC it hosts from,
+    // Solstice is a window like any other.
+    fullscreen: role() === 'client',
+    backgroundColor: '#0e1220',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -612,20 +618,31 @@ ipcMain.handle('hosts:remove', (_event, id) => {
   return state();
 });
 
+// Keep what a PC offers, then fetch the games' pictures behind the window's
+// back: the list is useful at once, and the pictures follow when they are in.
+async function refreshApps(entry) {
+  const listed = await engine.listApps(entry.address);
+  if (!listed.ok) {
+    return listed;
+  }
+  config.setGames(entry.id, listed.apps);
+  if (!listed.apps.includes(entry.app)) {
+    config.rememberApp(entry.id, listed.apps[0]);
+  }
+  engine.listArt(entry.address).then((art) => {
+    config.setArt(entry.id, art);
+    send('games:art', { id: entry.id });
+  }).catch((error) => diagnostics.record('engine', `Fetching the game pictures failed: ${error.message}`));
+  return listed;
+}
+
 ipcMain.handle('apps:refresh', async () => {
   const selected = config.selectedHost();
   if (!selected) {
     return { ok: false, message: 'Add your PC first.' };
   }
-  const listed = await engine.listApps(selected.address);
-  if (!listed.ok) {
-    return { ok: false, message: listed.message, state: state() };
-  }
-  config.setGames(selected.id, listed.apps);
-  if (!listed.apps.includes(selected.app)) {
-    config.rememberApp(selected.id, listed.apps[0]);
-  }
-  return { ok: true, state: state() };
+  const listed = await refreshApps(selected);
+  return { ok: listed.ok, message: listed.message, state: state() };
 });
 
 ipcMain.handle('presets:set', (_event, mode, presets) => {
@@ -863,12 +880,8 @@ ipcMain.handle('pair:start', async () => {
     if (result.ok) {
       // The PIN was accepted, so the app list is now readable: refresh it so
       // the library is ready when the dialog closes.
-      const listed = await engine.listApps(selected.address);
+      const listed = await refreshApps(selected);
       if (listed.ok) {
-        config.setGames(selected.id, listed.apps);
-        if (!listed.apps.includes(selected.app)) {
-          config.rememberApp(selected.id, listed.apps[0]);
-        }
         send('pair:apps', { apps: listed.apps });
       }
     }
@@ -941,10 +954,11 @@ ipcMain.handle('trust:remove', (_event, address) => {
 
 ipcMain.handle('host:status', () => (host.isSupported() ? host.status() : null));
 
-ipcMain.handle('role:set', (_event, role) => {
-  const next = role === 'host' || role === 'client' ? role : null;
+ipcMain.handle('role:set', (_event, chosen) => {
+  const next = chosen === 'host' || chosen === 'client' ? chosen : null;
   config.get().role = next;
   config.save();
+  window?.setFullScreen(role() === 'client');
   if (role() === 'client') {
     registerOverlayShortcut();
     registerStatsShortcut();
@@ -988,6 +1002,13 @@ ipcMain.handle('host:credentials', () => {
   const made = host.createCredentials();
   return { ...made, state: state() };
 });
+
+// The games installed on this PC, and which of them a Deck may start.
+ipcMain.handle('host:scan-games', () => host.scanGames());
+
+ipcMain.handle('host:add-games', (_event, ids) => ({ ...host.addGames(ids), state: state() }));
+
+ipcMain.handle('host:remove-game', (_event, id) => ({ ...host.removeGame(id), state: state() }));
 
 ipcMain.handle('host:firewall', () => {
   const opened = host.openFirewall();

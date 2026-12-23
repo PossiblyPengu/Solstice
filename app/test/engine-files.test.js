@@ -1,0 +1,45 @@
+'use strict';
+
+// Where the bundled host engine really keeps its files, asked of the engine
+// itself: the PC's screens read them, so a wrong guess shows an empty PC.
+// Needs Windows and the engine in host-engine/, which the release build has;
+// anywhere else there is nothing to ask.
+//   node app/test/engine-files.test.js
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+if (process.platform !== 'win32' || !fs.existsSync(path.join(__dirname, '..', 'host-engine', 'sunshine.exe'))) {
+  console.log('engine file tests skipped: no host engine here');
+  process.exit(0);
+}
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'solstice-engine-'));
+process.env.LOCALAPPDATA = root;
+const stub = require('./electron-stub.js');
+stub.app.getAppPath = () => path.join(__dirname, '..');
+stub.app.getPath = () => path.join(root, 'userData');
+const Module = require('node:module');
+const stubPath = require.resolve('./electron-stub.js');
+const resolve = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  return request === 'electron' ? stubPath : resolve.call(this, request, ...rest);
+};
+const host = require('../src/main/host');
+
+assert.deepStrictEqual(host.ensureEngine().ok, true);
+// Setting the account starts the engine briefly: it reads its config, puts its
+// first app list in place and writes its state.
+const made = host.createCredentials();
+assert.strictEqual(made.ok, true, made.message);
+const { apps, state } = host.paths();
+assert.ok(fs.existsSync(apps), `the app list is at ${apps}`);
+assert.ok(fs.existsSync(state), `the state is at ${state}`);
+const names = host.offers().map((game) => game.name);
+assert.ok(names.includes('Desktop'), `Desktop is on offer: ${names}`);
+assert.ok(host.offers().every((game) => game.art), 'the engine\'s own pictures are found');
+assert.deepStrictEqual(host.pairedClients(), []);
+
+fs.rmSync(root, { recursive: true, force: true });
+console.log('engine file tests passed');

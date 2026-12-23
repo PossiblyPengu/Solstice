@@ -4,15 +4,18 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:"
     />
     <title>Solstice</title>
+    <link rel="stylesheet" href="theme.css" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <div id="app" class="app">
-      <p class="loading">Loading…</p>
-    </div>
+    <div id="app" class="app"></div>
+    <script src="dom.js"></script>
+    <script src="pieces.js"></script>
+    <script src="deck.js"></script>
+    <script src="pc.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

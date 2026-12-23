@@ -20,6 +20,7 @@ const diagnostics = require('./diagnostics');
 
 const FLATPAK_ID = 'com.moonlight_stream.Moonlight';
 const LIST_TIMEOUT_MS = 25000;
+const ART_TIMEOUT_MS = 180000;
 // The official build of the streaming engine, fetched only when no engine is
 // found on the machine. The download is kept in the app's data directory so
 // it is found again on the next launch.
@@ -407,59 +408,125 @@ function commandFor(args) {
     : { command: found.command, args };
 }
 
-// The engine's list command prints the app names as the host offers them.
-function listApps(address) {
+function runEngine(args, timeoutMs) {
   return new Promise((resolve) => {
-    const launched = commandFor(['list', address]);
+    const launched = commandFor(args);
     if (!launched) {
       resolve({ ok: false, message: 'The streaming engine is not installed.' });
       return;
     }
-
-    let settled = false;
-    const finish = (result) => {
-      if (!settled) {
-        settled = true;
-        resolve(result);
-      }
-    };
-
     let child;
     try {
       child = spawn(launched.command, launched.args, { stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
-      finish({ ok: false, message: error.message });
+      resolve({ ok: false, message: error.message });
       return;
     }
-
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
       child.kill('SIGTERM');
-      finish({ ok: false, message: 'The PC did not answer in time.' });
-    }, LIST_TIMEOUT_MS);
-
+      resolve({ ok: false, message: 'The PC did not answer in time.' });
+    }, timeoutMs);
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     child.on('error', (error) => {
       clearTimeout(timer);
-      finish({ ok: false, message: error.message });
+      resolve({ ok: false, message: error.message });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code !== 0) {
-        const detail = stderr.trim().slice(-500);
-        console.error('Solstice: listing apps failed', detail);
-        diagnostics.record('engine', `Listing the PC’s apps failed${detail ? `: ${detail}` : ''}`);
-        finish({ ok: false, message: 'Could not get the app list. Make sure the PC is paired and its host engine is running.' });
-        return;
-      }
-      const names = [...new Set(stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))].sort();
-      finish(names.length
-        ? { ok: true, apps: names }
-        : { ok: false, message: 'The PC offered no apps.' });
+      resolve({ ok: true, code, stdout, stderr });
     });
   });
+}
+
+// The engine's list command prints the app names as the host offers them.
+async function listApps(address) {
+  const listed = await runEngine(['list', address], LIST_TIMEOUT_MS);
+  if (!listed.ok) {
+    return listed;
+  }
+  if (listed.code !== 0) {
+    const detail = listed.stderr.trim().slice(-500);
+    console.error('Solstice: listing apps failed', detail);
+    diagnostics.record('engine', `Listing the PC’s apps failed${detail ? `: ${detail}` : ''}`);
+    return { ok: false, message: 'Could not get the app list. Make sure the PC is paired and its host engine is running.' };
+  }
+  const names = [...new Set(listed.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))].sort();
+  return names.length
+    ? { ok: true, apps: names }
+    : { ok: false, message: 'The PC offered no apps.' };
+}
+
+// The pictures hosts send for a game that has none of its own, by their size;
+// these are the ones the engine's own window leaves out as well.
+const PLACEHOLDER_SIZES = new Set(['130x180', '628x888', '200x266']);
+
+function realPicture(file) {
+  try {
+    const header = Buffer.alloc(24);
+    const handle = fs.openSync(file, 'r');
+    try {
+      fs.readSync(handle, header, 0, header.length, 0);
+    } finally {
+      fs.closeSync(handle);
+    }
+    return header.toString('latin1', 1, 4) === 'PNG'
+      && !PLACEHOLDER_SIZES.has(`${header.readUInt32BE(16)}x${header.readUInt32BE(20)}`);
+  } catch {
+    return false;
+  }
+}
+
+// The long form of the list ends each line with where the engine keeps that
+// game's picture: { name: file }, and which games have none saved yet.
+function parseArt(output) {
+  const art = {};
+  const missing = [];
+  for (const line of String(output).split(/\r?\n/)) {
+    const match = /^"(.*)",\d+,\w+,\w+,\w+,\w+,"(.*)"$/.exec(line);
+    if (!match) {
+      continue;
+    }
+    const [name, url] = match.slice(1).map((value) => value.replace(/""/g, '"'));
+    if (!url.startsWith('file:///')) {
+      missing.push(name);
+      continue;
+    }
+    // Shown for reading, so spaces are left as they are but a % may not be.
+    const file = url.slice(process.platform === 'win32' ? 8 : 7);
+    let decoded = file;
+    try {
+      decoded = decodeURIComponent(file);
+    } catch {
+      // It was not encoded.
+    }
+    const found = [file, decoded].find(realPicture);
+    if (found) {
+      art[name] = found;
+    }
+  }
+  return { art, missing };
+}
+
+// The pictures of a PC's games. The engine fetches the ones it does not have
+// while it lists them, so those are only there to be read the second time.
+async function listArt(address) {
+  let result = { art: {}, missing: [] };
+  for (let round = 0; round < 2; round += 1) {
+    const listed = await runEngine(['list', address, '--csv'], ART_TIMEOUT_MS);
+    if (!listed.ok || listed.code !== 0) {
+      break;
+    }
+    result = parseArt(listed.stdout);
+    if (!result.missing.length) {
+      break;
+    }
+  }
+  return result.art;
 }
 
 function streamArgs(address, appName, preset, options = {}) {
@@ -828,5 +895,5 @@ function probe(address, timeoutMs = 1500) {
   });
 }
 
-module.exports = { describe, version, listApps, start, stop, session, probe, streamArgs, setListener, setLogListener, pairArgs, startPairing, cancelPairing, pairingState, setPairingListener, quitArgs, quitApp, switchPreset, pickAsset, downloadEngine };
+module.exports = { describe, version, listApps, listArt, parseArt, start, stop, session, probe, streamArgs, setListener, setLogListener, pairArgs, startPairing, cancelPairing, pairingState, setPairingListener, quitArgs, quitApp, switchPreset, pickAsset, downloadEngine };
 

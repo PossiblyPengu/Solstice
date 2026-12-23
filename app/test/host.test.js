@@ -42,36 +42,47 @@ fs.mkdirSync(paths.config, { recursive: true });
 
 // ---- what the host offers as games ----
 
-fs.writeFileSync(paths.apps, JSON.stringify([
-  { name: 'Desktop', cmd: '' },
-  { name: 'Hades', cmd: 'steam://rungameid/1145360' },
-  { name: '   ' },
-  { cmd: 'no name' },
-]), 'utf8');
-assert.deepStrictEqual(host.appsOnOffer(), ['Desktop', 'Hades']);
+// The engine writes next to its own program, not next to the config file it is
+// started with.
+assert.strictEqual(path.dirname(paths.apps), path.join(paths.engine, 'config'));
+fs.mkdirSync(path.dirname(paths.apps), { recursive: true });
+
+const offeredNames = () => host.offers().map((game) => game.name);
+fs.mkdirSync(path.join(paths.engine, 'assets'), { recursive: true });
+fs.writeFileSync(path.join(paths.engine, 'assets', 'desktop.png'), 'png');
+fs.writeFileSync(paths.apps, JSON.stringify({
+  env: {},
+  apps: [
+    { name: 'Desktop', 'image-path': 'desktop.png' },
+    { name: 'Hades', detached: ['steam://rungameid/1145360'], 'image-path': 'C:\\gone.png' },
+    { name: '   ' },
+    { cmd: 'no name' },
+  ],
+}), 'utf8');
+assert.deepStrictEqual(offeredNames(), ['Desktop', 'Hades']);
+assert.match(host.offers()[0].art, /^file:.*\/engine\/assets\/desktop\.png$/);
+assert.strictEqual(host.offers()[1].art, null, 'a picture that is gone');
 
 fs.writeFileSync(paths.apps, 'not json', 'utf8');
-assert.deepStrictEqual(host.appsOnOffer(), []);
+assert.deepStrictEqual(offeredNames(), []);
 
 fs.rmSync(paths.apps);
-assert.deepStrictEqual(host.appsOnOffer(), []);
+assert.deepStrictEqual(offeredNames(), []);
 
 // ---- who is paired ----
 
 fs.writeFileSync(paths.state, JSON.stringify({
   username: 'solstice',
-  devices: [{ uuid: 'abc', name: 'Steam Deck' }, { name: 'Laptop' }],
+  root: { uniqueid: 'pc', named_devices: [{ uuid: 'abc', name: 'Steam Deck', cert: 'x' }, { name: 'Laptop' }] },
 }), 'utf8');
 assert.deepStrictEqual(host.pairedClients(), [
   { uuid: 'abc', name: 'Steam Deck' },
   { uuid: null, name: 'Laptop' },
 ]);
 
-// The map form, which is what Sunshine writes.
-fs.writeFileSync(paths.state, JSON.stringify({
-  devices: { xyz: { name: 'Deck OLED' } },
-}), 'utf8');
-assert.deepStrictEqual(host.pairedClients(), [{ uuid: 'xyz', name: 'Deck OLED' }]);
+// With nothing paired yet the engine writes an empty string for the list.
+fs.writeFileSync(paths.state, JSON.stringify({ root: { uniqueid: 'pc', named_devices: '' } }), 'utf8');
+assert.deepStrictEqual(host.pairedClients(), []);
 
 // An unreadable file reads as nothing paired rather than throwing.
 fs.writeFileSync(paths.state, 'not json', 'utf8');

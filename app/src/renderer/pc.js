@@ -1,0 +1,211 @@
+'use strict';
+
+// The PC's screens: whether it is hosting, the games it offers, the Decks it
+// knows, and its settings.
+
+function setupScreen() {
+  const status = view.data.hostStatus;
+  if (!status) {
+    return `
+      <div class="welcome">
+        ${sky('down')}
+        <div class="welcometext">
+          <h1>Hosting needs Windows</h1>
+          <p>This machine can only receive streams. Install Solstice on the Windows PC that runs your games.</p>
+          <div class="actions">${button('Stream to this machine', 'role', { kind: 'primary big', first: true })}</div>
+        </div>
+      </div>`;
+  }
+  return `
+    <div class="welcome">
+      ${sky(view.busy === 'install' ? 'rising' : 'down')}
+      <div class="welcometext">
+        <h1>Stream from this PC</h1>
+        <p>Solstice sets up everything a Deck needs: the host engine that comes with it, and the ports in Windows Firewall. Windows asks once for permission.</p>
+        <div class="actions">
+          ${button(view.busy === 'install' ? 'Setting up…' : 'Set up this PC', 'host-install', { kind: 'primary big', first: true, off: view.busy === 'install' })}
+        </div>
+      </div>
+    </div>`;
+}
+
+// ---- overview ----------------------------------------------------------------------
+
+// A Deck asking to pair: its PIN goes right here.
+function pairRequest(request) {
+  const typed = view.pins[request.id] || {};
+  const known = view.data.hostStatus.trusted.some((entry) => entry.address === request.address);
+  return `
+    <article class="request" data-key="${escapeHtml(request.id)}">
+      <h3>${escapeHtml(request.name)} wants to pair</h3>
+      <p class="quiet">Type the PIN it shows.${request.address ? ` It is asking from ${escapeHtml(request.address)}.` : ''}</p>
+      <div class="pinline">
+        <input class="pininput" data-field="pair-pin" data-id="${escapeHtml(request.id)}" inputmode="numeric" maxlength="4"
+          value="${escapeHtml(typed.pin || '')}" placeholder="0000" aria-label="PIN" autocomplete="off" />
+        ${button('Approve', 'pair-approve', { kind: 'primary', data: { id: request.id, name: request.name } })}
+        ${button('Deny', 'pair-deny', { data: { id: request.id } })}
+      </div>
+      ${known ? '' : `<div class="trustline">${toggle(typed.trust, 'pair-trust', 'Pair without asking next time', { id: request.id })}<span>Pair without asking next time</span></div>`}
+    </article>`;
+}
+
+function overviewScreen() {
+  const status = view.data.hostStatus;
+  const [state, title, text] = status.streaming
+    ? ['high', 'Streaming now', 'A Deck is playing on this PC.']
+    : status.running
+      ? ['up', 'Ready for your Deck', 'Solstice can stay in the tray: closing this window keeps the PC ready.']
+      : ['down', 'Not hosting', 'A Deck cannot reach this PC until you start.'];
+  const needs = [
+    status.firewall ? '' : row('Windows Firewall blocks the Deck', 'Windows asks once for permission to open the ports.', button('Allow', 'host-firewall', { kind: 'primary', off: view.busy === 'firewall' })),
+    status.updateAvailable ? row('A newer host engine came with Solstice', 'Updating stops a running stream.', button('Update', 'host-install', { off: view.busy === 'install' })) : '',
+    status.apps.filter((game) => game.id).length ? '' : row('No games added yet', 'Find the games installed on this PC and offer them to your Deck.', button('Find games', 'scan-games', { kind: 'primary' })),
+    status.clients.length ? '' : row('No Deck paired yet', 'On the Deck, open Solstice and add this PC. Its request appears here.'),
+  ].join('');
+  return `
+    <div class="overview">
+      <section class="stage">
+        ${sky(state)}
+        <div class="stagetext">
+          <h1>${title}</h1>
+          <p>${text}</p>
+          <div class="actions">
+            ${status.running
+              ? button('Stop hosting', 'host-stop')
+              : button('Start hosting', 'host-start', { kind: 'primary big', first: true })}
+          </div>
+        </div>
+      </section>
+      <section class="scroller page">
+        ${view.pending.map(pairRequest).join('')}
+        ${needs ? `<h2>To do</h2>${needs}` : ''}
+        <h2>This PC</h2>
+        ${row('Address', 'A Deck on the same network finds this PC by itself.', `<span class="value">${escapeHtml(status.webUi?.address || 'No network')}</span>`)}
+        ${row('Games on offer', '', button(String(status.apps.length), 'screen', { kind: 'value', data: { screen: 'games' }, title: 'Show the games' }))}
+        ${row('Paired devices', '', button(String(status.clients.length), 'screen', { kind: 'value', data: { screen: 'devices' }, title: 'Show the devices' }))}
+      </section>
+    </div>`;
+}
+
+// ---- games ---------------------------------------------------------------------------
+
+function offeredScreen() {
+  const { apps } = view.data.hostStatus;
+  return `
+    <div class="scroller page">
+      <div class="titleline">
+        <div>
+          <h1>Games on offer</h1>
+          <p class="quiet">What a paired Deck can start on this PC.</p>
+        </div>
+        ${button('Find games on this PC', 'scan-games', { kind: 'primary', first: true })}
+      </div>
+      <div class="shelf">
+        ${apps.map((game) => `
+          <div class="tile still" data-key="${escapeHtml(game.id || game.name)}">
+            ${cover(game.name, game.art)}
+            <span class="tilename">${escapeHtml(game.name)}</span>
+            ${game.id ? `<button class="remove" data-action="remove-game" data-id="${escapeHtml(game.id)}" data-name="${escapeHtml(game.name)}"
+              title="Stop offering ${escapeHtml(game.name)}" aria-label="Stop offering ${escapeHtml(game.name)}">${icon('close')}</button>` : ''}
+          </div>`).join('')}
+      </div>
+      ${apps.length ? '' : '<p class="quiet">Nothing yet.</p>'}
+    </div>`;
+}
+
+function scanScreen() {
+  const { loading, found, failed, picked } = view.scan;
+  if (loading) {
+    return `
+      <div class="welcome">
+        ${sky('rising')}
+        <div class="welcometext"><h1>Looking for games</h1><p>Reading what Steam, Epic Games, GOG, Ubisoft Connect and the Xbox app have installed.</p></div>
+      </div>`;
+  }
+  const open = found.filter((game) => !game.added);
+  const missed = failed.length ? `<p class="quiet">Could not read ${escapeHtml(failed.join(', '))}. Diagnostics says why.</p>` : '';
+  return `
+    <div class="picker">
+      <div class="scroller page">
+        <div class="titleline">
+          <div>
+            <h1>${open.length ? 'Pick the games to offer' : found.length ? 'Every game is on offer' : 'No games found'}</h1>
+            <p class="quiet">${found.length
+              ? `${found.length} installed on this PC, ${found.length - open.length} already on offer.`
+              : 'Solstice looks in Steam, Epic Games, GOG, Ubisoft Connect and the Xbox app. Other programs can be added in the engine\'s own web page, under Settings.'}</p>
+            ${missed}
+          </div>
+          ${open.length ? button(picked.size === open.length ? 'Clear all' : 'Pick all', 'pick-all') : ''}
+        </div>
+        <div class="shelf">
+          ${found.map((game) => {
+            const on = picked.has(game.id);
+            return `
+            <button class="tile ${on ? 'on' : ''}" data-key="${escapeHtml(game.id)}" data-action="pick-game" data-id="${escapeHtml(game.id)}"
+              aria-pressed="${on}"${game.added ? ' disabled' : ''}>
+              ${cover(game.name, game.art)}
+              <span class="tilename">${escapeHtml(game.name)}</span>
+              <span class="tilehint">${game.added ? 'On offer' : escapeHtml(game.source)}</span>
+              ${on ? `<span class="picked">${icon('check')}</span>` : ''}
+            </button>`;
+          }).join('')}
+        </div>
+      </div>
+      <footer class="bar">
+        ${button(open.length ? 'Cancel' : 'Back', 'close-scan')}
+        <span class="spacer"></span>
+        ${open.length ? button(view.busy === 'add-games' ? 'Adding…' : picked.size ? `Offer ${picked.size} game${picked.size === 1 ? '' : 's'}` : 'Offer games', 'add-games',
+          { kind: 'primary big', off: !picked.size || view.busy === 'add-games' }) : ''}
+      </footer>
+    </div>`;
+}
+
+// ---- devices ---------------------------------------------------------------------------
+
+function devicesScreen() {
+  const { clients, trusted } = view.data.hostStatus;
+  return `
+    <div class="scroller page">
+      ${view.pending.map(pairRequest).join('')}
+      <h1>Paired devices</h1>
+      ${clients.map((client) => row(client.name, 'Can stream from this PC.', client.uuid
+        ? button('Unpair', 'unpair-client', { data: { uuid: client.uuid, name: client.name }, off: view.busy === 'unpair' }) : '')).join('')
+        || '<p class="quiet">None yet. On the Deck, open Solstice and add this PC: its request appears here.</p>'}
+      ${trusted.length ? `
+        <h2>Paired without asking</h2>
+        ${trusted.map((entry) => row(entry.name, entry.address, button('Ask again', 'untrust', { data: { address: entry.address } }))).join('')}` : ''}
+    </div>`;
+}
+
+// ---- settings --------------------------------------------------------------------------
+
+function hostPane() {
+  const status = view.data.hostStatus;
+  const { credentials } = status;
+  return `
+    <h2>Hosting</h2>
+    ${row('Start with Windows', 'The PC is ready for a Deck as soon as you log in.', toggle(status.startAtLogin, 'host-login', 'Start with Windows'))}
+    ${row('Stream to this PC instead', 'Solstice shows the library a Deck shows.', button('Switch', 'role'))}
+    <h2>Engine</h2>
+    ${row(`Sunshine ${status.version || ''}`.trim(), status.enginePath || '')}
+    ${row('Web page', credentials
+      ? 'For what Solstice does not cover, such as adding a program by hand. Log in with this account.'
+      : 'It needs an account before it can be opened.', credentials
+      ? button('Open', 'host-web-ui') : button('Create account', 'host-credentials', { kind: 'primary' }))}
+    ${credentials ? row('Account', '', `<span class="value">${escapeHtml(credentials.username)} · ${escapeHtml(credentials.password)}</span>`) : ''}`;
+}
+
+function hostSettingsScreen() {
+  return panes([
+    { id: 'hosting', label: 'Hosting', content: hostPane },
+    { id: 'updates', label: 'Updates', content: updatesPane },
+    { id: 'diagnostics', label: 'Diagnostics', content: diagnosticsPane },
+  ]);
+}
+
+const PC_SCREENS = [
+  { id: 'overview', label: 'Overview', content: overviewScreen },
+  { id: 'games', label: 'Games', content: () => (view.scan ? scanScreen() : offeredScreen()) },
+  { id: 'devices', label: 'Devices', content: devicesScreen },
+  { id: 'settings', label: 'Settings', content: hostSettingsScreen },
+];

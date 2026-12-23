@@ -12,6 +12,11 @@ contextBridge.exposeInMainWorld('solstice', {
   setHostInput: (id, input) => ipcRenderer.invoke('hosts:input', id, input),
   removeHost: (id) => ipcRenderer.invoke('hosts:remove', id),
   refreshApps: () => ipcRenderer.invoke('apps:refresh'),
+  onArtChanged: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('games:art', handler);
+    return () => ipcRenderer.removeListener('games:art', handler);
+  },
   downloadEngine: () => ipcRenderer.invoke('engine:download'),
   setPresets: (mode, presets) => ipcRenderer.invoke('presets:set', mode, presets),
   setPresetMode: (mode) => ipcRenderer.invoke('presets:mode', mode),
@@ -97,6 +102,9 @@ contextBridge.exposeInMainWorld('solstice', {
   stopHost: () => ipcRenderer.invoke('host:stop'),
   installHostEngine: () => ipcRenderer.invoke('host:install'),
   createHostCredentials: () => ipcRenderer.invoke('host:credentials'),
+  scanGames: () => ipcRenderer.invoke('host:scan-games'),
+  addGames: (ids) => ipcRenderer.invoke('host:add-games', ids),
+  removeGame: (id) => ipcRenderer.invoke('host:remove-game', id),
   openHostFirewall: () => ipcRenderer.invoke('host:firewall'),
   setStartAtLogin: (enabled) => ipcRenderer.invoke('host:start-at-login', enabled),
   openWebUi: () => ipcRenderer.invoke('host:open-web-ui'),

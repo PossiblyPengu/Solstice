@@ -1,0 +1,136 @@
+/* The two cards that sit over a running stream. Their windows have a fixed
+   size, so everything here is in pixels. */
+
+html {
+  font-size: 14px;
+}
+
+body {
+  background: transparent;
+  overflow: hidden;
+}
+
+.overlay,
+.stats {
+  position: relative;
+  margin: 8px;
+  padding: 16px 18px;
+  background: rgba(14, 18, 32, 0.96);
+  border-radius: 16px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+
+.ohead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.oname {
+  font-family: var(--display);
+  font-size: 19px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ohost {
+  flex: none;
+  color: var(--quiet);
+}
+
+.ospacer {
+  flex: 1;
+}
+
+.ox,
+.sclose button {
+  flex: none;
+  padding: 3px 8px;
+  background: transparent;
+  color: var(--quiet);
+}
+
+.onote {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--raise);
+}
+
+.opresets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.op {
+  display: grid;
+  gap: 1px;
+  padding: 10px 14px;
+  text-align: left;
+}
+
+.op span,
+.ohint,
+.okeys,
+.sfoot,
+.sgone,
+.snum span {
+  color: var(--quiet);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+.op.on {
+  box-shadow: inset 0 0 0 2px var(--sun);
+}
+
+.ohint {
+  margin: 8px 0 16px;
+}
+
+.oa {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.okeys {
+  margin-top: 12px;
+}
+
+.stats {
+  padding: 14px 18px 12px;
+}
+
+.sclose {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.sgrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding-right: 20px;
+}
+
+.snum b {
+  display: block;
+  font-family: var(--display);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.sfoot {
+  margin-top: 8px;
+}
+
+.sgone {
+  padding: 18px 0;
+}

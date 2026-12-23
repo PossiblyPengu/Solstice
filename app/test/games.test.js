@@ -1,0 +1,194 @@
+'use strict';
+
+// Tests for finding the games on a PC and putting them on offer: what each
+// launcher keeps, what of it is a game, and what is written into the engine's
+// app list. The launchers' files are fixtures; on Windows the real question to
+// the system is asked as well.
+//   node app/test/games.test.js
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { fileURLToPath } = require('node:url');
+
+const Module = require('node:module');
+const stubPath = require.resolve('./electron-stub.js');
+const resolve = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  return request === 'electron' ? stubPath : resolve.call(this, request, ...rest);
+};
+// Stands in for Electron's picture reader: a file that says "bad" is no picture.
+require('./electron-stub.js').nativeImage = {
+  createFromPath: (file) => {
+    const text = fs.readFileSync(file, 'utf8');
+    return { isEmpty: () => text === 'bad', toPNG: () => Buffer.from(`png of ${text}`) };
+  },
+};
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'solstice-games-'));
+process.env.LOCALAPPDATA = root;
+const host = require('../src/main/host');
+const { parseVdf, queryWindows } = require('../src/main/games');
+
+const write = (file, text) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, 'utf8');
+  return file;
+};
+
+// ---- Valve's text format ----
+
+assert.deepStrictEqual(
+  parseVdf('"AppState"\n{\n\t"appid"\t\t"10"\n\t"name"\t"The \\"Best\\" {Game}"\n\t"UserConfig" { "language" "english" }\n}'),
+  { appstate: { appid: '10', name: 'The "Best" {Game}', userconfig: { language: 'english' } } },
+);
+assert.deepStrictEqual(parseVdf('"path" "D:\\\\Games"'), { path: 'D:\\Games' });
+assert.deepStrictEqual(parseVdf('} { nonsense'), {});
+assert.deepStrictEqual(parseVdf(''), {});
+
+// ---- a PC with every launcher ----
+
+const steam = path.join(root, 'Steam');
+const second = path.join(root, 'SecondDrive');
+const manifest = (library, id, name, flags = 4) => write(
+  path.join(library, 'steamapps', `appmanifest_${id}.acf`),
+  `"AppState"\n{\n"appid" "${id}"\n"name" "${name}"\n"StateFlags" "${flags}"\n}`,
+);
+write(
+  path.join(steam, 'steamapps', 'libraryfolders.vdf'),
+  `"libraryfolders"\n{\n"0" { "path" "${steam.replace(/\\/g, '\\\\')}" }\n"1" { "path" "${second.replace(/\\/g, '\\\\')}" }\n"2" { "path" "${path.join(root, 'unplugged').replace(/\\/g, '\\\\')}" }\n}`,
+);
+manifest(steam, 1145360, 'Hades');
+manifest(steam, 228980, 'Steamworks Common Redistributables');
+manifest(steam, 620, 'Portal 2', 1026); // still downloading
+manifest(second, 367520, 'Hollow Knight', 6); // installed, with an update waiting
+manifest(second, 413150, 'Stardew Valley');
+write(path.join(steam, 'steamapps', 'appmanifest_99.acf'), 'damaged');
+const cache = path.join(steam, 'appcache', 'librarycache');
+write(path.join(cache, '1145360', 'library_600x900.jpg'), 'hades');
+write(path.join(cache, '367520', 'a1b2c3', 'library_capsule.jpg'), 'knight');
+write(path.join(cache, '413150_library_600x900.jpg'), 'bad');
+
+const epic = path.join(root, 'Manifests');
+const item = (name, values) => write(path.join(epic, `${name}.item`), JSON.stringify({
+  AppName: name, DisplayName: name, CatalogNamespace: 'ns', CatalogItemId: 'item', AppCategories: ['public', 'games', 'applications'], ...values,
+}));
+item('Oxenfree', { MainGameAppName: 'Oxenfree' });
+item('Hades2', { DisplayName: 'Hades' });
+item('AddOn', { MainGameAppName: 'Oxenfree' });
+item('UE_5.4', { AppCategories: ['engines'] });
+item('Half', { bIsIncompleteInstall: true });
+write(path.join(epic, 'broken.item'), '{');
+
+const witcher = write(path.join(root, 'GOG', 'Witcher $3', 'witcher3.exe'), '');
+const query = async () => ({
+  steam,
+  gog: [
+    { id: '1', name: 'The Witcher 3', exe: witcher, dir: path.dirname(witcher), params: '-skip', dependsOn: '' },
+    { id: '2', name: 'Blood and Wine', exe: witcher, dependsOn: '1' },
+    { id: '3', name: 'Uninstalled', exe: path.join(root, 'gone.exe'), dependsOn: '' },
+  ],
+  // One entry on its own is not a list when Windows PowerShell writes it.
+  ubisoft: { id: '720', name: null, dir: path.dirname(witcher) },
+  xbox: [{ id: 'Studio.Game_abc', name: 'Forza', app: 'Studio.Game_abc!App', logo: path.join(root, 'none.png') }],
+});
+
+(async () => {
+  const options = { query, epicManifests: epic };
+  let scan = await host.scanGames(options);
+  assert.deepStrictEqual(scan.failed, []);
+  assert.deepStrictEqual(scan.found.map(({ id, name, source, added }) => [id, name, source, added]), [
+    ['xbox:Studio.Game_abc', 'Forza', 'Xbox', false],
+    ['steam:1145360', 'Hades', 'Steam', false],
+    ['epic:Hades2', 'Hades', 'Epic Games', false],
+    ['steam:367520', 'Hollow Knight', 'Steam', false],
+    ['epic:Oxenfree', 'Oxenfree', 'Epic Games', false],
+    ['steam:413150', 'Stardew Valley', 'Steam', false],
+    ['gog:1', 'The Witcher 3', 'GOG', false],
+    ['ubisoft:720', 'Witcher $3', 'Ubisoft', false],
+  ]);
+  const art = (id) => scan.found.find((game) => game.id === id).art;
+  assert.match(art('steam:1145360'), /^file:.*\/1145360\/library_600x900\.jpg$/);
+  assert.match(art('steam:367520'), /\/a1b2c3\/library_capsule\.jpg$/);
+  assert.strictEqual(art('xbox:Studio.Game_abc'), null);
+  // The window is told what a game is, never how it is started.
+  assert.ok(scan.found.every((game) => !('cmd' in game) && !('detached' in game)));
+
+  // ---- onto the engine's list ----
+
+  const { apps, engine } = host.paths();
+  // Before its first start the engine has only the list it ships with.
+  write(path.join(engine, 'assets', 'apps.json'), JSON.stringify({ env: {}, apps: [{ name: 'Desktop', 'image-path': 'desktop.png' }] }));
+  assert.deepStrictEqual(host.addGames(['steam:1145360', 'nothing:1']), { ok: true, added: 1 });
+  let list = JSON.parse(fs.readFileSync(apps, 'utf8'));
+  const cover = path.join(host.paths().covers, 'steam-1145360.png');
+  assert.deepStrictEqual(list, {
+    env: {},
+    apps: [
+      { name: 'Desktop', 'image-path': 'desktop.png' },
+      { name: 'Hades', detached: ['steam://rungameid/1145360'], 'image-path': cover, 'solstice-id': 'steam:1145360' },
+    ],
+  });
+  assert.strictEqual(fs.readFileSync(cover, 'utf8'), 'png of hades');
+  assert.strictEqual(fileURLToPath(host.offers()[1].art), cover);
+
+  // What the user set up by hand is kept, and counts as being on offer.
+  list.env.PATH = '$(PATH);C:\\Tools';
+  list.apps.push({ name: 'My Knight', cmd: 'steam://rungameid/367520', 'prep-cmd': [{ do: 'a', undo: 'b' }] });
+  fs.writeFileSync(apps, JSON.stringify(list), 'utf8');
+  scan = await host.scanGames(options);
+  assert.deepStrictEqual(scan.found.filter((game) => game.added).map((game) => game.id), ['steam:1145360', 'steam:367520']);
+
+  // Everything: nothing twice, no two of one name, a $ kept a plain $, and a
+  // picture that cannot be read left out.
+  assert.deepStrictEqual(host.addGames(scan.found.map((game) => game.id)), { ok: true, added: 6 });
+  const before = list;
+  list = JSON.parse(fs.readFileSync(apps, 'utf8'));
+  assert.deepStrictEqual(list.env, before.env);
+  assert.deepStrictEqual(list.apps.slice(0, 3), before.apps);
+  assert.strictEqual(list.apps.length, 9);
+  const entry = (id) => list.apps.find((app) => app['solstice-id'] === id);
+  assert.strictEqual(entry('epic:Hades2').name, 'Hades (Epic Games)');
+  assert.strictEqual(entry('epic:Hades2').cmd, 'com.epicgames.launcher://apps/ns%3Aitem%3AHades2?action=launch&silent=true');
+  assert.deepStrictEqual(entry('steam:413150'), { name: 'Stardew Valley', detached: ['steam://rungameid/413150'], 'solstice-id': 'steam:413150' });
+  assert.strictEqual(entry('gog:1').cmd, `"${witcher.replace('$', '$$$$')}" -skip`);
+  assert.strictEqual(entry('gog:1')['working-dir'], path.dirname(witcher).replace('$', '$$$$'));
+  assert.deepStrictEqual(entry('ubisoft:720').detached, ['uplay://launch/720/0']);
+  assert.strictEqual(entry('ubisoft:720').name, 'Witcher $$3');
+  assert.strictEqual(host.offers().find((game) => game.id === 'ubisoft:720').name, 'Witcher $3');
+  assert.deepStrictEqual(entry('xbox:Studio.Game_abc').detached, ['explorer.exe shell:AppsFolder\\Studio.Game_abc!App']);
+  assert.deepStrictEqual(host.addGames(scan.found.map((game) => game.id)), { ok: true, added: 0 });
+
+  // Only what Solstice added can be taken off again.
+  assert.strictEqual(host.removeGame('gog:1').ok, true);
+  assert.strictEqual(host.removeGame(undefined).ok, false);
+  assert.deepStrictEqual(host.offers().map((game) => game.name), [
+    'Desktop', 'Hades', 'My Knight', 'Forza', 'Hades (Epic Games)', 'Oxenfree', 'Stardew Valley', 'Witcher $3',
+  ]);
+
+  // A list that cannot be read is never written over.
+  fs.writeFileSync(apps, '{ half a file', 'utf8');
+  assert.strictEqual(host.addGames(['gog:1']).ok, false);
+  assert.strictEqual(host.removeGame('gog:1').ok, false);
+  assert.strictEqual(fs.readFileSync(apps, 'utf8'), '{ half a file');
+
+  // ---- launchers that are not there ----
+
+  const bare = await host.scanGames({
+    query: async () => { throw new Error('PowerShell is not allowed'); },
+    steamRoot: path.join(root, 'nowhere'),
+    epicManifests: path.join(root, 'nowhere'),
+  });
+  assert.deepStrictEqual(bare, { found: [], failed: ['GOG, Ubisoft and Xbox'] });
+
+  // On Windows, the question itself: it runs, and answers in the shape above.
+  if (process.platform === 'win32') {
+    const answer = await queryWindows();
+    assert.deepStrictEqual(Object.keys(answer), ['steam', 'gog', 'ubisoft', 'xbox']);
+    assert.ok(Array.isArray(answer.gog) && Array.isArray(answer.ubisoft) && Array.isArray(answer.xbox));
+    await host.scanGames();
+  }
+
+  fs.rmSync(root, { recursive: true, force: true });
+  console.log('games tests passed');
+})();

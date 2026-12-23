@@ -14,7 +14,7 @@ Module._resolveFilename = function (request, ...rest) {
   return request === 'electron' ? stubPath : resolve.call(this, request, ...rest);
 };
 
-const { streamArgs, pairArgs, quitArgs, pickAsset } = require('../src/main/engine');
+const { streamArgs, pairArgs, quitArgs, pickAsset, parseArt } = require('../src/main/engine');
 const config = require('../src/main/config');
 
 // Input choices are per PC and normalised: anything the engine would not
@@ -181,5 +181,39 @@ assert.deepStrictEqual(
   config.normalizePins({ pc: ['Hades', 'Hades', '', 4, 'Portal'], empty: [], broken: 'Hades' }),
   { pc: ['Hades', 'Portal'] },
 );
+
+// The engine's long list says where each game's picture is kept.
+{
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'solstice art '));
+  const picture = (name, width, height) => {
+    const header = Buffer.alloc(24);
+    header.write('\x89PNG\r\n\x1a\n', 'latin1');
+    header.writeUInt32BE(width, 16);
+    header.writeUInt32BE(height, 20);
+    fs.writeFileSync(path.join(folder, name), header);
+    return path.join(folder, name);
+  };
+  const address = (file) => `file://${process.platform === 'win32' ? '/' : ''}${file.replace(/\\/g, '/')}`;
+  const real = picture('1.png', 600, 900);
+  const percent = picture('50% off.png', 600, 900);
+  const generic = picture('2.png', 130, 180);
+  const read = parseArt([
+    'Name, ID, HDR Support, App Collection Game, Hidden, Direct Launch, Boxart URL',
+    `"Hades",1,true,false,false,false,"${address(real)}"`,
+    `"The ""Best"", Game",2,true,false,false,false,"${address(percent)}"`,
+    `"Placeholder",3,false,false,false,false,"${address(generic)}"`,
+    '"Not yet",4,false,false,false,false,"qrc:/res/no_app_image.png"',
+    `"Gone",5,false,false,false,false,"${address(path.join(folder, 'gone.png'))}"`,
+    'something else',
+  ].join('\r\n'));
+  assert.deepStrictEqual(Object.keys(read.art), ['Hades', 'The "Best", Game']);
+  assert.strictEqual(path.resolve(read.art.Hades), real);
+  assert.strictEqual(path.resolve(read.art['The "Best", Game']), percent);
+  assert.deepStrictEqual(read.missing, ['Not yet']);
+  fs.rmSync(folder, { recursive: true });
+}
 
 console.log('app tests passed');
