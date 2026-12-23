@@ -1,0 +1,44 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Python syntax
+        run: python -m py_compile main.py py_modules/sunshine.py
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Build frontend
+        run: pnpm run build
+
+      - name: Package Decky plugin
+        run: |
+          zip -r solstice-plugin.zip \
+            plugin.json package.json main.py py_modules bin dist assets LICENSE README.md licenses
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solstice-plugin
+          path: solstice-plugin.zip

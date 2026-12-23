@@ -1,0 +1,11 @@
+{
+  "name": "Solstice",
+  "author": "PossiblyPengu",
+  "flags": ["root"],
+  "api_version": 1,
+  "publish": {
+    "tags": ["root", "streaming", "moonlight", "sunshine", "steam-deck"],
+    "description": "One plugin for both ends of the Moonlight + Sunshine setup: stream from your PC to this Deck, or this Deck to other devices.",
+    "image": "https://raw.githubusercontent.com/PossiblyPengu/Solstice/main/assets/solstice.svg"
+  }
+}

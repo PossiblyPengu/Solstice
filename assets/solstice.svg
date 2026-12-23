@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Solstice: Moonlight and Sunshine lined up as one -->
+  <defs>
+    <clipPath id="circleClip">
+      <circle cx="256" cy="256" r="168"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="#12151d"/>
+  <!-- Sun half -->
+  <g clip-path="url(#circleClip)">
+    <circle cx="168" cy="256" r="168" fill="#f6b73c"/>
+    <circle cx="344" cy="256" r="150" fill="#12151d"/>
+  </g>
+  <!-- Moon half -->
+  <g clip-path="url(#circleClip)">
+    <circle cx="344" cy="256" r="168" fill="#c9d6ff"/>
+    <circle cx="250" cy="256" r="128" fill="#12151d"/>
+  </g>
+  <circle cx="256" cy="256" r="168" fill="none" stroke="#ffffff" stroke-width="10" opacity="0.85"/>
+  <!-- Sun rays -->
+  <g stroke="#f6b73c" stroke-width="14" stroke-linecap="round">
+    <line x1="256" y1="46" x2="256" y2="76"/>
+    <line x1="132" y1="84" x2="153" y2="105"/>
+    <line x1="380" y1="84" x2="359" y2="105"/>
+    <line x1="58" y1="256" x2="88" y2="256"/>
+    <line x1="424" y1="256" x2="454" y2="256"/>
+  </g>
+</svg>
