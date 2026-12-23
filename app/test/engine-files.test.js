@@ -169,13 +169,13 @@ assert.strictEqual(service.state(), 'missing', 'hosting is already set up on thi
     assert.strictEqual(anno['prep-cmd'][0].elevated, false);
 
     // A picture for one of them, as the Deck then gets it.
-    const deck = { address: '127.0.0.1', info: deckInfo, identity, certificate: right.paired.computer.certificate };
-    const annoAt = async () => (await gamestream.games(deck)).find((game) => game.name === 'Anno').id;
+    const paired = { address: '127.0.0.1', info: deckInfo, identity, certificate: right.paired.computer.certificate };
+    const annoAt = async () => (await gamestream.games(paired)).find((game) => game.name === 'Anno').id;
     const bare = await annoAt();
     const picture = path.join(host.paths().engine, 'assets', 'steam.png');
     ok(await host.useCoverFile({ name: 'Anno' }, picture));
     assert.notStrictEqual(await annoAt(), bare, 'another picture is another number');
-    assert.ok((await gamestream.picture({ ...deck, id: await annoAt() })).equals(fs.readFileSync(picture)));
+    assert.ok((await gamestream.picture({ ...paired, id: await annoAt() })).equals(fs.readFileSync(picture)));
     const covered = JSON.parse(fs.readFileSync(host.paths().apps, 'utf8')).apps.find((app) => app.name === 'Anno');
     assert.deepStrictEqual({ ...covered, 'image-path': undefined }, { ...anno, 'image-path': undefined });
     ok(await host.removeGame('steam:1145360'));
