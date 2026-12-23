@@ -13,7 +13,8 @@ Solstice still does not reimplement the streaming: the app drives the official M
 
 Install the AppImage from the [latest release](https://github.com/PossiblyPengu/Solstice/releases), then add it to Steam as a non-Steam game and launch it from Game Mode (that is what gives it the Deck's fullscreen session and the controller). Every push to main publishes a new release, and **App updates** in Settings checks the newest one, downloads it and restarts into it.
 
-- **Add PC** — the address of the PC running the stream host, saved with a name of your choosing
+- **Finds your PC** — with no PC saved the app searches the local network when it opens, and **On your network** in Settings searches again: a found PC is added with one press, along with its MAC address so it can be woken later. PCs are found the way Moonlight finds them (the host engine announces itself over mDNS); on a router that blocks that, the app asks each address of the Deck's own subnet instead. A saved PC that turns up under another address is offered with **Use this address**
+- **Add by address** — for a PC the search cannot see: its address, saved with a name of your choosing
 - **Games** — the PC's app list, kept between launches; **Refresh** asks the PC again. Games are ordered with the most recently streamed first, and a small **Recently played** row sits above the grid from the app's own record of when each game was last streamed, so it needs nothing from the PC
 - **Pin games** — with a game selected, **Pin** in the stream bar saves it per PC: pinned games appear in a **Pinned** row above Recently played, sort before the rest of the grid and carry a small pin marker on their tile; **Unpin** returns the game to the recent-first order, and removing a PC removes its pins
 - **Stream** — starts a session with the chosen preset and steps the app window back; picking the same game twice streams it

@@ -13,6 +13,9 @@ const view = {
   busy: false,
   online: null,
   editing: null,
+  // The PCs the last search of the local network found; null before one.
+  found: null,
+  searching: false,
   // The pairing the Deck is waiting on: the PIN it chose, and where it is going.
   pairing: null,
   // Set when a stream was asked for while the PC was not answering: the offer
@@ -129,6 +132,68 @@ function messageBar() {
   return `<p class="message ${kind}">${escapeHtml(view.message.text)}</p>`;
 }
 
+// The PCs a search found that are not saved yet, or that are saved under an
+// address they no longer have.
+function foundSection() {
+  const found = (view.found || []).filter((entry) => !entry.saved || entry.moved);
+  const rows = found.map((entry) => `
+    <div class="hostrow">
+      <div>
+        <div class="name">${escapeHtml(entry.name)}</div>
+        <div class="addr">${escapeHtml(entry.address)}${entry.moved ? ' · saved with another address' : ''}</div>
+      </div>
+      <span class="spacer"></span>
+      <button class="primary" data-action="add-found" data-uid="${escapeHtml(entry.uid)}">${entry.moved ? 'Use this address' : 'Add'}</button>
+    </div>`).join('');
+  let hint = '';
+  if (view.searching) {
+    hint = 'Looking for PCs on your network…';
+  } else if (view.found && !found.length) {
+    hint = view.found.length
+      ? 'Every PC found on your network is already added.'
+      : 'No PC found. It has to be on, with Solstice hosting on it, and on the same network as this Deck.';
+  }
+  return `
+    <div id="found">
+      <div class="section-title">
+        On your network
+        <button data-action="search-hosts" ${view.searching ? 'disabled' : ''}>${view.searching ? 'Searching…' : 'Search'}</button>
+      </div>
+      ${rows}
+      ${hint ? `<p class="hint">${hint}</p>` : ''}
+    </div>`;
+}
+
+// A search ends while the user may be typing elsewhere on the screen, so only
+// its own section is drawn again.
+function showFound() {
+  const section = document.getElementById('found');
+  if (!section) {
+    return;
+  }
+  const focused = section.contains(document.activeElement);
+  section.outerHTML = foundSection();
+  if (focused) {
+    document.querySelector('#found button:not([disabled])')?.focus();
+  }
+}
+
+async function searchHosts(sweep) {
+  if (view.searching) {
+    return;
+  }
+  view.searching = true;
+  showFound();
+  const result = await window.solstice.discoverHosts(sweep);
+  view.searching = false;
+  if (result.ok) {
+    view.found = result.found;
+    showFound();
+  } else {
+    say(result.message, 'error');
+  }
+}
+
 function library() {
   const { host, games, engine } = view.data;
   if (!host) {
@@ -136,8 +201,9 @@ function library() {
       <div class="empty">
         <h2>Add your PC</h2>
         <p>Solstice streams the games your PC can run. Add the PC once: the app keeps its address, pairs through the streaming engine, and lists every game it offers here.</p>
+        ${foundSection()}
         <div class="actions">
-          <button class="primary" data-action="add-host">Add PC</button>
+          <button data-action="add-host">Add by address</button>
           ${engine.available ? '' : '<span class="hint">The streaming engine is not installed yet; the app will look for it once a PC is added.</span>'}
         </div>
       </div>`;
@@ -537,8 +603,9 @@ function settings() {
   return `
     <div class="section-title">Your PCs</div>
     ${rows || '<p class="hint">No PC added yet.</p>'}
+    ${foundSection()}
     <div class="actions roomy">
-      <button class="primary" data-action="add-host">Add PC</button>
+      <button data-action="add-host">Add by address</button>
     </div>
     ${inputSection()}
     ${presetsSection()}
@@ -832,6 +899,9 @@ async function load() {
     checkOnline();
   }
   render();
+  if (view.data.role !== 'host' && !view.data.host) {
+    searchHosts(true);
+  }
 
   // Streaming, stopping and pairing all happen outside this window, so both
   // screens follow the app's state rather than waiting for a click.
@@ -979,7 +1049,43 @@ async function act(action, element) {
       view.screen = 'settings';
       view.message = null;
       render();
+      // Only a search the user asks for, or one with no PC saved at all, goes
+      // through the whole subnet.
+      searchHosts(!view.data.host);
       return;
+
+    case 'search-hosts':
+      searchHosts(true);
+      return;
+
+    case 'add-found': {
+      const entry = (view.found || []).find((pc) => pc.uid === element.dataset.uid);
+      if (!entry) {
+        return;
+      }
+      const known = view.data.hosts.find((host) => host.id === entry.saved);
+      const saved = await window.solstice.saveHost({
+        id: known?.id,
+        name: known?.name || entry.name,
+        address: entry.address,
+        mac: known?.mac || entry.mac,
+        uid: entry.uid,
+      });
+      if (!saved.ok) {
+        say(saved.message, 'error');
+        return;
+      }
+      entry.saved = saved.state.host.id;
+      entry.moved = false;
+      view.data = saved.state;
+      view.online = null;
+      view.selected = null;
+      // The library is where the next step is: pairing, or the PC's games.
+      view.screen = 'library';
+      say(known ? `${known.name} is now at ${entry.address}.` : `${entry.name} was added.`, 'ok');
+      await checkOnline();
+      return;
+    }
 
     case 'diagnostics': {
       view.screen = 'diagnostics';
@@ -1081,6 +1187,12 @@ async function act(action, element) {
       view.data = await window.solstice.removeHost(element.dataset.id);
       view.selected = null;
       view.online = null;
+      for (const entry of view.found || []) {
+        if (entry.saved === element.dataset.id) {
+          entry.saved = null;
+          entry.moved = false;
+        }
+      }
       render();
       return;
 
@@ -1271,6 +1383,9 @@ async function act(action, element) {
       view.screen = next === 'host' ? 'host' : 'library';
       view.message = null;
       render();
+      if (next === 'client' && !view.data.host) {
+        searchHosts(true);
+      }
       return;
     }
 

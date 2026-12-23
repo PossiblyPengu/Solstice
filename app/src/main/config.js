@@ -279,8 +279,10 @@ function selectHost(id) {
 
 // A PC is saved with a name of the user's choosing, because the address is
 // what the engine needs while the name is what the library shows. Its MAC
-// address is what wakes it when it is asleep, so it is kept alongside.
-function upsertHost({ id, name, address, mac }) {
+// address is what wakes it when it is asleep, so it is kept alongside. The id
+// the PC gave when it was found on the network tells it from any other PC when
+// its address changes; one that was typed in gets it from the next search.
+function upsertHost({ id, name, address, mac, uid }) {
   const cleanAddress = String(address || '').trim();
   const cleanName = String(name || '').trim() || cleanAddress;
   if (!cleanAddress) {
@@ -296,7 +298,10 @@ function upsertHost({ id, name, address, mac }) {
 
   const stored = get();
   const existing = id ? hostById(id) : null;
+  const cleanUid = typeof uid === 'string' ? uid : '';
   if (existing) {
+    // An address typed over may be another PC, so the id goes with the old one.
+    existing.uid = cleanUid || (existing.address === cleanAddress ? existing.uid || '' : '');
     existing.name = cleanName;
     existing.address = cleanAddress;
     existing.mac = cleanMac;
@@ -307,6 +312,7 @@ function upsertHost({ id, name, address, mac }) {
       name: cleanName,
       address: cleanAddress,
       mac: cleanMac,
+      uid: cleanUid,
       app: 'Desktop',
       input: normalizeInput(),
     });
@@ -314,6 +320,34 @@ function upsertHost({ id, name, address, mac }) {
   }
   save();
   return { ok: true, host: selectedHost() };
+}
+
+// What a search found, set against the saved PCs. `answers` is the id that
+// answered on each saved PC's own address ({ [host id]: uid or null }), which
+// is how a PC that was typed in - by address or by name - is recognised.
+// `saved` is the saved PC an entry is, and `moved` says that PC no longer
+// answers where it was saved.
+function matchFound(found, answers) {
+  const seen = new Set(found.map((entry) => entry.uid));
+  let changed = false;
+  for (const host of hosts()) {
+    const uid = answers[host.id];
+    if (uid && uid !== host.uid && !seen.has(host.uid)) {
+      host.uid = uid;
+      changed = true;
+    }
+  }
+  if (changed) {
+    save();
+  }
+  return found.map((entry) => {
+    const host = hosts().find((saved) => saved.uid === entry.uid);
+    return {
+      ...entry,
+      saved: host ? host.id : null,
+      moved: Boolean(host) && answers[host.id] !== entry.uid,
+    };
+  });
 }
 
 function removeHost(id) {
@@ -487,6 +521,7 @@ module.exports = {
   selectedHost,
   selectHost,
   upsertHost,
+  matchFound,
   removeHost,
   gamesFor,
   setGames,

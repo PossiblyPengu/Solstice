@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('solstice', {
   getState: () => ipcRenderer.invoke('state:get'),
   selectHost: (id) => ipcRenderer.invoke('hosts:select', id),
   saveHost: (host) => ipcRenderer.invoke('hosts:save', host),
+  discoverHosts: (sweep) => ipcRenderer.invoke('hosts:discover', sweep),
   setHostInput: (id, input) => ipcRenderer.invoke('hosts:input', id, input),
   removeHost: (id) => ipcRenderer.invoke('hosts:remove', id),
   refreshApps: () => ipcRenderer.invoke('apps:refresh'),

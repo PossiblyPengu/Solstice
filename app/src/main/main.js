@@ -13,6 +13,7 @@ const crypto = require('node:crypto');
 const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, globalShortcut, shell, clipboard } = require('electron');
 const config = require('./config');
 const diagnostics = require('./diagnostics');
+const discover = require('./discover');
 const engine = require('./engine');
 const docked = require('./docked');
 const host = require('./host');
@@ -570,6 +571,22 @@ ipcMain.handle('hosts:select', (_event, id) => {
 ipcMain.handle('hosts:save', (_event, entry) => {
   const saved = config.upsertHost(entry || {});
   return saved.ok ? { ok: true, state: state() } : { ok: false, message: saved.message };
+});
+
+// Look for PCs on the local network. `sweep` also asks every address of the
+// subnet when no PC announces itself.
+ipcMain.handle('hosts:discover', async (_event, sweep) => {
+  try {
+    const found = await discover.discover({ sweep: sweep === true });
+    const answers = {};
+    await Promise.all(config.hosts().map(async (entry) => {
+      answers[entry.id] = (await discover.identify(entry.address))?.uid || null;
+    }));
+    return { ok: true, found: config.matchFound(found, answers) };
+  } catch (error) {
+    diagnostics.record('network', `Looking for PCs failed: ${error.message}`);
+    return { ok: false, message: 'Solstice could not search this network.' };
+  }
 });
 
 ipcMain.handle('hosts:input', (_event, id, input) => {
