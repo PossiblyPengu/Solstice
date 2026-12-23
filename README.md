@@ -32,6 +32,7 @@ Carried over from [Decky Sunshine](https://github.com/s0t7x/decky-sunshine):
 
 - [Decky Loader](https://decky.xyz)
 - A Steam Deck on SteamOS (Game Mode)
+- Do not run Decky Sunshine alongside Solstice: both manage the same Sunshine installation (uninstall it first, or keep only one enabled)
 - For the client side: Moonlight (`com.moonlight_stream.Moonlight`) is installed by the plugin from Flathub; pair once in Moonlight before streaming
 - For the host side: the plugin manages Sunshine itself (as Decky Sunshine does)
 
@@ -67,7 +68,7 @@ Press **Stream** in Solstice and Steam launches the shortcut; you can also start
 - Pairing, Moonlight settings (resolution, bitrate, codec) and HDR stay in Moonlight's own UI; Solstice does not override them.
 - The host panel is based on Decky Sunshine, so host features behave as they do there.
 - The client shortcut path is fixed at `/bin/bash` plus `bin/stream.sh`; if a launch fails after a manual Steam shortcut edit, launch **Stream** from Solstice again to repair it.
-- Built for personal use on Steam Deck; tested through GitHub Actions build and Python syntax checks, not on hardware from this chat.
+- Built for personal use on Steam Deck; the included GitHub Actions workflow checks the Python syntax and builds the plugin ZIP.
 
 ## Credits and licence
 
