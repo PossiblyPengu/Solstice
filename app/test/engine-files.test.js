@@ -36,6 +36,19 @@ const host = require('../src/main/host');
 const service = require('../src/main/service');
 const diagnostics = require('../src/main/diagnostics');
 
+// A paired Deck is a certificate, and the engine drops one that it cannot read.
+const deck = `-----BEGIN CERTIFICATE-----
+MIIBmzCCAUGgAwIBAgIUI25PouWd6Zq0n59qa0ci1MD8nkAwCgYIKoZIzj0EAwIw
+IzEhMB8GA1UEAwwYTlZJRElBIEdhbWVTdHJlYW0gQ2xpZW50MB4XDTI2MTIyMzIy
+NTM1MFoXDTQ2MTIxODIyNTM1MFowIzEhMB8GA1UEAwwYTlZJRElBIEdhbWVTdHJl
+YW0gQ2xpZW50MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEoJ6VEN9mlj6ZMmA
+qwHvXXS9/l4PpfaJ1ynzQMCdZSbIr239Kig8oAnwYkkL5U/uttav9JIXYX4gnFqv
+vM1PtqNTMFEwHQYDVR0OBBYEFFYb6ky2ASSU3o4/ph6zesVs8uZhMB8GA1UdIwQY
+MBaAFFYb6ky2ASSU3o4/ph6zesVs8uZhMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZI
+zj0EAwIDSAAwRQIhAI1tMeYv4I/Kg61TzAQNX0B9ExSywo0csYQuU6IQu3KHAiBd
+mvG9G1mx1YuER8anu/zmF03RWW61SUYxCqM8R+8z/g==
+-----END CERTIFICATE-----
+`;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const ok = (result) => assert.strictEqual(result.ok, true, `${result.message} ${JSON.stringify(diagnostics.list?.() || '')}`);
 const powershell = (code) => spawnSync('powershell', ['-NoProfile', '-Command', code], { encoding: 'utf8' }).stdout.trim();
@@ -56,7 +69,7 @@ assert.strictEqual(service.state(), 'missing', 'hosting is already set up on thi
     assert.strictEqual(spawnSync(oldExe, [beforeConfig, '--creds', 'solstice', 'old'], { cwd: before, windowsHide: true }).status, 0);
     const oldState = path.join(before, 'config', 'sunshine_state.json');
     const kept = JSON.parse(fs.readFileSync(oldState, 'utf8'));
-    kept.root = { ...kept.root, uniqueid: '0123456789ABCDEF', named_devices: [{ name: 'Steam Deck', uuid: 'A-1', cert: 'x' }] };
+    kept.root = { ...kept.root, uniqueid: '0123456789ABCDEF', named_devices: [{ name: 'Steam Deck', uuid: 'A-1', cert: deck, enabled: true }] };
     fs.writeFileSync(oldState, JSON.stringify(kept));
     const oldApps = path.join(before, 'config', 'apps.json');
     const apps = JSON.parse(fs.readFileSync(oldApps, 'utf8'));
@@ -108,15 +121,18 @@ assert.strictEqual(service.state(), 'missing', 'hosting is already set up on thi
     // ---- games and settings, through the engine ----
 
     await host.scanGames({
-      query: async () => ({ steam: null, gog: [{ id: '1', name: 'The Witcher 3', exe: process.execPath, dir: path.dirname(process.execPath) }], ubisoft: [], xbox: [] }),
+      query: async () => ({ steam: null, gog: [{ id: '1', name: 'The Witcher 3', exe: process.execPath, dir: path.dirname(process.execPath) }], ubisoft: [{ id: '720', name: 'Anno', dir: path.dirname(process.execPath) }], xbox: [] }),
       steamRoot: path.join(root, 'nowhere'),
       epicManifests: path.join(root, 'nowhere'),
     });
-    assert.deepStrictEqual(await host.addGames(['gog:1']), { ok: true, added: 1 });
-    const added = JSON.parse(fs.readFileSync(host.paths().apps, 'utf8')).apps.find((app) => app['solstice-id'] === 'gog:1');
-    assert.strictEqual(added.name, 'The Witcher 3');
-    assert.ok(added.cmd.includes('node.exe'), added.cmd);
-    assert.strictEqual(added['prep-cmd'].length, 1);
+    assert.deepStrictEqual(await host.addGames(['gog:1', 'ubisoft:720']), { ok: true, added: 2 });
+    const { apps: listed } = JSON.parse(fs.readFileSync(host.paths().apps, 'utf8'));
+    const [witcher, anno] = ['gog:1', 'ubisoft:720'].map((id) => listed.find((app) => app['solstice-id'] === id));
+    assert.strictEqual(witcher.name, 'The Witcher 3');
+    assert.ok(witcher.cmd.includes('node.exe'), witcher.cmd);
+    assert.deepStrictEqual(anno.detached, ['uplay://launch/720/0']);
+    assert.match(anno['prep-cmd'][0].undo, /close-game\.ps1/);
+    assert.strictEqual(anno['prep-cmd'][0].elevated, false);
     ok(await host.removeGame('steam:1145360'));
     const names = host.offers().map((game) => game.name);
     assert.ok(!names.includes('Hades') && names.includes('The Witcher 3') && names.includes('Desktop'), names.join());
@@ -129,6 +145,7 @@ assert.strictEqual(service.state(), 'missing', 'hosting is already set up on thi
     assert.deepStrictEqual([host.options().matchScreen, host.options().gamepad], [true, 'x360']);
     const said = fs.readFileSync(log, 'utf8');
     assert.ok(!/unrecognized/i.test(said), said);
+    assert.match(said, /Using (realtime|high) GPU priority/, 'what the administrator rights are for');
     console.log(said.split(/\r?\n/).filter((line) => /dd_config|gamepad|priority|privilege/i.test(line)).join('\n'));
 
     // ---- a newer engine over it, while it runs ----
@@ -137,8 +154,8 @@ assert.strictEqual(service.state(), 'missing', 'hosting is already set up on thi
     assert.strictEqual(host.running(), false);
     assert.ok(host.offers().some((game) => game.name === 'The Witcher 3'));
     assert.strictEqual(host.options().gamepad, 'x360');
-    assert.strictEqual(host.pairedClients().length, 1);
     ok(await host.start());
+    assert.deepStrictEqual(host.pairedClients(), [{ uuid: 'A-1', name: 'Steam Deck' }]);
     ok(await host.stop());
     assert.strictEqual(service.state(), 'stopped');
     assert.strictEqual(powershell('@(Get-Process sunshine -ErrorAction SilentlyContinue).Count'), '0');
