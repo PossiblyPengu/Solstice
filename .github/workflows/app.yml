@@ -166,10 +166,13 @@ jobs:
         run: |
           mkdir engines && cd engines
           asset() {
-            gh api "repos/$1/releases/$2" --jq "[.assets[] | select(.name | test(\"$3\"))][0].browser_download_url"
+            gh api "repos/$1/releases/$2" > release.json
+            echo "$1 $(jq -r .tag_name release.json)" >&2
+            jq -er --arg name "$3" '[.assets[] | select(.name | test($name))][0].browser_download_url' release.json \
+              || { jq -r '.assets[].name' release.json >&2; return 1; }
           }
           curl -fsSL -o moonlight "$(asset moonlight-stream/moonlight-qt '${{ matrix.moonlight }}' '^Moonlight-.*x86_64[.]AppImage$')"
-          curl -fsSL -o sunshine.deb "$(asset LizardByte/Sunshine latest '^sunshine-ubuntu-24[.]04-amd64[.]deb$')"
+          curl -fsSL -o sunshine.deb "$(asset LizardByte/Sunshine latest 'ubuntu.?24[.]04.amd64[.]deb$')"
           chmod +x moonlight
           sudo apt-get update -q
           sudo apt-get install -qy ./sunshine.deb xvfb x11-utils imagemagick libgl1 libegl1 libopengl0
