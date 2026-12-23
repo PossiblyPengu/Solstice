@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld('solstice', {
   // overlay that puts those in reach while the stream covers the screen.
   endSession: () => ipcRenderer.invoke('session:end'),
   quitGame: () => ipcRenderer.invoke('session:quit-game'),
+  openGame: () => ipcRenderer.invoke('session:open-game'),
+  restartHost: () => ipcRenderer.invoke('host:restart'),
+  setHostOptions: (values) => ipcRenderer.invoke('host:options', values),
+  openDriverPage: () => ipcRenderer.invoke('host:driver-page'),
   switchSessionPreset: (mode) => ipcRenderer.invoke('session:preset', mode),
   toggleOverlay: () => ipcRenderer.invoke('session:overlay'),
   hideOverlay: () => ipcRenderer.invoke('session:hide-overlay'),

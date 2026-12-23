@@ -46,7 +46,7 @@ if ($packages.Count) {
       $visuals = ([xml](Get-Content -LiteralPath (Join-Path $_.InstallLocation 'MicrosoftGame.config') -Raw -Encoding UTF8)).Game.ShellVisuals
       $logo = @($visuals.Square480x480Logo, $visuals.Square150x150Logo, $visuals.StoreLogo) | Where-Object { $_ } | Select-Object -First 1
       if ($logo) { $logo = Join-Path $_.InstallLocation $logo }
-      [pscustomobject]@{ id = $family; name = $app.Name; app = $app.AppID; logo = $logo }
+      [pscustomobject]@{ id = $family; name = $app.Name; app = $app.AppID; dir = $_.InstallLocation; logo = $logo }
     }
   })
 }
@@ -180,6 +180,7 @@ function steamGames(root) {
         source: 'Steam',
         name: app.name,
         detached: `steam://rungameid/${app.appid}`,
+        folder: app.installdir ? path.join(manifests, 'common', app.installdir) : null,
         cover: steamCover(root, app.appid),
       });
     }
@@ -211,6 +212,7 @@ function epicGames(manifests) {
       source: 'Epic Games',
       name: item.DisplayName,
       cmd: `com.epicgames.launcher://apps/${target}?action=launch&silent=true`,
+      folder: item.InstallLocation,
     });
   }
   return games;
@@ -239,6 +241,7 @@ function ubisoftGames(entries) {
       source: 'Ubisoft',
       name: entry.name || path.basename(entry.dir),
       detached: `uplay://launch/${entry.id}/0`,
+      folder: entry.dir,
     }));
 }
 
@@ -250,6 +253,7 @@ function xboxGames(entries) {
       source: 'Xbox',
       name: entry.name,
       detached: `explorer.exe shell:AppsFolder\\${entry.app}`,
+      folder: entry.dir,
       cover: entry.logo && isFile(entry.logo) ? entry.logo : null,
     }));
 }

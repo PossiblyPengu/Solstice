@@ -82,7 +82,11 @@ const serverInfo = (uid, hostname) => `<?xml version="1.0" encoding="utf-8"?>
 <root status_code="200"><hostname>${hostname}</hostname><appversion>7.1.431.-1</appversion>
 <uniqueid>${uid}</uniqueid><mac>00:00:00:00:00:00</mac></root>`;
 
-assert.deepStrictEqual(discover.parseServerInfo(serverInfo('ID-1', 'Tom &amp; Jo&apos;s PC')), { uid: 'ID-1', name: 'Tom & Jo\'s PC' });
+assert.deepStrictEqual(discover.parseServerInfo(serverInfo('ID-1', 'Tom &amp; Jo&apos;s PC')), { uid: 'ID-1', name: 'Tom & Jo\'s PC', game: 0 });
+assert.strictEqual(
+  discover.parseServerInfo(serverInfo('ID-1', 'Desk').replace('</root>', '<currentgame>881448767</currentgame></root>')).game,
+  881448767,
+);
 assert.strictEqual(discover.parseServerInfo('<root status_code="404"><uniqueid>x</uniqueid></root>'), null);
 assert.strictEqual(discover.parseServerInfo('<html>A router</html>'), null);
 assert.strictEqual(discover.parseServerInfo(serverInfo('', 'No id')), null);
@@ -127,7 +131,7 @@ assert.strictEqual(discover.hardwareAddress('192.168.1.2', arp), null);
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const { port } = server.address();
-  assert.deepStrictEqual(await discover.identify('127.0.0.1', { port }), { uid: 'ID-1', name: 'Desk' });
+  assert.deepStrictEqual(await discover.identify('127.0.0.1', { port }), { uid: 'ID-1', name: 'Desk', game: 0 });
   reply = 'x'.repeat(200 * 1024);
   assert.strictEqual(await discover.identify('127.0.0.1', { port }), null, 'an endless answer');
   reply = null;

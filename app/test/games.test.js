@@ -9,6 +9,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawn, spawnSync } = require('node:child_process');
 const { fileURLToPath } = require('node:url');
 
 const Module = require('node:module');
@@ -50,9 +51,10 @@ assert.deepStrictEqual(parseVdf(''), {});
 
 const steam = path.join(root, 'Steam');
 const second = path.join(root, 'SecondDrive');
+const folderOf = (library, name) => path.join(library, 'steamapps', 'common', name);
 const manifest = (library, id, name, flags = 4) => write(
   path.join(library, 'steamapps', `appmanifest_${id}.acf`),
-  `"AppState"\n{\n"appid" "${id}"\n"name" "${name}"\n"StateFlags" "${flags}"\n}`,
+  `"AppState"\n{\n"appid" "${id}"\n"name" "${name}"\n"StateFlags" "${flags}"\n"installdir" "${name}"\n}`,
 );
 write(
   path.join(steam, 'steamapps', 'libraryfolders.vdf'),
@@ -112,13 +114,21 @@ const query = async () => ({
   assert.match(art('steam:367520'), /\/a1b2c3\/library_capsule\.jpg$/);
   assert.strictEqual(art('xbox:Studio.Game_abc'), null);
   // The window is told what a game is, never how it is started.
-  assert.ok(scan.found.every((game) => !('cmd' in game) && !('detached' in game)));
+  assert.ok(scan.found.every((game) => !('cmd' in game) && !('detached' in game) && !('folder' in game)));
 
   // ---- onto the engine's list ----
 
   const { apps, engine } = host.paths();
   // Before its first start the engine has only the list it ships with.
   write(path.join(engine, 'assets', 'apps.json'), JSON.stringify({ env: {}, apps: [{ name: 'Desktop', 'image-path': 'desktop.png' }] }));
+  // On a PC a game's folder is a Windows path; the fixtures' are only that there.
+  const closes = (folder) => (process.platform === 'win32' ? {
+    'prep-cmd': [{
+      do: '',
+      undo: `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${path.join(host.paths().config, 'close-game.ps1')}" "${folder}"`,
+      elevated: false,
+    }],
+  } : {});
   assert.deepStrictEqual(host.addGames(['steam:1145360', 'nothing:1']), { ok: true, added: 1 });
   let list = JSON.parse(fs.readFileSync(apps, 'utf8'));
   const cover = path.join(host.paths().covers, 'steam-1145360.png');
@@ -126,7 +136,7 @@ const query = async () => ({
     env: {},
     apps: [
       { name: 'Desktop', 'image-path': 'desktop.png' },
-      { name: 'Hades', detached: ['steam://rungameid/1145360'], 'image-path': cover, 'solstice-id': 'steam:1145360' },
+      { name: 'Hades', detached: ['steam://rungameid/1145360'], 'image-path': cover, ...closes(folderOf(steam, 'Hades')), 'solstice-id': 'steam:1145360' },
     ],
   });
   assert.strictEqual(fs.readFileSync(cover, 'utf8'), 'png of hades');
@@ -150,7 +160,7 @@ const query = async () => ({
   const entry = (id) => list.apps.find((app) => app['solstice-id'] === id);
   assert.strictEqual(entry('epic:Hades2').name, 'Hades (Epic Games)');
   assert.strictEqual(entry('epic:Hades2').cmd, 'com.epicgames.launcher://apps/ns%3Aitem%3AHades2?action=launch&silent=true');
-  assert.deepStrictEqual(entry('steam:413150'), { name: 'Stardew Valley', detached: ['steam://rungameid/413150'], 'solstice-id': 'steam:413150' });
+  assert.deepStrictEqual(entry('steam:413150'), { name: 'Stardew Valley', detached: ['steam://rungameid/413150'], ...closes(folderOf(second, 'Stardew Valley')), 'solstice-id': 'steam:413150' });
   assert.strictEqual(entry('gog:1').cmd, `"${witcher.replace('$', '$$$$')}" -skip`);
   assert.strictEqual(entry('gog:1')['working-dir'], path.dirname(witcher).replace('$', '$$$$'));
   assert.deepStrictEqual(entry('ubisoft:720').detached, ['uplay://launch/720/0']);
@@ -165,6 +175,37 @@ const query = async () => ({
   assert.deepStrictEqual(host.offers().map((game) => game.name), [
     'Desktop', 'Hades', 'My Knight', 'Forza', 'Hades (Epic Games)', 'Oxenfree', 'Stardew Valley', 'Witcher $3',
   ]);
+
+  // ---- closing a game that its launcher started ----
+
+  const command = host.closeCommand('D:\\Games\\Hades $2\\');
+  assert.ok(command.endsWith(`-File "${path.join(host.paths().config, 'close-game.ps1')}" "D:\\Games\\Hades $2"`), command);
+  // Never a drive, or a folder right on one, or anything that is no folder.
+  for (const folder of ['D:\\', 'C:\\Program Files', 'C:\\Program Files\\', 'D:\\Games\\..\\Hades', 'Hades', '', null, undefined, 'D:\\Games\\a" & b']) {
+    assert.strictEqual(host.closeCommand(folder), null, String(folder));
+  }
+  if (process.platform === 'win32') {
+    // What runs from the game's folder is closed, and nothing next to it.
+    const ping = path.join(process.env.SystemRoot, 'System32', 'PING.EXE');
+    const run = (name) => {
+      const file = path.join(root, 'Library', name, 'game.exe');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.copyFileSync(ping, file);
+      return spawn(file, ['-n', '60', '127.0.0.1'], { stdio: 'ignore', windowsHide: true });
+    };
+    const game = run('Hades');
+    const other = run('Hades II');
+    const gone = new Promise((done) => game.on('exit', done));
+    await new Promise((done) => setTimeout(done, 1000));
+    assert.strictEqual(game.exitCode, null);
+    const closed = spawnSync(host.closeCommand(path.join(root, 'Library', 'Hades')), { shell: true, encoding: 'utf8' });
+    assert.strictEqual(closed.status, 0, closed.stderr);
+    await gone;
+    assert.strictEqual(other.exitCode, null, 'another game keeps running');
+    const ended = new Promise((done) => other.on('exit', done));
+    other.kill();
+    await ended;
+  }
 
   // A list that cannot be read is never written over.
   fs.writeFileSync(apps, '{ half a file', 'utf8');

@@ -24,10 +24,8 @@ const CODECS = { auto: 'auto', 'h.264': 'H.264', hevc: 'HEVC', av1: 'AV1' };
 // How this Deck's controls are sent to the PC. These are passed to the
 // engine as its own flags each time a stream starts, so a controller that
 // behaves wrongly in a game can be corrected without opening the engine's UI.
-const GAMEPADS = ['auto', 'x360', 'ds4', 'ds5', 'switch', 'xone', 'xseries', 'generic'];
 const SYSTEM_KEYS = ['never', 'fullscreen', 'always'];
 const DEFAULT_INPUT = {
-  gamepad: 'auto',
   swapButtons: false,
   captureSystemKeys: 'fullscreen',
   absoluteMouse: false,
@@ -36,7 +34,6 @@ const DEFAULT_INPUT = {
 function normalizeInput(values) {
   const source = values && typeof values === 'object' ? values : {};
   return {
-    gamepad: GAMEPADS.includes(source.gamepad) ? source.gamepad : DEFAULT_INPUT.gamepad,
     swapButtons: source.swapButtons === true,
     captureSystemKeys: SYSTEM_KEYS.includes(source.captureSystemKeys)
       ? source.captureSystemKeys
@@ -163,6 +160,8 @@ const state = {
   games: {},
   // Where the engine keeps each game's picture, per PC and by name.
   art: {},
+  // The engine's number for each game, by PC: a PC says by number what is open.
+  gameIds: {},
   // "host" or "client" when the user has chosen a side; null follows the
   // platform, which is a PC for the host and the Deck for the client.
   role: null,
@@ -232,6 +231,7 @@ function get() {
       };
       state.games = stored.games && typeof stored.games === 'object' ? stored.games : {};
       state.art = stored.art && typeof stored.art === 'object' ? stored.art : {};
+      state.gameIds = stored.gameIds && typeof stored.gameIds === 'object' ? stored.gameIds : {};
       state.role = stored.role === 'host' || stored.role === 'client' ? stored.role : null;
       state.statsOnStart = stored.statsOnStart === true;
       state.recent = normalizeRecent(stored.recent);
@@ -359,6 +359,7 @@ function removeHost(id) {
   stored.hosts = stored.hosts.filter((host) => host.id !== id);
   delete stored.games[id];
   delete stored.art[id];
+  delete stored.gameIds[id];
   delete stored.recent[id];
   delete stored.gamePresets[id];
   delete stored.pins[id];
@@ -388,11 +389,18 @@ function artFor(id) {
   return Object.fromEntries(entries.map(([name, file]) => [name, pathToFileURL(file).href]));
 }
 
-function setArt(id, art) {
+function setArt(id, { art, ids }) {
   if (hostById(id)) {
     get().art[id] = art;
+    get().gameIds[id] = ids;
     save();
   }
+}
+
+// The game a PC means by a number, if it is one this app has seen.
+function gameNumbered(id, number) {
+  const entry = Object.entries(get().gameIds[id] || {}).find(([, value]) => value === number);
+  return entry ? entry[0] : null;
 }
 
 // When each game was last streamed from here, for the PC's own games only.
@@ -552,6 +560,7 @@ module.exports = {
   setGames,
   artFor,
   setArt,
+  gameNumbered,
   playedTimes,
   rememberApp,
   recordStreamed,

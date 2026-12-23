@@ -146,6 +146,33 @@ assert.deepStrictEqual(host.trustedDevices(), []);
 host.untrustDevice('10.0.0.9');
 assert.deepStrictEqual(host.trustedDevices(), []);
 
+// ---- what can be set ----
+
+fs.rmSync(host.paths().configFile, { force: true });
+assert.strictEqual(host.options().matchScreen, false);
+assert.strictEqual(host.options().gamepad, 'auto');
+host.ensureConfigLine('min_log_level', 'info');
+assert.strictEqual(host.setOptions({ matchScreen: true, gamepad: 'ds4' }).ok, true);
+assert.strictEqual(host.options().matchScreen, true);
+assert.strictEqual(host.options().gamepad, 'ds4');
+const written = () => fs.readFileSync(host.paths().configFile, 'utf8').trim().split('\n').sort();
+assert.deepStrictEqual(written(), [
+  'dd_config_revert_on_disconnect = enabled',
+  'dd_configuration_option = verify_only',
+  'gamepad = ds4',
+  'min_log_level = info',
+]);
+// One at a time leaves the other alone, and nonsense changes nothing.
+host.setOptions({ matchScreen: false });
+assert.strictEqual(host.options().matchScreen, false);
+host.setOptions({ gamepad: 'banana\nupnp = enabled' });
+host.setOptions(null);
+assert.strictEqual(host.options().gamepad, 'ds4');
+assert.strictEqual(written().length, 4);
+// Nothing runs here, so there is nothing to restart.
+assert.strictEqual(host.status().needsRestart, false);
+fs.rmSync(host.paths().configFile);
+
 // ---- the shape the window renders ----
 
 const status = host.status();
@@ -162,6 +189,7 @@ if (!host.isSupported()) {
   assert.strictEqual(status.installed, false);
   assert.strictEqual(status.firewall, false);
   assert.strictEqual(status.enginePath, null);
+  assert.strictEqual(status.options, null);
   // Starting a host where there is none must answer instead of throwing.
   assert.strictEqual(host.start().ok, false);
   assert.strictEqual(host.createCredentials().ok, false);

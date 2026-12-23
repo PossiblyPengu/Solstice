@@ -20,29 +20,25 @@ const config = require('../src/main/config');
 // Input choices are per PC and normalised: anything the engine would not
 // understand falls back to the default rather than leaving the stream broken.
 assert.deepStrictEqual(config.normalizeInput(null), {
-  gamepad: 'auto',
   swapButtons: false,
   captureSystemKeys: 'fullscreen',
   absoluteMouse: false,
 });
 assert.deepStrictEqual(
   config.normalizeInput({
-    gamepad: 'ds5',
     swapButtons: true,
     captureSystemKeys: 'always',
     absoluteMouse: true,
   }),
   {
-    gamepad: 'ds5',
     swapButtons: true,
     captureSystemKeys: 'always',
     absoluteMouse: true,
   },
 );
 assert.deepStrictEqual(
-  config.normalizeInput({ gamepad: 'bogus', swapButtons: 1, captureSystemKeys: 'sometimes', absoluteMouse: 'yes' }),
+  config.normalizeInput({ gamepad: 'ds5', swapButtons: 1, captureSystemKeys: 'sometimes', absoluteMouse: 'yes' }),
   {
-    gamepad: 'auto',
     swapButtons: false,
     captureSystemKeys: 'fullscreen',
     absoluteMouse: false,
@@ -50,13 +46,13 @@ assert.deepStrictEqual(
 );
 
 assert.deepStrictEqual(streamArgs('192.168.1.20', 'Desktop', null), [
-  'stream', '--quit-after', '192.168.1.20', 'Desktop',
+  'stream', '--no-quit-after', '--game-optimization', '192.168.1.20', 'Desktop',
 ]);
 
 // The engine's own performance overlay flag is an engine argument, so it
 // goes before the action.
 assert.deepStrictEqual(streamArgs('192.168.1.20', 'Desktop', null, { performanceOverlay: true }), [
-  '--performance-overlay', 'stream', '--quit-after', '192.168.1.20', 'Desktop',
+  '--performance-overlay', 'stream', '--no-quit-after', '--game-optimization', '192.168.1.20', 'Desktop',
 ]);
 
 // Quitting the game on the PC is the engine's own action, on the pairing it
@@ -71,7 +67,7 @@ assert.deepStrictEqual(pairArgs('192.168.1.20', '4821'), [
 
 const preset = { resolution: '1280x800', fps: 60, bitrate: 15000, videoCodec: 'HEVC', hdr: false };
 assert.deepStrictEqual(streamArgs('pc', 'Hades', preset), [
-  'stream', '--quit-after', 'pc', 'Hades',
+  'stream', '--no-quit-after', '--game-optimization', 'pc', 'Hades',
   '--resolution', '1280x800', '--fps', '60', '--bitrate', '15000',
   '--video-codec', 'HEVC', '--no-hdr',
 ]);
@@ -86,20 +82,20 @@ assert.deepStrictEqual(
 // stays; the rest are passed on every stream.
 assert.deepStrictEqual(
   streamArgs('pc', 'Hades', null, {
-    input: { gamepad: 'x360', swapButtons: true, captureSystemKeys: 'never', absoluteMouse: true },
+    input: { swapButtons: true, captureSystemKeys: 'never', absoluteMouse: true },
   }),
   [
-    'stream', '--quit-after', 'pc', 'Hades',
-    '--gamepad', 'x360', '--swap-gamepad-buttons',
+    'stream', '--no-quit-after', '--game-optimization', 'pc', 'Hades',
+    '--swap-gamepad-buttons',
     '--capture-system-keys', 'never', '--absolute-mouse',
   ],
 );
 assert.deepStrictEqual(
   streamArgs('pc', 'Hades', null, {
-    input: { gamepad: 'auto', swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false },
+    input: { swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false },
   }),
   [
-    'stream', '--quit-after', 'pc', 'Hades',
+    'stream', '--no-quit-after', '--game-optimization', 'pc', 'Hades',
     '--capture-system-keys', 'fullscreen',
   ],
 );
@@ -213,6 +209,7 @@ assert.deepStrictEqual(
   assert.strictEqual(path.resolve(read.art.Hades), real);
   assert.strictEqual(path.resolve(read.art['The "Best", Game']), percent);
   assert.deepStrictEqual(read.missing, ['Not yet']);
+  assert.deepStrictEqual(read.ids, { Hades: 1, 'The "Best", Game': 2, Placeholder: 3, 'Not yet': 4, Gone: 5 });
   fs.rmSync(folder, { recursive: true });
 }
 

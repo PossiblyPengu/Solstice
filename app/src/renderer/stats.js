@@ -1,8 +1,8 @@
 'use strict';
 
-// The stats card over a running stream. The numbers come from the engine's
-// own stat block; until the engine has written one, the main process fills
-// in what it measures at the edge of the stream. The card refreshes about
+// The stats card over a running stream. What it shows is measured here, at the
+// edge of the stream: the engine writes its own numbers, the frame rate among
+// them, only as a stream ends, and draws them itself when asked to. The card refreshes about
 // once a second and closes back to the stream when dismissed.
 
 const root = document.getElementById('stats');
@@ -28,19 +28,18 @@ function render() {
     return;
   }
 
-  const loss = typeof data.loss === 'number' && Number.isFinite(data.loss)
-    ? `${data.loss.toFixed(2)}% lost`
-    : 'loss —';
-  const codec = data.codec || 'codec —';
+  const known = [data.codec, typeof data.loss === 'number' && Number.isFinite(data.loss) ? `${data.loss.toFixed(2)}% lost` : null]
+    .filter(Boolean).join(' · ') || 'More: Select + L1 + R1 + X';
 
   root.innerHTML = `
     <div class="stats">
       <div class="sclose"><button data-action="close" title="Close the stats card">✕</button></div>
       <div class="sgrid">
+        ${typeof data.fps === 'number' ? `
         <div class="snum">
-          <b>${number(data.fps, data.fps !== null && data.fps < 10 ? 1 : 0)}</b>
+          <b>${number(data.fps, data.fps < 10 ? 1 : 0)}</b>
           <span>FPS</span>
-        </div>
+        </div>` : ''}
         <div class="snum">
           <b>${number(data.mbps, 1)}</b>
           <span>Mbps</span>
@@ -50,7 +49,7 @@ function render() {
           <span>ms</span>
         </div>
       </div>
-      <div class="sfoot">${escapeHtml(codec)} · ${escapeHtml(loss)}</div>
+      <div class="sfoot">${escapeHtml(known)}</div>
     </div>`;
 }
 

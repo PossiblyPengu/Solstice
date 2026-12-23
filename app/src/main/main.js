@@ -260,16 +260,15 @@ function statSnapshot() {
     return { active: false };
   }
   const reported = statsReader.snapshot();
-  const preset = session.preset || null;
   const engineReported = reported.fps !== null || reported.mbps !== null
     || reported.ms !== null || reported.loss !== null || reported.codec !== null;
   return {
     active: true,
     app: session.app,
-    fps: reported.fps ?? (preset ? preset.fps : null),
-    mbps: reported.mbps ?? measuredMbps ?? (preset ? preset.bitrate / 1000 : null),
+    fps: reported.fps,
+    mbps: reported.mbps ?? measuredMbps,
     ms: reported.ms ?? measuredMs,
-    codec: reported.codec ?? (preset && preset.videoCodec !== 'auto' ? preset.videoCodec : null),
+    codec: reported.codec,
     loss: reported.loss ?? null,
     engine: engineReported,
   };
@@ -629,8 +628,8 @@ async function refreshApps(entry) {
   if (!listed.apps.includes(entry.app)) {
     config.rememberApp(entry.id, listed.apps[0]);
   }
-  engine.listArt(entry.address).then((art) => {
-    config.setArt(entry.id, art);
+  engine.listArt(entry.address).then((listing) => {
+    config.setArt(entry.id, listing);
     send('games:art', { id: entry.id });
   }).catch((error) => diagnostics.record('engine', `Fetching the game pictures failed: ${error.message}`));
   return listed;
@@ -758,13 +757,20 @@ ipcMain.handle('session:end', () => {
   return state();
 });
 
-// Ask the PC to close the running game, then end the stream: the session has
-// nothing left to show once the app is gone.
+// The game that is open on the PC, streaming or not, or null: a stream that
+// ended leaves its game there. The PC tells it without the engine being run.
+ipcMain.handle('session:open-game', async () => {
+  const selected = config.selectedHost();
+  const info = selected ? await discover.identify(selected.address) : null;
+  return info?.game ? config.gameNumbered(selected.id, info.game) : null;
+});
+
+// Ask the PC to close the open game, then end the stream if there is one: it
+// has nothing left to show once the app is gone.
 ipcMain.handle('session:quit-game', async () => {
   const selected = config.selectedHost();
-  const session = engine.session();
-  if (!selected || !session) {
-    return { ok: false, message: 'No stream is running.', state: state() };
+  if (!selected) {
+    return { ok: false, message: 'Add your PC first.', state: state() };
   }
   const result = await engine.quitApp(selected.address);
   if (!result.ok) {
@@ -991,6 +997,20 @@ ipcMain.handle('host:stop', () => {
   refreshTrayMenu();
   return { ...stopped, state: state() };
 });
+
+ipcMain.handle('host:restart', () => {
+  const restarted = host.restart();
+  refreshTrayMenu();
+  return { ...restarted, state: state() };
+});
+
+ipcMain.handle('host:options', (_event, values) => {
+  const applied = host.setOptions(values);
+  refreshTrayMenu();
+  return { ...applied, state: state() };
+});
+
+ipcMain.handle('host:driver-page', () => shell.openExternal(host.DRIVER_PAGE));
 
 ipcMain.handle('host:install', () => {
   const installed = host.ensureEngine();

@@ -9,6 +9,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 if (process.platform !== 'win32' || !fs.existsSync(path.join(__dirname, '..', 'host-engine', 'sunshine.exe'))) {
   console.log('engine file tests skipped: no host engine here');
@@ -40,6 +41,15 @@ const names = host.offers().map((game) => game.name);
 assert.ok(names.includes('Desktop'), `Desktop is on offer: ${names}`);
 assert.ok(host.offers().every((game) => game.art), 'the engine\'s own pictures are found');
 assert.deepStrictEqual(host.pairedClients(), []);
+
+// What Solstice sets are settings this engine knows.
+host.setOptions({ matchScreen: true, gamepad: 'ds4' });
+const { exe, engine, configFile } = host.paths();
+const run = spawnSync(exe, [configFile, '--creds', 'solstice', 'a-test-password'], { cwd: engine, windowsHide: true, encoding: 'utf8', timeout: 60000 });
+const said = `${run.stdout}${run.stderr}`;
+assert.strictEqual(run.status, 0, said);
+assert.ok(!/unrecognized/i.test(said), said);
+console.log(said.split(/\r?\n/).filter((line) => /dd_config|gamepad/.test(line)).join('\n'));
 
 fs.rmSync(root, { recursive: true, force: true });
 console.log('engine file tests passed');

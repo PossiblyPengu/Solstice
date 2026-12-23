@@ -57,6 +57,8 @@ function overviewScreen() {
       ? ['up', 'Ready for your Deck', 'Solstice can stay in the tray: closing this window keeps the PC ready.']
       : ['down', 'Not hosting', 'A Deck cannot reach this PC until you start.'];
   const needs = [
+    status.needsRestart ? row('Restart hosting', `Settings or drivers changed since it started.${status.streaming ? ' This ends the running stream.' : ''}`, button('Restart', 'host-restart')) : '',
+    status.driver ? '' : row('Controllers do not work in games yet', 'The Deck\'s buttons reach Windows games through a free driver, ViGEmBus. Run its setup, then come back here.', button('Get the driver', 'driver-page', { kind: 'primary' })),
     status.firewall ? '' : row('Windows Firewall blocks the Deck', 'Windows asks once for permission to open the ports.', button('Allow', 'host-firewall', { kind: 'primary', off: view.busy === 'firewall' })),
     status.updateAvailable ? row('A newer host engine came with Solstice', 'Updating stops a running stream.', button('Update', 'host-install', { off: view.busy === 'install' })) : '',
     status.apps.filter((game) => game.id).length ? '' : row('No games added yet', 'Find the games installed on this PC and offer them to your Deck.', button('Find games', 'scan-games', { kind: 'primary' })),
@@ -179,12 +181,17 @@ function devicesScreen() {
 
 // ---- settings --------------------------------------------------------------------------
 
+const GAMEPADS = [['auto', 'Automatic'], ['x360', 'Xbox 360'], ['xone', 'Xbox One'], ['xseries', 'Xbox Series'],
+  ['ds4', 'DualShock 4'], ['ds5', 'DualSense'], ['switch', 'Switch Pro'], ['generic', 'Generic']];
+
 function hostPane() {
   const status = view.data.hostStatus;
-  const { credentials } = status;
+  const { credentials, options } = status;
   return `
     <h2>Hosting</h2>
     ${row('Start with Windows', 'The PC is ready for a Deck as soon as you log in.', toggle(status.startAtLogin, 'host-login', 'Start with Windows'))}
+    ${row('Match the Deck\'s screen', 'While streaming, this PC\'s screen takes the size, frame rate and HDR of the stream, and goes back afterwards. A size it cannot show is left alone.', toggle(options.matchScreen, 'match-screen', 'Match the Deck\'s screen'))}
+    ${row('Controller type', 'What games believe the Deck is.', pick(labelOf(GAMEPADS, options.gamepad), 'gamepad'))}
     ${row('Stream to this PC instead', 'Solstice shows the library a Deck shows.', button('Switch', 'role'))}
     <h2>Engine</h2>
     ${row(`Sunshine ${status.version || ''}`.trim(), status.enginePath || '')}

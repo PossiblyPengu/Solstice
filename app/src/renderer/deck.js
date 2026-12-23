@@ -25,7 +25,7 @@ function isPinned(name) {
 // The game the large panel is about: the one picked, else the last one played.
 function currentGame() {
   const { games, host } = view.data;
-  return [view.selected, host?.app].find((name) => games.includes(name)) || games[0] || null;
+  return [view.selected, view.openGame, host?.app].find((name) => games.includes(name)) || games[0] || null;
 }
 
 function lastPlayed(name) {
@@ -91,15 +91,17 @@ function heroPanel() {
   } else {
     const own = ownPreset(name);
     const mode = own || presetMode;
+    const open = name === view.openGame;
     text = `
-      <div class="eyebrow">${escapeHtml(lastPlayed(name))}</div>
+      <div class="eyebrow">${escapeHtml(open ? `Still open on ${host.name}` : lastPlayed(name))}</div>
       <h1>${escapeHtml(name)}</h1>
       ${hostLine()}
       <div class="actions">
-        ${button(view.busy === 'stream' ? 'Starting…' : 'Stream', 'stream', { kind: 'primary big', off: view.busy === 'stream' })}
+        ${button(view.busy === 'stream' ? 'Starting…' : open ? 'Resume' : 'Stream', 'stream', { kind: 'primary big', off: view.busy === 'stream' })}
         ${pick(own ? presetName(own) : `Quality: ${presetName(presetMode)}`, 'game-preset', { app: name })}
         ${button(isPinned(name) ? 'Unpin' : 'Pin', 'pin', { data: { app: name } })}
         ${button('Add to Steam', 'add-steam', { data: { app: name }, off: view.busy === 'add-steam' })}
+        ${open ? button('Quit game on PC', 'ask-quit-game', { off: Boolean(view.busy) }) : ''}
       </div>
       <div class="quiet qualityline">${escapeHtml(mode === 'auto' || !presets[mode] ? 'Streams with the engine\'s own settings' : qualityText(mode))}</div>`;
   }
@@ -119,7 +121,8 @@ function gameTile(name) {
       active ? ' data-first aria-current="true"' : ''}>
       ${cover(name, view.data.art?.[name])}
       <span class="tilename">${isPinned(name) ? icon('pin') : ''}${escapeHtml(name)}</span>
-      ${own ? `<span class="tag">${presetName(own)}</span>` : ''}
+      ${name === view.openGame && !view.data.session ? '<span class="tag">Open on PC</span>'
+        : own ? `<span class="tag">${presetName(own)}</span>` : ''}
     </button>`;
 }
 
@@ -265,8 +268,6 @@ function pcsScreen() {
 
 // ---- settings ----------------------------------------------------------------------
 
-const GAMEPADS = [['auto', 'Automatic'], ['x360', 'Xbox 360'], ['xone', 'Xbox One'], ['xseries', 'Xbox Series'],
-  ['ds4', 'DualShock 4'], ['ds5', 'DualSense'], ['switch', 'Switch Pro'], ['generic', 'Generic']];
 const SYSTEM_KEYS = [['fullscreen', 'In fullscreen'], ['always', 'Always'], ['never', 'Never']];
 const RESOLUTIONS = [['1280x800', '1280 × 800', 'The Deck\'s own screen'], ['1920x1080', '1920 × 1080'], ['1920x1200', '1920 × 1200'],
   ['2560x1440', '2560 × 1440'], ['3840x2160', '3840 × 2160', '4K']];
@@ -319,20 +320,25 @@ function controlsPane() {
   return `
     <h2>Controls</h2>
     <p class="quiet">How this Deck's controls reach ${escapeHtml(host.name)}. Used from the next stream on.</p>
-    ${row('Controller type', 'What the game believes you are holding.', pick(labelOf(GAMEPADS, input.gamepad || 'auto'), 'gamepad'))}
     ${row('Swap A and B, X and Y', 'For games that show the buttons the other way round.', toggle(input.swapButtons, 'input-toggle', 'Swap A and B, X and Y', { input: 'swapButtons' }))}
     ${row('Send system keys', 'Alt + Tab and the like go to the PC.', pick(labelOf(SYSTEM_KEYS, input.captureSystemKeys || 'fullscreen'), 'captureSystemKeys'))}
-    ${row('Absolute mouse', 'Better for desktops, worse for shooters.', toggle(input.absoluteMouse, 'input-toggle', 'Absolute mouse', { input: 'absoluteMouse' }))}`;
+    ${row('Absolute mouse', 'Better for desktops, worse for shooters.', toggle(input.absoluteMouse, 'input-toggle', 'Absolute mouse', { input: 'absoluteMouse' }))}
+    <p class="quiet">Which controller games see is set on the PC, in Solstice's settings there.</p>`;
 }
 
 function streamPane() {
   const { engine, statsOnStart, overlayShortcut, overlayShortcutReady, statsShortcut, statsShortcutReady } = view.data;
+  const held = (text) => `<kbd>${text}</kbd>`;
   const key = (ready, shortcut) => `<kbd>${escapeHtml(shortcut || '')}</kbd>${ready ? '' : '<span class="quiet">Not accepted by this system</span>'}`;
   return `
     <h2>While streaming</h2>
-    ${row('Show stats on every stream', 'Frame rate, bitrate and delay in the corner of the screen.', toggle(statsOnStart, 'stats-on-start', 'Show stats on every stream'))}
+    ${row('End the stream', 'The game stays open on the PC, to resume or quit from here.', held('Start + Select + L1 + R1'))}
+    ${row('Detailed stats', 'Frame rate, delays and lost frames, drawn by the engine.', held('Select + L1 + R1 + X'))}
+    ${row('Use the stick as a mouse', 'Hold the button for a second, and again to go back.', held('Start'))}
+    ${row('Show stats on every stream', 'Both the engine\'s and Solstice\'s own.', toggle(statsOnStart, 'stats-on-start', 'Show stats on every stream'))}
+    <h2>With a keyboard</h2>
     ${row('Stream menu', 'End the stream, quit the game or change the quality.', key(overlayShortcutReady, overlayShortcut))}
-    ${row('Stats', 'Show or hide them during a stream.', key(statsShortcutReady, statsShortcut))}
+    ${row('Stats card', 'Bitrate and delay, measured on this Deck.', key(statsShortcutReady, statsShortcut))}
     <h2>Streaming engine</h2>
     ${engine.available
       ? row(engine.label, 'Solstice runs it for you.')

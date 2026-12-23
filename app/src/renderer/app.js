@@ -140,7 +140,14 @@ async function loadDiagnostics() {
 // ---- the PCs -------------------------------------------------------------------------
 
 async function checkHost(host) {
-  view.answers[host.id] = await window.solstice.probe(host.address);
+  const online = await window.solstice.probe(host.address);
+  if (host.id === view.data.host?.id) {
+    const open = online ? await window.solstice.openGame() : null;
+    if (host.id === view.data.host?.id) {
+      view.openGame = open;
+    }
+  }
+  view.answers[host.id] = online;
   render();
   return view.answers[host.id];
 }
@@ -179,6 +186,16 @@ async function searchHosts(sweep) {
   }
 }
 
+async function replaceGame(app) {
+  const closed = await window.solstice.quitGame();
+  take(closed.state);
+  if (closed.ok) {
+    await startStream(app);
+  } else {
+    say(closed.message, 'error');
+  }
+}
+
 async function startStream(app) {
   const started = await window.solstice.startStream(app);
   take(started.state);
@@ -195,6 +212,13 @@ function savePreset(mode, key, value) {
 function saveInput(key, value) {
   const { host } = view.data;
   return window.solstice.setHostInput(host.id, { ...(host.input || {}), [key]: value }).then(take);
+}
+
+async function saveHostOptions(values) {
+  const saved = await window.solstice.setHostOptions(values);
+  take(saved.state);
+  say(!saved.ok ? saved.message : view.data.hostStatus.needsRestart ? 'Used after this stream, once hosting is restarted.' : null,
+    saved.ok ? 'info' : 'error');
 }
 
 // What a choice lists, what it is now, and where it goes. `custom` shows a
@@ -232,8 +256,10 @@ function choiceFor({ field: name, mode, app }) {
       return { title: `${presetName(mode)} bitrate`, options: BITRATES, current: preset.bitrate, custom: 'Mbps, for example 25', parse: positive(1000), apply: (value) => savePreset(mode, name, value) };
     case 'videoCodec':
       return { title: `${presetName(mode)} video codec`, options: CODECS, current: preset.videoCodec, apply: (value) => savePreset(mode, name, value) };
-    case 'gamepad':
-      return { title: 'Controller type', options: GAMEPADS, current: view.data.host.input?.gamepad || 'auto', apply: (value) => saveInput(name, value) };
+    case 'gamepad': {
+      const { gamepad, gamepads } = view.data.hostStatus.options;
+      return { title: 'Controller type', options: GAMEPADS.filter(([type]) => gamepads.includes(type)), current: gamepad, apply: (value) => saveHostOptions({ gamepad: value }) };
+    }
     default:
       return { title: 'Send system keys', options: SYSTEM_KEYS, current: view.data.host.input?.captureSystemKeys || 'fullscreen', apply: (value) => saveInput(name, value) };
   }
@@ -299,7 +325,20 @@ const ACTIONS = {
     const app = currentGame();
     const { host } = view.data;
     if (await checkHost(host)) {
-      await startStream(app);
+      // The PC runs one game at a time. Its bare desktop loses nothing by
+      // being closed; anything else is asked about first.
+      if (view.openGame && view.openGame !== app && view.openGame !== 'Desktop') {
+        openSheet({
+          kind: 'confirm',
+          title: `Close ${view.openGame} first?`,
+          text: `It is still open on ${host.name}, which runs one game at a time. Anything not saved in it is lost.`,
+          label: `Close it and stream ${app}`,
+          action: 'replace-game',
+          data: { app },
+        });
+        return;
+      }
+      await (view.openGame && view.openGame !== app ? replaceGame(app) : startStream(app));
     } else if (host.mac) {
       openSheet({ kind: 'wake', app });
     } else {
@@ -342,9 +381,14 @@ const ACTIONS = {
     render();
   },
 
+  'replace-game': ({ app }) => during('stream', async () => {
+    closeSheet();
+    await replaceGame(app);
+  }),
+
   'ask-quit-game': () => openSheet({
     kind: 'confirm',
-    title: `Quit ${view.data.session.app}?`,
+    title: `Quit ${view.data.session?.app || view.openGame}?`,
     text: 'The game closes on the PC. Anything not saved in it is lost.',
     label: 'Quit game',
     action: 'quit-game',
@@ -354,6 +398,9 @@ const ACTIONS = {
     closeSheet();
     const result = await window.solstice.quitGame();
     take(result.state);
+    if (result.ok) {
+      view.openGame = null;
+    }
     report(result, 'The game was closed on the PC.');
   }),
 
@@ -459,7 +506,8 @@ const ACTIONS = {
     const { app } = view.sheet;
     if (await ACTIONS.wake()) {
       closeSheet();
-      await startStream(app);
+      view.selected = app;
+      await ACTIONS.stream();
     }
   },
 
@@ -583,6 +631,16 @@ const ACTIONS = {
     take(opened.state);
     report(opened, 'Windows Firewall now lets your Deck in.');
   }),
+
+  'host-restart': async () => {
+    const restarted = await window.solstice.restartHost();
+    take(restarted.state);
+    report(restarted, 'Hosting was restarted.');
+  },
+
+  'driver-page': () => window.solstice.openDriverPage(),
+
+  'match-screen': () => saveHostOptions({ matchScreen: !view.data.hostStatus.options.matchScreen }),
 
   'host-login': async () => {
     take(await window.solstice.setStartAtLogin(!view.data.hostStatus.startAtLogin));
@@ -868,7 +926,13 @@ async function load() {
   window.solstice.onDockChanged(reload);
   // The engine can end on its own when the game does: show the library as it
   // is now rather than a stream that is over.
-  window.solstice.onSessionChanged(reload);
+  window.solstice.onSessionChanged(async () => {
+    await reload();
+    // What was streamed may still be open on the PC, to come back to.
+    if (!view.data.session && view.data.host) {
+      checkHost(view.data.host);
+    }
+  });
   window.solstice.onHostChanged(reload);
   window.solstice.onNotice(async (notice) => {
     take(await window.solstice.getState());

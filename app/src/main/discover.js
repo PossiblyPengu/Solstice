@@ -128,7 +128,12 @@ function parseServerInfo(xml) {
   if (!uid) {
     return null;
   }
-  return { uid, name: xmlValue(text, 'hostname').slice(0, 64) };
+  return {
+    uid,
+    name: xmlValue(text, 'hostname').slice(0, 64),
+    // The engine's number for the game open on the PC, 0 for none.
+    game: Number.parseInt(xmlValue(text, 'currentgame'), 10) || 0,
+  };
 }
 
 // Resolves to the PC's id and name, or null for anything that is not a

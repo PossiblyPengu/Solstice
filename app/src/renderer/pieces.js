@@ -17,6 +17,7 @@ const view = {
   toast: null,
   // What is open over the screen: { kind, ... }.
   sheet: null,
+  openGame: null, // the game open on the current PC
   // The PCs the last search of the local network found; null before one.
   found: null,
   searching: false,

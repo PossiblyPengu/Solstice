@@ -192,6 +192,93 @@ function ensureConfigLine(key, value) {
   }
 }
 
+// What a line of the engine's config says, or null when it is not there.
+function configValue(key) {
+  try {
+    const line = fs.readFileSync(paths().configFile, 'utf8').split(/\r?\n/)
+      .find((entry) => entry.split('=')[0].trim() === key);
+    return line ? line.slice(line.indexOf('=') + 1).trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---- controllers ----------------------------------------------------------
+
+// Windows lets no program pretend to be a controller by itself: the engine
+// needs one of these two drivers for a Deck's buttons to reach a game. The
+// first is free and does two controller types, the second is paid and does
+// them all.
+const DRIVER_PAGE = 'https://github.com/nefarius/ViGEmBus/releases/latest';
+const BASIC_GAMEPADS = ['auto', 'x360', 'ds4'];
+const ALL_GAMEPADS = [...BASIC_GAMEPADS, 'xone', 'xseries', 'ds5', 'switch', 'generic'];
+const DRIVER_CHECK_MS = 30000;
+let virtualHid = false;
+let virtualHidAskedAt = 0;
+
+function controllerDriver() {
+  // Asking the registry starts a program, and the window asks for the status
+  // every few seconds: now and then is often enough, and once it is there, once.
+  if (!virtualHid && Date.now() - virtualHidAskedAt > DRIVER_CHECK_MS) {
+    virtualHidAskedAt = Date.now();
+    virtualHid = spawnSync('reg', ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Enum\\ROOT\\LIBVIRTUALHID'],
+      { windowsHide: true, stdio: 'ignore' }).status === 0;
+  }
+  if (virtualHid) {
+    return 'virtualhid';
+  }
+  const file = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'ViGEmBus.sys');
+  return fs.existsSync(file) ? 'vigembus' : null;
+}
+
+// ---- what can be set -------------------------------------------------------
+
+function options() {
+  const stored = configValue('gamepad');
+  const gamepads = controllerDriver() === 'virtualhid' ? ALL_GAMEPADS : BASIC_GAMEPADS;
+  return {
+    matchScreen: !['disabled', null].includes(configValue('dd_configuration_option')),
+    gamepad: gamepads.includes(stored) ? stored : 'auto',
+    gamepads,
+  };
+}
+
+// The engine reads its config when it starts, so a change restarts it, but
+// never under a running stream: status() says then that it is still to come.
+function setOptions(values) {
+  if (typeof values?.matchScreen === 'boolean') {
+    ensureConfigLine('dd_configuration_option', values.matchScreen ? 'verify_only' : 'disabled');
+    // A game stays open when a stream ends, and the PC's screen must not stay
+    // at the Deck's size with it.
+    ensureConfigLine('dd_config_revert_on_disconnect', 'enabled');
+  }
+  if (ALL_GAMEPADS.includes(values?.gamepad)) {
+    ensureConfigLine('gamepad', values.gamepad);
+  }
+  return needsRestart() && !streaming() ? restart() : { ok: true };
+}
+
+let startedWith = null;
+
+function setup() {
+  let text = '';
+  try {
+    text = fs.readFileSync(paths().configFile, 'utf8');
+  } catch {
+    // Nothing is set, then.
+  }
+  return `${controllerDriver()}\n${text}`;
+}
+
+function needsRestart() {
+  return running() && startedWith !== setup();
+}
+
+function restart() {
+  const stopped = stop();
+  return stopped.ok ? start() : stopped;
+}
+
 function running() {
   return engineProcess !== null;
 }
@@ -208,6 +295,7 @@ function start() {
     return installed;
   }
   ensureConfigLine('system_tray', 'disabled');
+  startedWith = setup();
   try {
     engineProcess = spawn(paths().exe, [paths().configFile], {
       cwd: paths().engine,
@@ -444,6 +532,44 @@ function changeApps(change) {
   }
 }
 
+// A game started through its launcher is not the engine's own process, so the
+// engine cannot close it when a Deck quits it. What it can do is run a command
+// then: this one closes whatever runs from the game's folder, first by asking.
+const CLOSE_GAME = `# Written by Solstice. The engine runs this when a Deck quits a game.
+param([Parameter(Mandatory = $true)][string]$Folder)
+$ErrorActionPreference = 'SilentlyContinue'
+$inside = $Folder.TrimEnd('\\') + '\\'
+function Get-Running {
+  @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase) })
+}
+$left = @(Get-Running)
+foreach ($process in $left) { [void]$process.CloseMainWindow() }
+for ($i = 0; $i -lt 16 -and $left.Count; $i++) {
+  Start-Sleep -Milliseconds 500
+  $left = @(Get-Running)
+}
+$left | Stop-Process -Force
+exit 0
+`;
+
+function closeCommand(folder) {
+  const clean = typeof folder === 'string' ? path.win32.normalize(folder).replace(/\\+$/, '') : '';
+  // Only a folder of the game's own: never a drive or something right on it,
+  // such as Program Files.
+  if (!/^[a-z]:\\/i.test(clean) || clean.split('\\').filter(Boolean).length < 3 || clean.includes('"')) {
+    return null;
+  }
+  const script = path.join(paths().config, 'close-game.ps1');
+  try {
+    fs.mkdirSync(paths().config, { recursive: true });
+    fs.writeFileSync(script, CLOSE_GAME, 'utf8');
+  } catch (error) {
+    diagnostics.record('games', `Could not write the command that closes a game: ${error.message}`);
+    return null;
+  }
+  return `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${script}" "${clean}"`;
+}
+
 function addGames(ids) {
   const wanted = lastScan.filter((game) => Array.isArray(ids) && ids.includes(game.id));
   let added = 0;
@@ -453,12 +579,14 @@ function addGames(ids) {
       // A Deck starts a game by its name, so two games cannot share one.
       const taken = next.some((entry) => sameText(plainValue(entry.name).trim(), game.name));
       const cover = saveCover(game);
+      const close = closeCommand(game.folder);
       next.push({
         name: escapeValue(taken ? `${game.name} (${game.source})` : game.name),
         ...(game.cmd ? { cmd: escapeValue(game.cmd) } : {}),
         ...(game.detached ? { detached: [escapeValue(game.detached)] } : {}),
         ...(game.dir ? { 'working-dir': escapeValue(game.dir) } : {}),
         ...(cover ? { 'image-path': escapeValue(cover) } : {}),
+        ...(close ? { 'prep-cmd': [{ do: '', undo: escapeValue(close), elevated: false }] } : {}),
         'solstice-id': game.id,
       });
       added += 1;
@@ -641,6 +769,9 @@ function status() {
       ? { url: `https://localhost:${WEB_UI_PORT}`, address: localAddress() }
       : null,
     firewall: supported ? firewallInstalled() : false,
+    driver: supported ? controllerDriver() : null,
+    options: supported ? options() : null,
+    needsRestart: needsRestart(),
     clients: supported ? pairedClients() : [],
     apps: supported ? offers() : [],
     trusted: supported ? trustedDevices() : [],
@@ -693,7 +824,12 @@ module.exports = {
   status,
   start,
   stop,
+  restart,
   running,
+  options,
+  setOptions,
+  closeCommand,
+  DRIVER_PAGE,
   ensureEngine,
   ensureConfigLine,
   createCredentials,

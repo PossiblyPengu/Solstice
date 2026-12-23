@@ -485,13 +485,15 @@ function realPicture(file) {
 // game's picture: { name: file }, and which games have none saved yet.
 function parseArt(output) {
   const art = {};
+  const ids = {};
   const missing = [];
   for (const line of String(output).split(/\r?\n/)) {
-    const match = /^"(.*)",\d+,\w+,\w+,\w+,\w+,"(.*)"$/.exec(line);
+    const match = /^"(.*)",(\d+),\w+,\w+,\w+,\w+,"(.*)"$/.exec(line);
     if (!match) {
       continue;
     }
-    const [name, url] = match.slice(1).map((value) => value.replace(/""/g, '"'));
+    const [name, id, url] = match.slice(1).map((value) => value.replace(/""/g, '"'));
+    ids[name] = Number(id);
     if (!url.startsWith('file:///')) {
       missing.push(name);
       continue;
@@ -509,13 +511,13 @@ function parseArt(output) {
       art[name] = found;
     }
   }
-  return { art, missing };
+  return { art, ids, missing };
 }
 
 // The pictures of a PC's games. The engine fetches the ones it does not have
 // while it lists them, so those are only there to be read the second time.
 async function listArt(address) {
-  let result = { art: {}, missing: [] };
+  let result = { art: {}, ids: {}, missing: [] };
   for (let round = 0; round < 2; round += 1) {
     const listed = await runEngine(['list', address, '--csv'], ART_TIMEOUT_MS);
     if (!listed.ok || listed.code !== 0) {
@@ -526,7 +528,7 @@ async function listArt(address) {
       break;
     }
   }
-  return result.art;
+  return result;
 }
 
 function streamArgs(address, appName, preset, options = {}) {
@@ -537,7 +539,11 @@ function streamArgs(address, appName, preset, options = {}) {
   if (options.performanceOverlay) {
     args.push('--performance-overlay');
   }
-  args.push('stream', '--quit-after', address, appName);
+  // The game stays open on the PC when a stream ends, however the engine is
+  // set up on its own: ending a stream, docking and undocking all stop the
+  // engine, and with --quit-after each of them would close the game.
+  // Optimising is what lets the host match its screen to the stream.
+  args.push('stream', '--no-quit-after', '--game-optimization', address, appName);
   if (preset) {
     args.push(
       '--resolution', preset.resolution,
@@ -549,10 +555,6 @@ function streamArgs(address, appName, preset, options = {}) {
   }
   if (options.input) {
     const input = options.input;
-    // "auto" leaves the engine's own choice alone: there is no flag to pass.
-    if (input.gamepad && input.gamepad !== 'auto') {
-      args.push('--gamepad', input.gamepad);
-    }
     if (input.swapButtons) {
       args.push('--swap-gamepad-buttons');
     }
