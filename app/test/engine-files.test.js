@@ -176,8 +176,8 @@ assert.strictEqual(service.state(), 'missing', 'hosting is already set up on thi
     ok(await host.useCoverFile({ name: 'Anno' }, picture));
     assert.notStrictEqual(await annoAt(), bare, 'another picture is another number');
     assert.ok((await gamestream.picture({ ...deck, id: await annoAt() })).equals(fs.readFileSync(picture)));
-    const kept = JSON.parse(fs.readFileSync(host.paths().apps, 'utf8')).apps.find((app) => app.name === 'Anno');
-    assert.deepStrictEqual({ ...kept, 'image-path': undefined }, { ...anno, 'image-path': undefined });
+    const covered = JSON.parse(fs.readFileSync(host.paths().apps, 'utf8')).apps.find((app) => app.name === 'Anno');
+    assert.deepStrictEqual({ ...covered, 'image-path': undefined }, { ...anno, 'image-path': undefined });
     ok(await host.removeGame('steam:1145360'));
     const names = host.offers().map((game) => game.name);
     assert.ok(!names.includes('Hades') && names.includes('The Witcher 3') && names.includes('Desktop'), names.join());

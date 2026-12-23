@@ -481,22 +481,37 @@ function listenToEngine(run, args, timeoutMs) {
   });
 }
 
-// The engine's list command prints the app names as the host offers them.
+const offered = (names) => {
+  const apps = [...new Set(names.map((name) => name.trim()).filter(Boolean))].sort();
+  return apps.length ? { ok: true, apps } : { ok: false, message: 'The PC offered no apps.' };
+};
+
+// The names of the PC's games, from the PC itself where it can be asked.
 async function listApps(address) {
-  const listed = await runEngine(['list', address], LIST_TIMEOUT_MS);
-  if (!listed.ok) {
-    return listed;
+  const known = await acquainted(address);
+  if (known) {
+    try {
+      return offered((await gamestream.games(known)).map((game) => game.name));
+    } catch {
+      // The engine gets to say what is wrong.
+    }
   }
-  if (listed.code !== 0) {
-    const detail = listed.stderr.trim().slice(-500);
-    console.error('Solstice: listing apps failed', detail);
-    diagnostics.record('engine', `Listing the PC’s apps failed${detail ? `: ${detail}` : ''}`);
-    return { ok: false, message: 'Could not get the app list. Make sure the PC is paired and its host engine is running.' };
+
+  let listed = null;
+  // Moonlight 6.1 can print its list before it has got it.
+  for (let round = 0; round < 2 && !listed?.stdout?.trim(); round += 1) {
+    listed = await runEngine(['list', address], LIST_TIMEOUT_MS);
+    if (!listed.ok) {
+      return listed;
+    }
+    if (listed.code !== 0) {
+      const detail = listed.stderr.trim().slice(-500);
+      console.error('Solstice: listing apps failed', detail);
+      diagnostics.record('engine', `Listing the PC’s apps failed${detail ? `: ${detail}` : ''}`);
+      return { ok: false, message: 'Could not get the app list. Make sure the PC is paired and its host engine is running.' };
+    }
   }
-  const names = [...new Set(listed.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))].sort();
-  return names.length
-    ? { ok: true, apps: names }
-    : { ok: false, message: 'The PC offered no apps.' };
+  return offered(listed.stdout.split(/\r?\n/));
 }
 
 // The pictures hosts send for a game that has none of its own, by their size;
@@ -928,16 +943,17 @@ async function pairWith(attempt) {
   }
   await engineAtRest();
   engineConfig.saveComputer(file, paired.computer);
-  const listed = await listApps(address);
-  if (!listed.ok) {
+  // It lists nothing for a PC it is not paired with.
+  const agrees = await runEngine(['list', address], LIST_TIMEOUT_MS);
+  if (!agrees.ok || agrees.code !== 0) {
     ownWindow = true;
     return {
       ok: false,
       message: 'The PC took the PIN, but the streaming engine does not know the PC yet. Try again: this time the engine asks for itself, in a window of its own.',
-      detail: 'the engine does not see the pairing Solstice made',
+      detail: `the engine does not see the pairing Solstice made: ${(agrees.message || agrees.stderr).trim().slice(-300)}`,
     };
   }
-  return { ok: true, listed };
+  return { ok: true, listed: await listApps(address) };
 }
 
 // The engine's own pairing, where it cannot be done for it: on Windows, and

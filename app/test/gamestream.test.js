@@ -264,6 +264,7 @@ esac
 
   const address = '127.0.0.2';
   const pc = await fakePc.start({ address, port: 47989, typed: '4821', clientSignature: me.signature });
+  pc.games = [{ id: 1, title: 'Hades' }, { id: 2, title: 'Desktop' }];
   const result = await pair(address);
   assert.deepStrictEqual(result, { ok: true, listed: { ok: true, apps: ['Desktop', 'Hades'] } });
   assert.strictEqual(engine.pairingState(), null);
@@ -289,7 +290,7 @@ esac
   // A Deck the PC knows is done at once, without anybody typing a PIN there.
   pc.asked.length = 0;
   assert.strictEqual((await pair(address)).ok, true);
-  assert.deepStrictEqual(called(), ['list look=']);
+  assert.deepStrictEqual(called(), []);
   assert.ok(!pc.asked.some((what) => what.includes('getservercert')), pc.asked.join());
 
   // Closing the game goes past the engine too.
