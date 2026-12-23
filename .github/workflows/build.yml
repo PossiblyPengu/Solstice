@@ -13,7 +13,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check Python syntax
-        run: python -m py_compile main.py py_modules/sunshine.py
+        run: |
+          python -c "compile(open('main.py', encoding='utf-8').read(), 'main.py', 'exec')"
+          python -c "compile(open('py_modules/sunshine.py', encoding='utf-8').read(), 'py_modules/sunshine.py', 'exec')"
 
       - uses: pnpm/action-setup@v4
         with:
@@ -32,12 +34,19 @@ jobs:
       - name: Build frontend
         run: pnpm run build
 
-      - name: Package Decky plugin
-        run: |
-          zip -r solstice-plugin.zip \
-            plugin.json package.json main.py py_modules bin dist assets LICENSE README.md licenses
-
+      # The downloaded artifact is itself the plugin ZIP: files sit at its root,
+      # which is what Decky Loader's "Install Plugin from ZIP File" expects.
       - uses: actions/upload-artifact@v4
         with:
           name: solstice-plugin
-          path: solstice-plugin.zip
+          path: |
+            plugin.json
+            package.json
+            main.py
+            py_modules
+            bin
+            dist
+            assets
+            LICENSE
+            README.md
+            licenses

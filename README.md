@@ -38,7 +38,7 @@ Carried over from [Decky Sunshine](https://github.com/s0t7x/decky-sunshine):
 
 ## Install
 
-Grab the plugin ZIP from the latest workflow run's artifacts (or a release), copy it to the Deck, then in Decky Loader open the settings cog → Developer → **Install Plugin from ZIP File** (enable Developer mode under General first). Alternatively enter the artifact URL under **Install Plugin from URL**.
+Open the latest **Build** workflow run on GitHub, download the `solstice-plugin` artifact (the downloaded ZIP is the plugin package itself), copy it to the Deck, then in Decky Loader open the settings cog → Developer → **Install Plugin from ZIP File** (enable Developer mode under General first). Alternatively enter the artifact URL under **Install Plugin from URL**.
 
 After deploying, open the Quick Access Menu → Decky → **Solstice**.
 
