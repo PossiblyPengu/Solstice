@@ -306,8 +306,16 @@ function start() {
   } catch (error) {
     return { ok: false, message: error.message };
   }
-  engineProcess.on('error', () => { engineProcess = null; });
-  engineProcess.on('exit', () => { engineProcess = null; });
+  // After a restart the old engine's end is heard once the new one runs: only
+  // the engine that is meant to be running can say that it is gone.
+  const started = engineProcess;
+  const gone = () => {
+    if (engineProcess === started) {
+      engineProcess = null;
+    }
+  };
+  started.on('error', gone);
+  started.on('exit', gone);
   return { ok: true };
 }
 

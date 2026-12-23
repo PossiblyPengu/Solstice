@@ -51,5 +51,22 @@ assert.strictEqual(run.status, 0, said);
 assert.ok(!/unrecognized/i.test(said), said);
 console.log(said.split(/\r?\n/).filter((line) => /dd_config|gamepad/.test(line)).join('\n'));
 
-fs.rmSync(root, { recursive: true, force: true });
-console.log('engine file tests passed');
+// Restarted, it is the new one that runs, also once the old one's end is heard.
+(async () => {
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  assert.strictEqual(host.start().ok, true);
+  await wait(1500);
+  const alive = host.running();
+  if (alive) {
+    assert.strictEqual(host.status().needsRestart, false);
+    host.setOptions({ gamepad: 'x360' });
+    await wait(1500);
+    assert.strictEqual(host.running(), true, 'it runs after a restart');
+    assert.strictEqual(host.status().needsRestart, false);
+  }
+  host.stop();
+  assert.strictEqual(host.running(), false);
+  await wait(1000);
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  console.log(`engine file tests passed${alive ? '' : ', but the engine does not stay up on this machine'}`);
+})();
