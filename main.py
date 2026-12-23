@@ -3,6 +3,7 @@ import decky
 from pathlib import Path
 import asyncio
 import os
+import shutil
 import time
 
 from settings import SettingsManager
@@ -156,18 +157,46 @@ class Plugin:
         except OSError:
             pass
 
-    async def _run_flatpak(self, args, timeout):
+    async def _run_flatpak(self, args, timeout, as_deck=False):
         """
         Run flatpak, returning (returncode, stdout, stderr); returncode is
         None when flatpak could not be run or timed out. Never raises for
         the usual failures, so the panel can just show what went wrong.
+
+        The plugin is flagged root, but Moonlight is a per-user app: its
+        pairing and host list live in the deck user's home. `as_deck` runs
+        the command as that user (with their home and runtime directory) so
+        Moonlight sees the same configuration the Steam shortcut will use.
         """
         process = None
+        command = ["flatpak", *args]
+        environment = None
         try:
+            if as_deck:
+                user_home = Path(decky.DECKY_USER_HOME)
+                environment = os.environ.copy()
+                environment["HOME"] = str(user_home)
+                environment["USER"] = decky.DECKY_USER
+                environment["LOGNAME"] = decky.DECKY_USER
+                environment["XDG_CONFIG_HOME"] = str(user_home / ".config")
+                environment["XDG_DATA_HOME"] = str(user_home / ".local" / "share")
+                try:
+                    owner = os.stat(user_home)
+                    runtime_dir = Path("/run/user") / str(owner.st_uid)
+                    if runtime_dir.is_dir():
+                        environment["XDG_RUNTIME_DIR"] = str(runtime_dir)
+                except OSError:
+                    pass
+
+                runuser = shutil.which("runuser")
+                if runuser:
+                    command = [runuser, "-u", decky.DECKY_USER, "--", *command]
+
             process = await asyncio.create_subprocess_exec(
-                "flatpak", *args,
+                *command,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                env=environment,
             )
             stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
             return (
@@ -192,7 +221,13 @@ class Plugin:
             return None, "", str(e)
 
     async def is_moonlight_installed(self):
-        code, _, _ = await self._run_flatpak(["info", self.MOONLIGHT_APP_ID], timeout=15)
+        # Check as the deck user: that knows both the system and user
+        # installations, which is what the shortcut will run.
+        code, _, _ = await self._run_flatpak(
+            ["info", self.MOONLIGHT_APP_ID],
+            timeout=15,
+            as_deck=True,
+        )
         return code == 0
 
     async def install_moonlight(self):
@@ -216,36 +251,21 @@ class Plugin:
         hostname = (hostname or "").strip()
         if not hostname:
             return None
-        process = None
-        try:
-            process = await asyncio.create_subprocess_exec(
-                "flatpak", "run", self.MOONLIGHT_APP_ID, "list", hostname,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            try:
-                stdout, _ = await asyncio.wait_for(process.communicate(), timeout=20)
-            except asyncio.TimeoutError:
-                if process.returncode is None:
-                    process.kill()
-                    try:
-                        await process.wait()
-                    except Exception:
-                        pass
-                decky.logger.error(f"Listing Moonlight apps on {hostname} timed out")
-                return None
-            if process.returncode != 0:
-                decky.logger.error(f"Moonlight could not list apps on {hostname} (exit {process.returncode})")
-                return None
-            apps = sorted({
-                line.strip()
-                for line in stdout.decode(errors="replace").splitlines()
-                if line.strip()
-            })
-            return apps or None
-        except Exception as e:
-            decky.logger.error(f"Could not list Moonlight apps on {hostname}: {e}")
+        code, stdout, _ = await self._run_flatpak(
+            ["run", self.MOONLIGHT_APP_ID, "list", hostname],
+            timeout=20,
+            as_deck=True,
+        )
+        if code != 0:
+            if code is not None:
+                decky.logger.error(f"Moonlight could not list apps on {hostname} (exit {code})")
             return None
+        apps = sorted({
+            line.strip()
+            for line in stdout.splitlines()
+            if line.strip()
+        })
+        return apps or None
 
     async def get_client_settings(self):
         return {
