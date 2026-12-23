@@ -28,7 +28,9 @@ require('./electron-stub.js').nativeImage = {
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'solstice-games-'));
 process.env.LOCALAPPDATA = root;
+process.env.ProgramFiles = path.join(root, 'Program Files');
 const host = require('../src/main/host');
+const fakeEngine = require('./fake-engine').attach(host.paths());
 const { parseVdf, queryWindows } = require('../src/main/games');
 
 const write = (file, text) => {
@@ -118,9 +120,8 @@ const query = async () => ({
 
   // ---- onto the engine's list ----
 
-  const { apps, engine } = host.paths();
-  // Before its first start the engine has only the list it ships with.
-  write(path.join(engine, 'assets', 'apps.json'), JSON.stringify({ env: {}, apps: [{ name: 'Desktop', 'image-path': 'desktop.png' }] }));
+  const { apps } = host.paths();
+  write(apps, JSON.stringify({ env: {}, apps: [{ name: 'Desktop', 'image-path': 'desktop.png' }] }));
   // On a PC a game's folder is a Windows path; the fixtures' are only that there.
   const closes = (folder) => (process.platform === 'win32' ? {
     'prep-cmd': [{
@@ -129,7 +130,7 @@ const query = async () => ({
       elevated: false,
     }],
   } : {});
-  assert.deepStrictEqual(host.addGames(['steam:1145360', 'nothing:1']), { ok: true, added: 1 });
+  assert.deepStrictEqual(await host.addGames(['steam:1145360', 'nothing:1']), { ok: true, added: 1 });
   let list = JSON.parse(fs.readFileSync(apps, 'utf8'));
   const cover = path.join(host.paths().covers, 'steam-1145360.png');
   assert.deepStrictEqual(list, {
@@ -151,11 +152,13 @@ const query = async () => ({
 
   // Everything: nothing twice, no two of one name, a $ kept a plain $, and a
   // picture that cannot be read left out.
-  assert.deepStrictEqual(host.addGames(scan.found.map((game) => game.id)), { ok: true, added: 6 });
+  assert.deepStrictEqual(await host.addGames(scan.found.map((game) => game.id)), { ok: true, added: 6 });
   const before = list;
   list = JSON.parse(fs.readFileSync(apps, 'utf8'));
   assert.deepStrictEqual(list.env, before.env);
-  assert.deepStrictEqual(list.apps.slice(0, 3), before.apps);
+  for (const app of before.apps) {
+    assert.deepStrictEqual(list.apps.find(({ name }) => name === app.name), app);
+  }
   assert.strictEqual(list.apps.length, 9);
   const entry = (id) => list.apps.find((app) => app['solstice-id'] === id);
   assert.strictEqual(entry('epic:Hades2').name, 'Hades (Epic Games)');
@@ -167,13 +170,13 @@ const query = async () => ({
   assert.strictEqual(entry('ubisoft:720').name, 'Witcher $$3');
   assert.strictEqual(host.offers().find((game) => game.id === 'ubisoft:720').name, 'Witcher $3');
   assert.deepStrictEqual(entry('xbox:Studio.Game_abc').detached, ['explorer.exe shell:AppsFolder\\Studio.Game_abc!App']);
-  assert.deepStrictEqual(host.addGames(scan.found.map((game) => game.id)), { ok: true, added: 0 });
+  assert.deepStrictEqual(await host.addGames(scan.found.map((game) => game.id)), { ok: true, added: 0 });
 
   // Only what Solstice added can be taken off again.
-  assert.strictEqual(host.removeGame('gog:1').ok, true);
-  assert.strictEqual(host.removeGame(undefined).ok, false);
+  assert.strictEqual((await host.removeGame('gog:1')).ok, true);
+  assert.strictEqual((await host.removeGame(undefined)).ok, false);
   assert.deepStrictEqual(host.offers().map((game) => game.name), [
-    'Desktop', 'Hades', 'My Knight', 'Forza', 'Hades (Epic Games)', 'Oxenfree', 'Stardew Valley', 'Witcher $3',
+    'Desktop', 'Forza', 'Hades', 'Hades (Epic Games)', 'My Knight', 'Oxenfree', 'Stardew Valley', 'Witcher $3',
   ]);
 
   // ---- closing a game that its launcher started ----
@@ -207,10 +210,25 @@ const query = async () => ({
     await ended;
   }
 
+  // Steam's game 10 is not on offer because its game 1030 is.
+  const kept = fs.readFileSync(apps, 'utf8');
+  fs.writeFileSync(apps, JSON.stringify({ env: {}, apps: [{ name: 'Other', detached: ['steam://rungameid/11453601'] }] }), 'utf8');
+  assert.deepStrictEqual((await host.scanGames(options)).found.filter((game) => game.added), []);
+  fs.writeFileSync(apps, kept, 'utf8');
+
+  // The engine forgets the running game when its list changes, which would end
+  // the stream.
+  const asked = fakeEngine.asked.length;
+  fs.writeFileSync(host.paths().log, 'Info: CLIENT CONNECTED\n', 'utf8');
+  assert.match((await host.addGames(['gog:1'])).message, /streaming/);
+  assert.match((await host.removeGame('steam:1145360')).message, /streaming/);
+  assert.strictEqual(fakeEngine.asked.length, asked);
+  fs.rmSync(host.paths().log);
+
   // A list that cannot be read is never written over.
   fs.writeFileSync(apps, '{ half a file', 'utf8');
-  assert.strictEqual(host.addGames(['gog:1']).ok, false);
-  assert.strictEqual(host.removeGame('gog:1').ok, false);
+  assert.strictEqual((await host.addGames(['gog:1'])).ok, false);
+  assert.strictEqual((await host.removeGame('gog:1')).ok, false);
   assert.strictEqual(fs.readFileSync(apps, 'utf8'), '{ half a file');
 
   // ---- launchers that are not there ----

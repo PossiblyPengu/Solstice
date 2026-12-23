@@ -377,52 +377,54 @@ function buildTray() {
   }
   tray = new Tray(trayIcon());
   tray.setToolTip('Solstice Host');
-  tray.on('click', () => {
-    if (window) {
-      window.show();
-      window.focus();
-    } else {
-      createWindow();
-    }
-  });
+  tray.on('click', showWindow);
   refreshTrayMenu();
 }
+
+function showWindow() {
+  if (window) {
+    window.show();
+    window.focus();
+  } else {
+    createWindow();
+  }
+}
+
+// Everything that shows the host: it changes on its own when the engine is
+// done starting.
+function hostChanged() {
+  refreshTrayMenu();
+  send('host:changed', host.status());
+}
+
+host.setListener(hostChanged);
 
 function refreshTrayMenu() {
   if (!tray) {
     return;
   }
   const status = host.status();
-  const streaming = status.streaming ? 'Streaming now' : status.running ? 'Waiting for a Deck' : 'Host stopped';
+  const streaming = status.starting ? 'Starting' : status.streaming ? 'Streaming now' : status.running ? 'Waiting for a Deck' : 'Host stopped';
   tray.setToolTip(`Solstice Host · ${streaming}`);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: streaming, enabled: false },
     { type: 'separator' },
     {
       label: status.running ? 'Stop host' : 'Start host',
-      click: () => {
-        if (host.running()) {
-          host.stop();
-        } else {
-          const started = host.start();
-          if (!started.ok) {
-            send('host:message', { kind: 'error', text: started.message });
-          }
+      enabled: !status.starting,
+      click: async () => {
+        const working = status.running ? host.stop() : host.start();
+        hostChanged();
+        const done = await working;
+        hostChanged();
+        if (!done.ok) {
+          showWindow();
         }
-        refreshTrayMenu();
-        send('host:changed', host.status());
       },
     },
     {
       label: 'Show Solstice',
-      click: () => {
-        if (window) {
-          window.show();
-          window.focus();
-        } else {
-          createWindow();
-        }
-      },
+      click: showWindow,
     },
     {
       label: 'Web UI',
@@ -438,7 +440,21 @@ function refreshTrayMenu() {
   ]));
 }
 
+// A second copy of Solstice on a PC would stop the engine for the first one
+// when it closes: opening it again shows the window that is there.
+const second = host.isSupported() && !app.requestSingleInstanceLock();
+if (second) {
+  app.quit();
+}
+app.on('second-instance', (_event, argv) => {
+  showWindow();
+  openRequested(argv);
+});
+
 app.whenReady().then(() => {
+  if (second) {
+    return;
+  }
   // A host on a PC is installed to keep the PC reachable: start with Windows
   // and bring the engine up before any window is opened.
   if (host.isSupported() && role() === 'host' && host.startAtLogin()) {
@@ -446,14 +462,7 @@ app.whenReady().then(() => {
   }
   if (host.isSupported() && role() === 'host') {
     buildTray();
-    const installed = host.ensureEngine();
-    if (installed.ok) {
-      if (!host.credentials()) {
-        host.createCredentials();
-      }
-      host.start();
-      refreshTrayMenu();
-    }
+    host.start();
   }
 
   createWindow();
@@ -522,19 +531,7 @@ app.whenReady().then(() => {
       : 'The Deck was undocked, so the stream went back to the preset it had.');
   });
 
-  // Launched by a Steam library shortcut: open straight into that PC and
-  // game, as if it had been picked in the library.
-  const requested = requestedStream(process.argv.slice(1));
-  if (requested) {
-    const hostEntry = config.hostById(requested.hostId);
-    if (hostEntry) {
-      config.selectHost(hostEntry.id);
-      const started = startStream(hostEntry, requested.appName);
-      if (!started.ok && started.message) {
-        send('session:notice', { text: started.message });
-      }
-    }
-  }
+  openRequested(process.argv.slice(1));
 
   app.on('activate', () => {
     if (!window) {
@@ -562,6 +559,10 @@ app.on('before-quit', () => {
   // A pairing left running would leave the engine waiting for a PIN nobody
   // will send.
   engine.cancelPairing();
+  // The host engine is a service: it would go on without the app.
+  if (host.isSupported() && !second) {
+    host.stopSoon();
+  }
 });
 
 // ---- What the panel asks for -------------------------------------------
@@ -730,6 +731,21 @@ function requestedStream(argv) {
     return null;
   }
   return { hostId, appName };
+}
+
+// Launched by a Steam library shortcut: open straight into that PC and game,
+// as if it had been picked in the library.
+function openRequested(argv) {
+  const requested = requestedStream(argv);
+  const hostEntry = requested && config.hostById(requested.hostId);
+  if (!hostEntry) {
+    return;
+  }
+  config.selectHost(hostEntry.id);
+  const started = startStream(hostEntry, requested.appName);
+  if (!started.ok && started.message) {
+    send('session:notice', { text: started.message });
+  }
 }
 
 // Add a tile to the Steam library: a shortcut that starts this app straight
@@ -974,64 +990,55 @@ ipcMain.handle('role:set', (_event, chosen) => {
     if (host.startAtLogin()) {
       host.applyStartAtLogin(true);
     }
-    const installed = host.ensureEngine();
-    if (installed.ok) {
-      if (!host.credentials()) {
-        host.createCredentials();
-      }
-      host.start();
-    }
+    host.start();
     refreshTrayMenu();
   }
   return state();
 });
 
-ipcMain.handle('host:start', () => {
-  const started = host.start();
+ipcMain.handle('host:start', async () => {
+  const started = await host.start();
   refreshTrayMenu();
   return { ...started, state: state() };
 });
 
-ipcMain.handle('host:stop', () => {
-  const stopped = host.stop();
+ipcMain.handle('host:stop', async () => {
+  const stopped = await host.stop();
   refreshTrayMenu();
   return { ...stopped, state: state() };
 });
 
-ipcMain.handle('host:restart', () => {
-  const restarted = host.restart();
+ipcMain.handle('host:restart', async () => {
+  const restarted = await host.restart();
   refreshTrayMenu();
   return { ...restarted, state: state() };
 });
 
-ipcMain.handle('host:options', (_event, values) => {
-  const applied = host.setOptions(values);
+ipcMain.handle('host:options', async (_event, values) => {
+  const applied = await host.setOptions(values);
   refreshTrayMenu();
   return { ...applied, state: state() };
 });
 
 ipcMain.handle('host:driver-page', () => shell.openExternal(host.DRIVER_PAGE));
 
-ipcMain.handle('host:install', () => {
-  const installed = host.ensureEngine();
+// Everything hosting needs, behind one question from Windows.
+ipcMain.handle('host:install', async () => {
+  const installed = await host.install();
+  const done = installed.ok ? await host.start() : installed;
   refreshTrayMenu();
-  return { ...installed, state: state() };
-});
-
-ipcMain.handle('host:credentials', () => {
-  const made = host.createCredentials();
-  return { ...made, state: state() };
+  return { ...done, state: state() };
 });
 
 // The games installed on this PC, and which of them a Deck may start.
 ipcMain.handle('host:scan-games', () => host.scanGames());
 
-ipcMain.handle('host:add-games', (_event, ids) => ({ ...host.addGames(ids), state: state() }));
+ipcMain.handle('host:add-games', async (_event, ids) => ({ ...await host.addGames(ids), state: state() }));
 
-ipcMain.handle('host:remove-game', (_event, id) => ({ ...host.removeGame(id), state: state() }));
+ipcMain.handle('host:remove-game', async (_event, id) => ({ ...await host.removeGame(id), state: state() }));
 
-ipcMain.handle('host:firewall', () => {
-  const opened = host.openFirewall();
+ipcMain.handle('host:firewall', async () => {
+  const opened = await host.openFirewall();
   return { ...opened, state: state() };
 });
 

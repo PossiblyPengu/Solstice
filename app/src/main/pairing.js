@@ -3,7 +3,7 @@
 // The host's half of pairing: the engine exposes the pairing requests clients
 // open, and takes the PIN that completes one. Talking to it directly is what
 // lets Solstice pair a Deck from its own window instead of sending the user to
-// a browser tab.
+// a browser tab. host.js uses the same `request` for the games and settings.
 //
 // The engine serves the Web UI on localhost with its own self-signed
 // certificate, so the certificate is not verified - the connection never
@@ -80,7 +80,8 @@ function request({ path, method = 'GET', body, credentials, port }) {
             return;
           }
           if (res.statusCode < 200 || res.statusCode >= 300) {
-            resolve({ ok: false, error: 'http', message: `The host answered ${res.statusCode}.` });
+            const reason = typeof parsed?.error === 'string' ? `: ${parsed.error}` : '.';
+            resolve({ ok: false, error: 'http', message: `The host answered ${res.statusCode}${reason}` });
             return;
           }
           resolve({ ok: true, data: parsed });
@@ -160,4 +161,4 @@ function unpair(credentials, port, uuid) {
   }).then((result) => ({ ok: result.ok, message: result.message, error: result.error }));
 }
 
-module.exports = { authHeader, parsePairings, pending, approve, cancel, unpair };
+module.exports = { request, authHeader, parsePairings, pending, approve, cancel, unpair };

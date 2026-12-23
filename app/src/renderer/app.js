@@ -591,40 +591,20 @@ const ACTIONS = {
   'host-install': () => during('install', async () => {
     const installed = await window.solstice.installHostEngine();
     take(installed.state);
-    if (!installed.ok) {
-      say(installed.message, 'error');
-      return;
-    }
-    // A PC that just got its engine should not sit stopped: make the account,
-    // open the ports a Deck needs, and start.
-    if (!view.data.hostStatus.credentials) {
-      take((await window.solstice.createHostCredentials()).state);
-    }
-    if (!view.data.hostStatus.firewall) {
-      take((await window.solstice.openHostFirewall()).state);
-    }
-    const started = await window.solstice.startHost();
-    take(started.state);
-    report(started, 'This PC is ready for your Deck.');
+    report(installed, 'This PC is ready for your Deck.');
   }),
 
-  'host-start': async () => {
+  'host-start': () => during('start', async () => {
     const started = await window.solstice.startHost();
     take(started.state);
     say(started.ok ? null : started.message, 'error');
-  },
+  }),
 
-  'host-stop': async () => {
+  'host-stop': () => during('stop', async () => {
     const stopped = await window.solstice.stopHost();
     take(stopped.state);
     say(stopped.ok ? null : stopped.message, 'error');
-  },
-
-  'host-credentials': async () => {
-    const made = await window.solstice.createHostCredentials();
-    take(made.state);
-    report(made, 'The account was created.');
-  },
+  }),
 
   'host-firewall': () => during('firewall', async () => {
     const opened = await window.solstice.openHostFirewall();
@@ -632,11 +612,11 @@ const ACTIONS = {
     report(opened, 'Windows Firewall now lets your Deck in.');
   }),
 
-  'host-restart': async () => {
+  'host-restart': () => during('start', async () => {
     const restarted = await window.solstice.restartHost();
     take(restarted.state);
     report(restarted, 'Hosting was restarted.');
-  },
+  }),
 
   'driver-page': () => window.solstice.openDriverPage(),
 

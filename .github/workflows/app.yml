@@ -36,7 +36,7 @@ jobs:
 
       - name: Test
         working-directory: app
-        run: npm run test && npm run test:host && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam
+        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam
 
       - name: Set release version
         id: version
@@ -100,7 +100,7 @@ jobs:
 
       - name: Test
         working-directory: app
-        run: npm run test && npm run test:host && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam
+        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam
 
       - name: Set release version
         id: version
@@ -112,6 +112,27 @@ jobs:
       - name: Build installer
         working-directory: app
         run: npm run dist:win
+
+      # The host engine is a service with administrator rights, outside the
+      # app's folder: an update must keep it, removing Solstice must not.
+      - name: Check that uninstalling removes the host engine
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem app\dist\Solstice-Setup-*.exe | Select-Object -First 1).FullName
+          $engine = Join-Path $env:ProgramFiles 'Solstice Host'
+          Copy-Item app\host-engine $engine -Recurse
+          New-Service -Name SolsticeHost -StartupType Manual -BinaryPathName "`"$engine\tools\sunshinesvc.exe`"" | Out-Null
+          Start-Service SolsticeHost
+          foreach ($run in 'install', 'update') {
+            Start-Process $setup -ArgumentList '/S' -Wait
+            if (-not (Get-Service SolsticeHost -ErrorAction SilentlyContinue)) { throw "The service is gone after the $run." }
+          }
+          $key = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like 'Solstice*'
+          Start-Process ($key.QuietUninstallString -replace '^"([^"]+)".*$', '$1') -ArgumentList '/currentuser', '/S'
+          for ($i = 0; $i -lt 60 -and ((Test-Path $engine) -or (Get-Service SolsticeHost -ErrorAction SilentlyContinue)); $i++) { Start-Sleep 1 }
+          if (Get-Service SolsticeHost -ErrorAction SilentlyContinue) { throw 'The service is still there.' }
+          if (Test-Path $engine) { throw 'The engine is still there.' }
+          Write-Host "Removed after $i seconds"
 
       - uses: actions/upload-artifact@v4
         with:

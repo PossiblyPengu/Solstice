@@ -16,14 +16,17 @@ function setupScreen() {
         </div>
       </div>`;
   }
+  const [title, text, action] = status.upgrade
+    ? ['Hosting now runs as administrator', 'That keeps a stream smooth when a game takes all of the graphics card. Your games and paired Decks stay. Windows asks once for permission, in the name of Windows PowerShell.', 'Continue']
+    : ['Stream from this PC', 'Solstice sets up everything a Deck needs: the host engine that comes with it, which runs as administrator, and the ports in Windows Firewall. Windows asks once for permission, in the name of Windows PowerShell.', 'Set up this PC'];
   return `
     <div class="welcome">
       ${sky(view.busy === 'install' ? 'rising' : 'down')}
       <div class="welcometext">
-        <h1>Stream from this PC</h1>
-        <p>Solstice sets up everything a Deck needs: the host engine that comes with it, and the ports in Windows Firewall. Windows asks once for permission.</p>
+        <h1>${title}</h1>
+        <p>${text}</p>
         <div class="actions">
-          ${button(view.busy === 'install' ? 'Setting up…' : 'Set up this PC', 'host-install', { kind: 'primary big', first: true, off: view.busy === 'install' })}
+          ${button(view.busy === 'install' ? 'Setting up…' : action, 'host-install', { kind: 'primary big', first: true, off: view.busy === 'install' })}
         </div>
       </div>
     </div>`;
@@ -51,16 +54,19 @@ function pairRequest(request) {
 
 function overviewScreen() {
   const status = view.data.hostStatus;
-  const [state, title, text] = status.streaming
-    ? ['high', 'Streaming now', 'A Deck is playing on this PC.']
-    : status.running
-      ? ['up', 'Ready for your Deck', 'Solstice can stay in the tray: closing this window keeps the PC ready.']
-      : ['down', 'Not hosting', 'A Deck cannot reach this PC until you start.'];
+  const starting = status.starting || view.busy === 'start';
+  const [state, title, text] = starting
+    ? ['rising', 'Getting ready', 'The host engine is starting.']
+    : status.streaming
+      ? ['high', 'Streaming now', 'A Deck is playing on this PC.']
+      : status.running
+        ? ['up', 'Ready for your Deck', 'Solstice can stay in the tray: closing this window keeps the PC ready.']
+        : ['down', 'Not hosting', 'A Deck cannot reach this PC until you start.'];
   const needs = [
-    status.needsRestart ? row('Restart hosting', `Settings or drivers changed since it started.${status.streaming ? ' This ends the running stream.' : ''}`, button('Restart', 'host-restart')) : '',
+    status.needsRestart && !starting ? row('Restart hosting', `Settings or drivers changed since it started.${status.streaming ? ' This ends the running stream.' : ''}`, button('Restart', 'host-restart')) : '',
     status.driver ? '' : row('Controllers do not work in games yet', 'The Deck\'s buttons reach Windows games through a free driver, ViGEmBus. Run its setup, then come back here.', button('Get the driver', 'driver-page', { kind: 'primary' })),
     status.firewall ? '' : row('Windows Firewall blocks the Deck', 'Windows asks once for permission to open the ports.', button('Allow', 'host-firewall', { kind: 'primary', off: view.busy === 'firewall' })),
-    status.updateAvailable ? row('A newer host engine came with Solstice', 'Updating stops a running stream.', button('Update', 'host-install', { off: view.busy === 'install' })) : '',
+    status.updateAvailable ? row('A newer host engine came with Solstice', 'Windows asks for permission. Updating stops a running stream.', button('Update', 'host-install', { off: view.busy === 'install' })) : '',
     status.apps.filter((game) => game.id).length ? '' : row('No games added yet', 'Find the games installed on this PC and offer them to your Deck.', button('Find games', 'scan-games', { kind: 'primary' })),
     status.clients.length ? '' : row('No Deck paired yet', 'On the Deck, open Solstice and add this PC. Its request appears here.'),
   ].join('');
@@ -72,9 +78,9 @@ function overviewScreen() {
           <h1>${title}</h1>
           <p>${text}</p>
           <div class="actions">
-            ${status.running
-              ? button('Stop hosting', 'host-stop')
-              : button('Start hosting', 'host-start', { kind: 'primary big', first: true })}
+            ${status.running && !starting
+              ? button(view.busy === 'stop' ? 'Stopping…' : 'Stop hosting', 'host-stop', { off: view.busy === 'stop' })
+              : button(starting ? 'Starting…' : 'Start hosting', 'host-start', { kind: 'primary big', first: true, off: starting })}
           </div>
         </div>
       </section>
@@ -194,11 +200,12 @@ function hostPane() {
     ${row('Controller type', 'What games believe the Deck is.', pick(labelOf(GAMEPADS, options.gamepad), 'gamepad'))}
     ${row('Stream to this PC instead', 'Solstice shows the library a Deck shows.', button('Switch', 'role'))}
     <h2>Engine</h2>
-    ${row(`Sunshine ${status.version || ''}`.trim(), status.enginePath || '')}
+    ${row(`Sunshine ${status.version || ''}`.trim(), 'Runs as administrator. Games start without those rights. If something is wrong with it, setting it up again keeps your games and paired Decks.',
+      button(view.busy === 'install' ? 'Setting up…' : 'Set up again', 'host-install', { off: view.busy === 'install' }))}
     ${row('Web page', credentials
       ? 'For what Solstice does not cover, such as adding a program by hand. Log in with this account.'
       : 'It needs an account before it can be opened.', credentials
-      ? button('Open', 'host-web-ui') : button('Create account', 'host-credentials', { kind: 'primary' }))}
+      ? button('Open', 'host-web-ui') : button('Create account', 'host-install', { kind: 'primary', off: view.busy === 'install' }))}
     ${credentials ? row('Account', '', `<span class="value">${escapeHtml(credentials.username)} · ${escapeHtml(credentials.password)}</span>`) : ''}`;
 }
 

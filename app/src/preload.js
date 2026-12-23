@@ -105,7 +105,6 @@ contextBridge.exposeInMainWorld('solstice', {
   startHost: () => ipcRenderer.invoke('host:start'),
   stopHost: () => ipcRenderer.invoke('host:stop'),
   installHostEngine: () => ipcRenderer.invoke('host:install'),
-  createHostCredentials: () => ipcRenderer.invoke('host:credentials'),
   scanGames: () => ipcRenderer.invoke('host:scan-games'),
   addGames: (ids) => ipcRenderer.invoke('host:add-games', ids),
   removeGame: (id) => ipcRenderer.invoke('host:remove-game', id),

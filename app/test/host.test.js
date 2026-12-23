@@ -31,21 +31,23 @@ Module._resolveFilename = function (request, ...rest) {
   return request === 'electron' ? stubPath : resolve.call(this, request, ...rest);
 };
 
-// The engine's files live under %LOCALAPPDATA%\Solstice; pointing that at the
-// fixture directory is what lets the real paths() be exercised.
+// The engine's files live in Program Files and Solstice's own under
+// %LOCALAPPDATA%; pointing both at the fixture directory is what lets the real
+// paths() be exercised.
 process.env.LOCALAPPDATA = root;
+process.env.ProgramFiles = path.join(root, 'Program Files');
 
 const host = require('../src/main/host');
+const fake = require('./fake-engine');
 
 const paths = host.paths();
-fs.mkdirSync(paths.config, { recursive: true });
+const engine = fake.attach(paths);
 
 // ---- what the host offers as games ----
 
 // The engine writes next to its own program, not next to the config file it is
 // started with.
 assert.strictEqual(path.dirname(paths.apps), path.join(paths.engine, 'config'));
-fs.mkdirSync(path.dirname(paths.apps), { recursive: true });
 
 const offeredNames = () => host.offers().map((game) => game.name);
 fs.mkdirSync(path.join(paths.engine, 'assets'), { recursive: true });
@@ -60,7 +62,7 @@ fs.writeFileSync(paths.apps, JSON.stringify({
   ],
 }), 'utf8');
 assert.deepStrictEqual(offeredNames(), ['Desktop', 'Hades']);
-assert.match(host.offers()[0].art, /^file:.*\/engine\/assets\/desktop\.png$/);
+assert.match(host.offers()[0].art, /^file:.*\/Solstice%20Host\/assets\/desktop\.png$/);
 assert.strictEqual(host.offers()[1].art, null, 'a picture that is gone');
 
 fs.writeFileSync(paths.apps, 'not json', 'utf8');
@@ -108,21 +110,6 @@ assert.strictEqual(host.streaming(), false, 'a timed-out session is over');
 log(['Info: Configuration UI available']);
 assert.strictEqual(host.streaming(), false);
 
-// ---- the engine's config line ----
-
-// The tray setting is rewritten, not appended, so restarts never duplicate it.
-fs.writeFileSync(paths.configFile, 'min_log_level = info\nsystem_tray = enabled\n', 'utf8');
-host.ensureConfigLine('system_tray', 'disabled');
-assert.strictEqual(
-  fs.readFileSync(paths.configFile, 'utf8'),
-  'min_log_level = info\nsystem_tray = disabled\n',
-);
-
-// A config file that does not exist yet is created with just that line.
-fs.rmSync(paths.configFile);
-host.ensureConfigLine('system_tray', 'disabled');
-assert.strictEqual(fs.readFileSync(paths.configFile, 'utf8'), 'system_tray = disabled\n');
-
 // ---- trusted devices ----
 
 // Trusting a device is what lets a trusted Deck pair without the question; the
@@ -148,51 +135,109 @@ assert.deepStrictEqual(host.trustedDevices(), []);
 
 // ---- what can be set ----
 
-fs.rmSync(host.paths().configFile, { force: true });
-assert.strictEqual(host.options().matchScreen, false);
-assert.strictEqual(host.options().gamepad, 'auto');
-host.ensureConfigLine('min_log_level', 'info');
-assert.strictEqual(host.setOptions({ matchScreen: true, gamepad: 'ds4' }).ok, true);
-assert.strictEqual(host.options().matchScreen, true);
-assert.strictEqual(host.options().gamepad, 'ds4');
-const written = () => fs.readFileSync(host.paths().configFile, 'utf8').trim().split('\n').sort();
-assert.deepStrictEqual(written(), [
-  'dd_config_revert_on_disconnect = enabled',
-  'dd_configuration_option = verify_only',
-  'gamepad = ds4',
-  'min_log_level = info',
-]);
-// One at a time leaves the other alone, and nonsense changes nothing.
-host.setOptions({ matchScreen: false });
-assert.strictEqual(host.options().matchScreen, false);
-host.setOptions({ gamepad: 'banana\nupnp = enabled' });
-host.setOptions(null);
-assert.strictEqual(host.options().gamepad, 'ds4');
-assert.strictEqual(written().length, 4);
-// Nothing runs here, so there is nothing to restart.
-assert.strictEqual(host.status().needsRestart, false);
-fs.rmSync(host.paths().configFile);
+const written = () => fs.readFileSync(paths.configFile, 'utf8').trim().split('\n').sort();
+async function settings() {
+  fs.writeFileSync(paths.configFile, 'min_log_level = info\nsystem_tray = disabled\n', 'utf8');
+  assert.strictEqual(host.options().matchScreen, false);
+  assert.strictEqual(host.options().gamepad, 'auto');
+  assert.deepStrictEqual(await host.setOptions({ matchScreen: true, gamepad: 'ds4' }), { ok: true });
+  assert.strictEqual(host.options().matchScreen, true);
+  assert.strictEqual(host.options().gamepad, 'ds4');
+  // What was there stays, and what the engine says about itself is no setting.
+  assert.deepStrictEqual(written(), [
+    'dd_config_revert_on_disconnect = enabled',
+    'dd_configuration_option = verify_only',
+    'gamepad = ds4',
+    'min_log_level = info',
+    'system_tray = disabled',
+  ]);
+  // One at a time leaves the other alone, and nonsense changes nothing.
+  await host.setOptions({ matchScreen: false });
+  assert.strictEqual(host.options().matchScreen, false);
+  const asked = engine.asked.length;
+  await host.setOptions({ gamepad: 'banana\nupnp = enabled' });
+  await host.setOptions(null);
+  assert.strictEqual(engine.asked.length, asked);
+  assert.strictEqual(host.options().gamepad, 'ds4');
+  assert.strictEqual(written().length, 5);
+
+  // Only a running engine can change its files.
+  engine.state = 'stopped';
+  const refused = await host.setOptions({ gamepad: 'x360' });
+  assert.strictEqual(refused.ok, false);
+  assert.match(refused.message, /Start hosting/);
+  assert.strictEqual(host.options().gamepad, 'ds4');
+  engine.state = 'running';
+  // Somebody changed the account in the engine's own web page.
+  engine.locked = true;
+  assert.match((await host.setOptions({ gamepad: 'x360' })).message, /Set up again/);
+  engine.locked = false;
+}
+
+// ---- starting, and starting again ----
+
+async function running() {
+  // A change is used at once between streams, and waits for the end of one.
+  engine.state = 'stopped';
+  assert.strictEqual((await host.restart()).ok, true);
+  assert.deepStrictEqual(engine.calls, ['stop', 'start']);
+  assert.strictEqual(host.status().needsRestart, false);
+  log(['Info: CLIENT CONNECTED']);
+  await host.setOptions({ gamepad: 'x360' });
+  assert.strictEqual(host.status().needsRestart, true);
+  assert.strictEqual(engine.calls.length, 2, 'the stream goes on');
+  log(['Info: CLIENT CONNECTED', 'Info: CLIENT DISCONNECTED']);
+  let heard = 0;
+  host.setListener(() => { heard += 1; });
+  // Back to what it runs with, there is nothing to restart for.
+  await host.setOptions({ gamepad: 'ds4' });
+  assert.strictEqual(host.status().starting, false);
+  assert.strictEqual(host.status().needsRestart, false);
+  assert.deepStrictEqual(await host.setOptions({ gamepad: 'auto' }), { ok: true });
+  assert.strictEqual(host.status().starting, true);
+  assert.strictEqual(host.status().running, false, 'not ready while it starts');
+  // What is asked meanwhile waits for it.
+  await host.stop();
+  assert.strictEqual(heard, 1);
+  assert.deepStrictEqual(engine.calls, ['stop', 'start', 'stop', 'start', 'stop']);
+  assert.strictEqual(host.status().starting, false);
+  assert.strictEqual(host.status().running, false);
+
+  // Windows can refuse to start it.
+  engine.refuses = true;
+  assert.deepStrictEqual(await host.restart(), { ok: false, message: 'no' });
+  engine.refuses = false;
+  assert.strictEqual(host.status().starting, false);
+}
 
 // ---- the shape the window renders ----
 
-const status = host.status();
-assert.strictEqual(status.supported, process.platform === 'win32');
-assert.ok(Array.isArray(status.clients));
-assert.ok(Array.isArray(status.apps));
-assert.ok(Array.isArray(status.trusted));
-assert.strictEqual(typeof status.running, 'boolean');
-assert.strictEqual(typeof status.startAtLogin, 'boolean');
-assert.strictEqual(status.credentials, null, 'no account until one is created');
-// Unsupported platforms still answer, so the panel can say so rather than
-// showing an empty host screen.
-if (!host.isSupported()) {
-  assert.strictEqual(status.installed, false);
-  assert.strictEqual(status.firewall, false);
-  assert.strictEqual(status.enginePath, null);
-  assert.strictEqual(status.options, null);
-  // Starting a host where there is none must answer instead of throwing.
-  assert.strictEqual(host.start().ok, false);
-  assert.strictEqual(host.createCredentials().ok, false);
+async function shape() {
+  const status = host.status();
+  assert.strictEqual(status.supported, process.platform === 'win32');
+  assert.strictEqual(status.starting, false);
+  assert.ok(Array.isArray(status.clients));
+  assert.ok(Array.isArray(status.apps));
+  assert.ok(Array.isArray(status.trusted));
+  assert.strictEqual(typeof status.running, 'boolean');
+  assert.strictEqual(typeof status.startAtLogin, 'boolean');
+  assert.strictEqual(status.credentials, null, 'no account until one is created');
+  // Unsupported platforms still answer, so the panel can say so rather than
+  // showing an empty host screen.
+  if (!host.isSupported()) {
+    assert.strictEqual(status.installed, false);
+    assert.strictEqual(status.firewall, false);
+    assert.strictEqual(status.options, null);
+    // Starting a host where there is none must answer instead of throwing.
+    assert.strictEqual((await host.start()).ok, false);
+    assert.strictEqual((await host.install()).ok, false);
+  }
 }
 
-console.log('host tests passed');
+(async () => {
+  await shape();
+  await settings();
+  await running();
+  fs.rmSync(root, { recursive: true, force: true });
+  console.log('host tests passed');
+})();
