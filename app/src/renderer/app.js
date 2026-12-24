@@ -637,7 +637,7 @@ const ACTIONS = {
   // ---- the games a PC offers ----
 
   'scan-games': async () => {
-    view.scan = { loading: true, found: [], failed: [], picked: new Set() };
+    view.scan = { loading: true, found: [], failed: [], folders: [], picked: new Set() };
     show('games');
     let result;
     try {
@@ -646,11 +646,13 @@ const ACTIONS = {
       view.scan = null;
       throw error;
     }
-    // Everything that is new starts out picked: most people want them all.
+    // Every new game starts out picked: most people want them all. The ones
+    // passed over before don't, nor does what may be no game, or a whole
+    // collection for an emulator.
     view.scan = {
       ...result,
       loading: false,
-      picked: new Set(result.found.filter((game) => !game.added).map((game) => game.id)),
+      picked: new Set(result.found.filter((game) => !game.added && game.kind === 'game' && !game.passed).map((game) => game.id)),
     };
     render();
   },
@@ -663,11 +665,34 @@ const ACTIONS = {
     render();
   },
 
-  'pick-all': () => {
-    const open = view.scan.found.filter((game) => !game.added).map((game) => game.id);
-    view.scan.picked = new Set(view.scan.picked.size === open.length ? [] : open);
+  'pick-all': ({ kind }) => {
+    const { found, picked } = view.scan;
+    const open = found.filter((game) => !game.added && game.kind === kind).map((game) => game.id);
+    const all = open.every((id) => picked.has(id));
+    open.forEach((id) => (all ? picked.delete(id) : picked.add(id)));
     render();
   },
+
+  'add-folder': async () => {
+    const chosen = await window.solstice.addGameFolder();
+    if (!chosen.canceled) {
+      await ACTIONS['scan-games']();
+    }
+  },
+
+  'remove-folder': async ({ folder }) => {
+    await window.solstice.removeGameFolder(folder);
+    view.scan.folders = view.scan.folders.filter((one) => one !== folder);
+    render();
+  },
+
+  'add-program': () => during('add-program', async () => {
+    const result = await window.solstice.addProgram();
+    take(result.state);
+    if (!result.canceled) {
+      report(result, `${result.name} added. Your Deck shows it the next time it opens or refreshes.`);
+    }
+  }),
 
   'close-scan': () => {
     view.scan = null;

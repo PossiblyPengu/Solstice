@@ -137,7 +137,11 @@ async function best({ id, name }) {
   const [shop, number] = String(id || '').split(/:(.*)/s);
   const names = [name, String(name).replace(/[\s:\u2013-]+(the )?[\w' ]*\bedition$/i, '')];
   for (const wanted of new Set(names.map((text) => text.trim()).filter(Boolean))) {
-    const same = (await part(wanted)).filter((game) => game.plain && game.plain === plain(wanted));
+    const listed = (await part(wanted)).filter((game) => game.plain);
+    const exact = listed.filter((game) => game.plain === plain(wanted));
+    // A name taken from a folder can have its spaces elsewhere: Steam World Dig.
+    const close = (words) => words.replace(/ /g, '');
+    const same = exact.length ? exact : listed.filter((game) => close(game.plain) === close(plain(wanted)));
     const found = (await each(same.slice(0, SHOW), details)).filter(Boolean);
     const score = (game) => {
       const there = game.shops.filter((entry) => entry.shop === SHOPS[shop]);

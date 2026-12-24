@@ -1032,7 +1032,29 @@ ipcMain.handle('host:install', async () => {
 // The games installed on this PC, and which of them a Deck may start.
 ipcMain.handle('host:scan-games', () => host.scanGames());
 
-ipcMain.handle('host:add-games', async (_event, ids) => ({ ...await host.addGames(ids), state: state() }));
+ipcMain.handle('host:add-games', async (_event, ids) => ({ ...await host.offerGames(ids), state: state() }));
+
+// What a search doesn't find: another folder to look in, or the program itself.
+// Both are picked in Windows' own dialog, so the window never names a path.
+ipcMain.handle('host:add-folder', async () => {
+  const chosen = await dialog.showOpenDialog(window, { title: 'A folder with games', properties: ['openDirectory'] });
+  return chosen.canceled || !chosen.filePaths.length
+    ? { ok: true, canceled: true }
+    : host.setGameFolder(chosen.filePaths[0], true);
+});
+
+ipcMain.handle('host:remove-folder', (_event, folder) => host.setGameFolder(String(folder), false));
+
+ipcMain.handle('host:add-program', async () => {
+  const chosen = await dialog.showOpenDialog(window, {
+    title: 'The program that starts the game',
+    properties: ['openFile', 'noResolveAliases'],
+    filters: [{ name: 'Programs and shortcuts', extensions: ['exe', 'lnk', 'url', 'bat', 'cmd'] }],
+  });
+  return chosen.canceled || !chosen.filePaths.length
+    ? { ok: true, canceled: true, state: state() }
+    : { ...await host.addProgram(chosen.filePaths[0]), state: state() };
+});
 
 ipcMain.handle('host:remove-game', async (_event, id) => ({ ...await host.removeGame(id), state: state() }));
 

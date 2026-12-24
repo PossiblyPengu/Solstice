@@ -50,6 +50,7 @@ globalThis.fetch = async (url) => {
 };
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'solstice-games-'));
+require('./electron-stub.js').app.getPath = (name) => path.join(root, 'User data', name);
 process.env.LOCALAPPDATA = root;
 process.env.ProgramFiles = path.join(root, 'Program Files');
 const host = require('../src/main/host');
@@ -121,7 +122,8 @@ const query = async () => ({
 });
 
 (async () => {
-  const options = { query, epicManifests: epic };
+  const nowhere = { places: {}, drives: [] };
+  const options = { query, epicManifests: epic, epicList: path.join(root, 'nowhere'), ...nowhere };
   let scan = await host.scanGames(options);
   assert.deepStrictEqual(scan.failed, []);
   assert.deepStrictEqual(scan.found.map(({ id, name, source, added }) => [id, name, source, added]), [
@@ -313,15 +315,19 @@ const query = async () => ({
     query: async () => { throw new Error('PowerShell is not allowed'); },
     steamRoot: path.join(root, 'nowhere'),
     epicManifests: path.join(root, 'nowhere'),
+    epicList: path.join(root, 'nowhere'),
+    ...nowhere,
   });
-  assert.deepStrictEqual(bare, { found: [], failed: ['GOG, Ubisoft and Xbox'] });
+  assert.deepStrictEqual(bare, { found: [], failed: ['the registry'], stopped: false, folders: [] });
 
   // On Windows, the question itself: it runs, and answers in the shape above.
   if (process.platform === 'win32') {
     const answer = await queryWindows();
-    assert.deepStrictEqual(Object.keys(answer), ['steam', 'gog', 'ubisoft', 'xbox']);
-    assert.ok(Array.isArray(answer.gog) && Array.isArray(answer.ubisoft) && Array.isArray(answer.xbox));
-    await host.scanGames();
+    assert.deepStrictEqual(Object.keys(answer), ['steam', 'gog', 'ubisoft', 'xbox', 'epic', 'installed', 'played', 'dolphin', 'drives']);
+    assert.ok(['gog', 'ubisoft', 'xbox', 'installed', 'played', 'drives'].every((part) => Array.isArray(answer[part])));
+    assert.ok(answer.installed.length && answer.installed.every(({ name }) => name));
+    assert.ok(answer.drives.includes('C:\\'));
+    await host.scanGames(nowhere);
   }
 
   fs.rmSync(root, { recursive: true, force: true });

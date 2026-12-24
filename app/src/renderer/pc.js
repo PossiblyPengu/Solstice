@@ -108,7 +108,10 @@ function offeredScreen() {
           <h1>Games on offer</h1>
           <p class="quiet">What a paired Deck can start on this PC.${apps.length ? ' Pick one to change its cover.' : ''}</p>
         </div>
-        ${button('Find games on this PC', 'scan-games', { kind: 'primary', first: true })}
+        <div class="buttons">
+          ${button('Add a program…', 'add-program', { off: view.busy === 'add-program' })}
+          ${button('Find games on this PC', 'scan-games', { kind: 'primary', first: true })}
+        </div>
       </div>
       ${bare ? row(bare === 1 ? 'One game has no cover' : `${bare} games have no cover`, `Solstice can look ${bare === 1 ? 'it' : 'them'} up by name.`,
         button(looking ? 'Looking…' : 'Find covers', 'find-covers', { off: looking })) : ''}
@@ -159,42 +162,58 @@ function coverSheet(open) {
 }
 
 function scanScreen() {
-  const { loading, found, failed, picked } = view.scan;
+  const { loading, found, failed, stopped, folders, picked } = view.scan;
   if (loading) {
     return `
       <div class="welcome">
         ${sky('rising')}
-        <div class="welcometext"><h1>Looking for games</h1><p>Reading what Steam, Epic Games, GOG, Ubisoft Connect and the Xbox app have installed.</p></div>
+        <div class="welcometext"><h1>Looking for games</h1><p>In your launchers, shortcuts, folders and emulators. This can take half a minute.</p></div>
       </div>`;
   }
   const open = found.filter((game) => !game.added);
   const missed = failed.length ? `<p class="quiet">Could not read ${escapeHtml(failed.join(', '))}. Diagnostics says why.</p>` : '';
+  const tile = (game) => {
+    const on = picked.has(game.id);
+    return `
+      <button class="tile ${on ? 'on' : ''}" data-key="${escapeHtml(game.id)}" data-action="pick-game" data-id="${escapeHtml(game.id)}"
+        aria-pressed="${on}"${game.place ? ` title="${escapeHtml(game.place)}"` : ''}${game.added ? ' disabled' : ''}>
+        ${cover(game.name, game.art)}
+        <span class="tilename">${escapeHtml(game.name)}</span>
+        <span class="tilehint">${game.added ? 'On offer' : escapeHtml(game.source)}</span>
+        ${on ? `<span class="picked">${icon('check')}</span>` : ''}
+      </button>`;
+  };
+  const shelf = (kind, title, hint) => {
+    const games = found.filter((game) => game.kind === kind);
+    const free = games.filter((game) => !game.added);
+    return games.length ? `
+        ${title ? `<div class="titleline part"><div><h2>${title}</h2><p class="quiet">${hint}</p></div>
+          ${free.length ? button(free.every((game) => picked.has(game.id)) ? 'Clear all' : 'Pick all', 'pick-all', { data: { kind } }) : ''}</div>` : ''}
+        <div class="shelf">${games.map(tile).join('')}</div>` : '';
+  };
+  const games = found.filter((game) => game.kind === 'game');
+  const free = games.filter((game) => !game.added);
   return `
     <div class="picker">
       <div class="scroller page">
         <div class="titleline">
           <div>
             <h1>${open.length ? 'Pick the games to offer' : found.length ? 'Every game is on offer' : 'No games found'}</h1>
-            <p class="quiet">${found.length
-              ? `${found.length} installed on this PC, ${found.length - open.length} already on offer.`
-              : 'Solstice looks in Steam, Epic Games, GOG, Ubisoft Connect and the Xbox app. Other programs can be added in the engine\'s own web page, under Settings.'}</p>
+            <p class="quiet">${games.length
+              ? `${games.length} game${games.length === 1 ? '' : 's'} on this PC, ${games.length - free.length} already on offer.`
+              : 'If yours are in an unusual place, show Solstice where.'}</p>
             ${missed}
           </div>
-          ${open.length ? button(picked.size === open.length ? 'Clear all' : 'Pick all', 'pick-all') : ''}
+          ${free.length ? button(free.every((game) => picked.has(game.id)) ? 'Clear all' : 'Pick all', 'pick-all', { data: { kind: 'game' } }) : ''}
         </div>
-        <div class="shelf">
-          ${found.map((game) => {
-            const on = picked.has(game.id);
-            return `
-            <button class="tile ${on ? 'on' : ''}" data-key="${escapeHtml(game.id)}" data-action="pick-game" data-id="${escapeHtml(game.id)}"
-              aria-pressed="${on}"${game.added ? ' disabled' : ''}>
-              ${cover(game.name, game.art)}
-              <span class="tilename">${escapeHtml(game.name)}</span>
-              <span class="tilehint">${game.added ? 'On offer' : escapeHtml(game.source)}</span>
-              ${on ? `<span class="picked">${icon('check')}</span>` : ''}
-            </button>`;
-          }).join('')}
-        </div>
+        ${shelf('game')}
+        ${shelf('maybe', 'Maybe games', 'Solstice isn\'t sure about these. Pick the ones that are.')}
+        ${shelf('emulated', 'For your emulators', 'Each one starts in its emulator.')}
+        <div class="titleline part"><div><h2>Something missing?</h2></div></div>
+        ${stopped ? row('Not every folder was looked at', 'Solstice stops searching after half a minute. Show it the folder your games are in and it looks there first.') : ''}
+        ${folders.map((folder) => row(folder, 'Solstice always looks here.', button('Remove', 'remove-folder', { data: { folder } }))).join('')}
+        ${row('Look in another folder', 'For games in an unusual place.', button('Choose a folder…', 'add-folder'))}
+        ${row('Add a program yourself', 'Anything that starts on this PC can be on offer.', button('Choose a program…', 'add-program', { off: view.busy === 'add-program' }))}
       </div>
       <footer class="bar">
         ${button(open.length ? 'Cancel' : 'Back', 'close-scan')}

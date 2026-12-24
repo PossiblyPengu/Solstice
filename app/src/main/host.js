@@ -435,12 +435,17 @@ function onOffer(game, entries) {
 }
 
 async function scanGames(options) {
-  const { found, failed } = await games.scan(options);
+  const { found, failed, stopped } = await games.scan({
+    mine: gameFolders(),
+    own: [paths().engine, path.dirname(process.execPath)],
+    ...options,
+  });
   lastScan = found;
   for (const { source, message } of failed) {
     diagnostics.record('games', `Could not look for ${source} games: ${message}`);
   }
   const entries = appEntries();
+  const passed = new Set(getSettings().passedGames);
   return {
     found: found.map((game) => ({
       id: game.id,
@@ -448,9 +453,45 @@ async function scanGames(options) {
       source: game.source,
       art: game.cover ? pathToFileURL(game.cover).href : null,
       added: onOffer(game, entries),
+      // What the window shows it with: its games first, then the ones for
+      // emulators, then what may not be a game at all.
+      kind: game.emulated ? 'emulated' : game.maybe ? 'maybe' : 'game',
+      // Left out the last time games were added, so not picked again.
+      passed: passed.has(game.id),
+      // Where one without a launcher is, which can be all there is to know it by.
+      place: game.place || null,
     })),
     failed: failed.map(({ source }) => source),
+    stopped,
+    folders: gameFolders(),
   };
+}
+
+// Folders the user wants looked through, on top of the usual ones.
+function gameFolders() {
+  const folders = getSettings().gameFolders;
+  return Array.isArray(folders) ? folders.filter((folder) => typeof folder === 'string') : [];
+}
+
+function setGameFolder(folder, wanted) {
+  const others = gameFolders().filter((one) => !sameText(one, folder));
+  getSettings().gameFolders = wanted ? [...others, folder] : others;
+  return { ok: saveSettings() };
+}
+
+// A program the user picked in Windows' own dialog, straight onto the list.
+async function addProgram(file) {
+  let game;
+  try {
+    game = await games.fromFile(file);
+  } catch (error) {
+    return { ok: false, added: 0, message: error.message };
+  }
+  if (onOffer(game, appEntries())) {
+    return { ok: false, added: 0, message: `${game.name} is on offer already.` };
+  }
+  lastScan = [...lastScan.filter(({ id }) => id !== game.id), game];
+  return { ...await addGames([game.id]), name: game.name };
 }
 
 // The engine only sends PNG pictures, and Steam's are JPEG. Each picture is a
@@ -563,12 +604,18 @@ async function addGames(ids) {
   let added = 0;
   for (const game of wanted) {
     // A Deck starts a game by its name, so two games cannot share one.
-    const taken = appEntries().some((entry) => sameText(plainValue(entry.name).trim(), game.name));
+    const names = appEntries().map((entry) => plainValue(entry.name).trim());
+    const free = [game.name, `${game.name} (${game.source})`].find((name) => !names.some((one) => sameText(one, name)));
+    let name = free;
+    for (let n = 2; !name; n += 1) {
+      const next = `${game.name} (${game.source} ${n})`;
+      name = names.some((one) => sameText(one, next)) ? null : next;
+    }
     const cover = pictures[wanted.indexOf(game)];
     const close = closeCommand(game.folder);
     const saved = await ask('/api/apps', 'POST', {
       index: -1,
-      name: escapeValue(taken ? `${game.name} (${game.source})` : game.name),
+      name: escapeValue(name),
       ...(game.cmd ? { cmd: escapeValue(game.cmd) } : {}),
       ...(game.detached ? { detached: [escapeValue(game.detached)] } : {}),
       ...(game.dir ? { 'working-dir': escapeValue(game.dir) } : {}),
@@ -585,7 +632,23 @@ async function addGames(ids) {
   return { ok: true, added };
 }
 
+// The games picked from a search. The ones left out are remembered, so that the
+// next search doesn't pick them again.
+async function offerGames(ids) {
+  const added = await addGames(ids);
+  if (added.ok) {
+    const entries = appEntries();
+    const left = lastScan.filter((game) => !game.maybe && !game.emulated && !onOffer(game, entries)).map(({ id }) => id);
+    getSettings().passedGames = [...new Set([...(getSettings().passedGames || []), ...left])].filter((id) => !ids.includes(id));
+    saveSettings();
+  }
+  return added;
+}
+
 // ---- Pictures ------------------------------------------------------------
+
+// The launcher, where two of them have a game of the same name.
+const SHARED_NAME = new RegExp(` \\((${games.SOURCES.map((source) => source.replace(/\W/g, '\\$&')).join('|')})( \\d+)?\\)$`);
 
 // A game as covers.js looks for it. One added by hand has no id of Solstice's,
 // but a command for Steam says as much.
@@ -595,7 +658,7 @@ function coverGame(entry) {
   const name = plainValue(entry.name).trim();
   return {
     id: typeof own === 'string' && own ? own : steam ? `steam:${steam}` : `own:${name}`,
-    name: name.replace(/ \((Steam|Epic Games|GOG|Ubisoft|Xbox)\)$/, ''),
+    name: name.replace(SHARED_NAME, ''),
   };
 }
 
@@ -973,7 +1036,10 @@ module.exports = {
   streaming,
   // The games on this PC, and putting them on offer.
   scanGames,
+  setGameFolder,
+  offerGames,
   addGames,
+  addProgram,
   removeGame,
   // Their pictures.
   setCover,

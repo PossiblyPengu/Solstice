@@ -24,7 +24,8 @@ const view = {
   // On the PC: the requests waiting for a PIN, with what was typed for each.
   pending: [],
   pins: {},
-  // On the PC: { loading, found, failed, picked } once a scan was asked for.
+  // On the PC: { loading, found, failed, stopped, folders, picked } once a scan
+  // was asked for.
   scan: null,
   diagnostics: null,
   // A controller was the last thing used.

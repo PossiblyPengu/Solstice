@@ -102,6 +102,12 @@ jobs:
         working-directory: app
         run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:covers && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam && npm run test:icons
 
+      # With nothing played: Windows' own registry, shortcuts and folders, on a
+      # machine full of programs that are no games.
+      - name: Search this machine for games
+        working-directory: app
+        run: npm run test:real-scan
+
       - name: Set release version
         id: version
         working-directory: app

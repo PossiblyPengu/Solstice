@@ -76,6 +76,7 @@ globalThis.fetch = async (url) => {
   assert.strictEqual(await best('epic:x', 'The Witcher 3: Wild Hunt - Complete Edition'), 'igdb-7', 'an edition it does not list');
   assert.strictEqual(await best('own:x', 'Had'), null, 'only the same name will do');
   assert.strictEqual(await best('own:x', 'Hades Uprising'), null);
+  assert.strictEqual(await best('pc:x', 'The Witcher3 Wild Hunt'), 'igdb-7', 'whatever the spaces');
 
   // ---- Steam's own ----
 
