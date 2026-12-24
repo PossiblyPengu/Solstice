@@ -15,6 +15,7 @@
     "test:host": "node test/host.test.js",
     "test:service": "node test/service.test.js",
     "test:games": "node test/games.test.js && node test/programs.test.js",
+    "test:library": "electron --no-sandbox test/library.test.js",
     "test:real-scan": "electron test/real-scan.js",
     "test:engine-files": "node test/engine-files.test.js",
     "test:pairing": "node test/pairing.test.js",

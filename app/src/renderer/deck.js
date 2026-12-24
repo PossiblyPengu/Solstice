@@ -22,10 +22,17 @@ function isPinned(name) {
   return (view.data.pins || []).includes(name);
 }
 
-// The game the large panel is about: the one picked, else the last one played.
+// The game whose page is open: one that was picked, or the one being streamed.
+function pageGame() {
+  const { games, session } = view.data;
+  return games.includes(view.page) || (view.page && session?.app === view.page) ? view.page : null;
+}
+
+// The game the buttons are about: the one whose page is open, else the one
+// the list is at, else the last one played.
 function currentGame() {
   const { games, host } = view.data;
-  return [view.selected, view.openGame, host?.app].find((name) => games.includes(name)) || games[0] || null;
+  return pageGame() || [view.selected, view.openGame, host?.app].find((name) => games.includes(name)) || games[0] || null;
 }
 
 function lastPlayed(name) {
@@ -48,80 +55,114 @@ function lastPlayed(name) {
 
 // ---- games ---------------------------------------------------------------------
 
-function hostLine() {
+// Whether the PC answers, and what to do when it does not. A button stays
+// usable while it works, so that a controller stays on it.
+function hostLine(more = '') {
   const { host } = view.data;
   const online = view.answers[host.id];
   if (online !== false) {
     return `
       <div class="hostline">
         ${sunMark(online)}<span>${escapeHtml(online ? `${host.name} is ready` : `Checking whether ${host.name} answers`)}</span>
-        ${online && view.data.games.length
-          ? button(view.busy === 'refresh' ? 'Refreshing…' : 'Refresh games', 'refresh', { kind: 'small', off: view.busy === 'refresh' }) : ''}
+        ${online ? more : ''}
       </div>`;
   }
   return `
     <div class="hostline">
       ${sunMark(false)}<span>${escapeHtml(host.name)} does not answer</span>
-      ${host.mac ? button(view.busy === 'wake' ? 'Waking…' : 'Wake it', 'wake', { kind: 'small', off: view.busy === 'wake' }) : ''}
-      ${button('Check again', 'probe', { kind: 'small', off: Boolean(view.busy) })}
+      ${host.mac ? button(view.busy === 'wake' ? 'Waking…' : 'Wake it', 'wake', { kind: 'small' }) : ''}
+      ${button(view.busy === 'probe' ? 'Checking…' : 'Check again', 'probe', { kind: 'small' })}
     </div>`;
 }
 
-function heroPanel() {
+// Above the list: the game that is running, if there is one, else the PC.
+function listLine() {
+  const { host, session, games } = view.data;
+  const running = session?.app || (view.answers[host.id] && games.includes(view.openGame) ? view.openGame : null);
+  if (running) {
+    return `
+      <div class="hostline">
+        ${sunMark(true)}<span>${escapeHtml(!session ? `${running} is still open on ${host.name}`
+          : `${session.onScreen ? 'Streaming' : 'Starting'} ${running} from ${host.name}`)}</span>
+        ${button('Show game', 'open-page', { kind: 'small', data: { app: running } })}
+      </div>`;
+  }
+  return hostLine(games.length ? button(view.busy === 'refresh' ? 'Refreshing…' : 'Refresh games', 'refresh', { kind: 'small' }) : '');
+}
+
+function option(title, hint, action, data = {}) {
+  const extra = Object.entries(data).map(([key, value]) => ` data-${key}="${escapeHtml(value)}"`).join('');
+  return `<button class="option" data-key="${action}" data-action="${action}"${extra}>${escapeHtml(title)}<small>${escapeHtml(hint)}</small></button>`;
+}
+
+// Everything about one game, on a page of its own. The button that is wanted
+// most is the one a controller starts on.
+function gamePage(name) {
   const { session, art, host, presets, presetMode } = view.data;
-  const name = session ? session.app : currentGame();
   const picture = art?.[name];
   const backdrop = picture && !view.broken.has(picture)
     ? `<img class="backdrop" src="${escapeHtml(picture)}" alt="" draggable="false" />`
     : `<span class="backdrop tone${tone(name)}"></span>`;
 
-  let text;
-  if (session) {
+  let eyebrow;
+  let line = '';
+  let main;
+  let options;
+  if (session?.app === name) {
     const mode = session.presetMode || presetMode;
     const other = mode === 'handheld' ? 'docked' : 'handheld';
-    text = `
-      <div class="eyebrow">${session.onScreen ? 'Streaming' : 'Starting'} from ${escapeHtml(host?.name || session.address)}${view.data.docked ? ', docked' : ''}</div>
-      <h1>${escapeHtml(name)}</h1>
-      <div class="hostline"><span>${escapeHtml(presetName(mode))}: ${escapeHtml(qualityText(mode))}</span></div>
-      <div class="actions">
-        ${button('End stream', 'stop', { kind: 'primary big', first: true })}
-        ${mode === 'auto' ? '' : button(`Switch to ${presetName(other)}`, 'session-preset', { data: { mode: other }, off: Boolean(view.busy) })}
-        ${button('Quit game on PC', 'ask-quit-game', { off: Boolean(view.busy) })}
-      </div>`;
+    eyebrow = `${session.onScreen ? 'Streaming' : 'Starting'} from ${host?.name || session.address}${view.data.docked ? ', docked' : ''}`;
+    line = `<div class="hostline"><span>${escapeHtml(presetName(mode))}: ${escapeHtml(qualityText(mode))}</span></div>`;
+    // Not what a controller is on while the stream still starts: one press too
+    // many would end it.
+    main = button('End stream', 'stop', { kind: 'primary big', first: session.onScreen, data: { key: 'stop' } });
+    options = `
+      ${mode === 'auto' ? '' : option(`Switch to ${presetName(other)}`, qualityText(other), 'session-preset', { mode: other })}
+      ${option('Quit game on PC', 'Ends the stream too', 'ask-quit-game')}`;
   } else {
     const own = ownPreset(name);
     const mode = own || presetMode;
-    const open = name === view.openGame;
-    text = `
-      <div class="eyebrow">${escapeHtml(open ? `Still open on ${host.name}` : lastPlayed(name))}</div>
-      <h1>${escapeHtml(name)}</h1>
-      ${hostLine()}
-      <div class="actions">
-        ${button(view.busy === 'stream' ? 'Starting…' : open ? 'Resume' : 'Stream', 'stream', { kind: 'primary big', off: view.busy === 'stream' })}
-        ${pick(own ? presetName(own) : `Quality: ${presetName(presetMode)}`, 'game-preset', { app: name })}
-        ${button(isPinned(name) ? 'Unpin' : 'Pin', 'pin', { data: { app: name } })}
-        ${button('Add to Steam', 'add-steam', { data: { app: name }, off: view.busy === 'add-steam' })}
-        ${open ? button('Quit game on PC', 'ask-quit-game', { off: Boolean(view.busy) }) : ''}
-      </div>
-      <div class="quiet qualityline">${escapeHtml(mode === 'auto' || !presets[mode] ? 'Streams with the engine\'s own settings' : qualityText(mode))}</div>`;
+    const open = name === view.openGame && !session;
+    const pinned = isPinned(name);
+    eyebrow = open ? `Still open on ${host.name}` : lastPlayed(name);
+    line = session ? `<div class="hostline">${sunMark(true)}<span>${escapeHtml(session.app)} is being streamed</span></div>` : hostLine();
+    main = session
+      ? button(`Go to ${session.app}`, 'open-page', { kind: 'primary big', first: true, data: { key: 'running', app: session.app } })
+      : button(view.busy === 'stream' ? 'Starting…' : open ? 'Resume' : 'Stream', 'stream', { kind: 'primary big', first: true, data: { key: 'stream' } });
+    options = `
+      ${option(`Quality: ${own ? presetName(own) : presetName(presetMode)}`,
+        mode === 'auto' || !presets[mode] ? 'The engine decides' : qualityText(mode), 'choose', { field: 'game-preset', app: name })}
+      ${option(pinned ? 'Unpin' : 'Pin', pinned ? 'At the top of your games' : 'Keep it at the top of your games', 'pin', { app: name })}
+      ${option(view.busy === 'add-steam' ? 'Adding…' : 'Add to Steam', 'Start it from your Steam library', 'add-steam', { app: name })}
+      ${open ? option('Quit game on PC', 'Closes it there', 'ask-quit-game') : ''}`;
   }
   return `
-    <section class="hero" data-key="hero">
+    <section class="gamepage" data-key="page-${escapeHtml(name)}">
       ${backdrop}
-      <div class="heroart">${cover(name, picture)}</div>
-      <div class="herotext">${text}</div>
+      <div class="pagetop"><button class="goback" data-action="close-page">${icon('back')}All games</button></div>
+      <div class="pagebody">
+        <div class="pageart">${cover(name, picture)}</div>
+        <div class="pagetext">
+          <div class="eyebrow">${escapeHtml(eyebrow)}</div>
+          <h1>${escapeHtml(name)}</h1>
+          ${line}
+          <div class="actions">${main}</div>
+          <div class="options">${options}</div>
+        </div>
+      </div>
     </section>`;
 }
 
 function gameTile(name) {
   const own = ownPreset(name);
-  const active = name === currentGame();
+  const { session } = view.data;
   return `
-    <button class="tile ${active ? 'on' : ''}" data-key="${escapeHtml(name)}" data-action="select" data-app="${escapeHtml(name)}"${
-      active ? ' data-first aria-current="true"' : ''}>
+    <button class="tile" data-key="${escapeHtml(name)}" data-action="open-page" data-app="${escapeHtml(name)}"${
+      name === currentGame() ? ' data-first' : ''}>
       ${cover(name, view.data.art?.[name])}
       <span class="tilename">${isPinned(name) ? icon('pin') : ''}${escapeHtml(name)}</span>
-      ${name === view.openGame && !view.data.session ? '<span class="tag">Open on PC</span>'
+      ${session?.app === name ? '<span class="tag">Streaming</span>'
+        : name === view.openGame && !session ? '<span class="tag">Open on PC</span>'
         : own ? `<span class="tag">${presetName(own)}</span>` : ''}
     </button>`;
 }
@@ -135,11 +176,15 @@ function shelf(title, names) {
 }
 
 function gamesScreen() {
-  const { host, games, session, pins, recent } = view.data;
+  const { host, games, pins, recent } = view.data;
   if (!host) {
     return firstRun();
   }
-  if (!games.length && !session) {
+  const open = pageGame();
+  if (open) {
+    return gamePage(open);
+  }
+  if (!games.length) {
     return `
       <div class="welcome">
         ${sky(view.answers[host.id] === false ? 'down' : 'rising')}
@@ -161,8 +206,8 @@ function gamesScreen() {
     .sort((a, b) => a.localeCompare(b));
   return `
     <div class="library">
-      ${heroPanel()}
       <div class="scroller shelves">
+        ${listLine()}
         ${shelf('Pinned', pinned)}${shelf('Recently played', played)}${shelf(pinned.length || played.length ? 'More games' : 'Games', rest)}
       </div>
     </div>`;

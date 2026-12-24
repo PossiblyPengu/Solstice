@@ -8,7 +8,11 @@ const view = {
   // Deck: games, pcs, settings. PC: overview, games, devices, settings.
   screen: null,
   pane: null,
+  // On the Deck: the game the list is at, the one whose page is open, and how
+  // far down the list was when it opened.
   selected: null,
+  page: null,
+  listAt: 0,
   // Whether each saved PC answered, by id. A PC that is not here has not been
   // asked yet.
   answers: {},

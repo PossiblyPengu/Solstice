@@ -431,7 +431,15 @@ button.small {
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 0 2.6rem;
-  padding: 1.4rem 0 0.5rem 2.25rem;
+  padding: 0.6rem 0 0.5rem 2.25rem;
+}
+
+.shelves > .hostline {
+  flex: none;
+  width: 100%;
+  min-height: 2.2rem;
+  margin: 0 0 0.5rem;
+  padding-right: 2.25rem;
 }
 
 .shelves h2 {
@@ -448,74 +456,118 @@ button.small {
   width: 9.65rem;
 }
 
-.hero {
-  flex: none;
+/* ---- a game's page ---- */
+
+.gamepage {
+  flex: 1;
+  min-height: 0;
   position: relative;
   display: flex;
-  gap: 2.25rem;
-  align-items: center;
-  height: 18.5rem;
-  margin: 0 2.25rem;
-  padding: 1.5rem;
-  border-radius: 1.25rem;
+  flex-direction: column;
   overflow: hidden;
-  background: var(--dusk);
 }
 
-.hero > :not(.backdrop) {
+.gamepage > :not(.backdrop) {
   position: relative;
 }
 
 .backdrop {
   position: absolute;
-  inset: -3rem;
-  width: calc(100% + 6rem);
-  height: calc(100% + 6rem);
+  inset: -4rem;
+  width: calc(100% + 8rem);
+  height: calc(100% + 8rem);
   object-fit: cover;
-  filter: blur(2.5rem) brightness(0.42) saturate(1.2);
+  filter: blur(3.5rem) brightness(0.36) saturate(1.2);
 }
 
 span.backdrop {
   background: linear-gradient(100deg, var(--sky-top), var(--sky-low));
 }
 
-.heroart {
+.pagetop {
   flex: none;
-  width: 10.3rem;
+  padding: 1.1rem 2.25rem 0;
 }
 
-.herotext {
+.goback {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding-left: 0.6rem;
+}
+
+.pagebody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 3rem;
+  padding: 1rem 3.5rem 1.5rem;
+}
+
+.pageart {
+  flex: none;
+  width: min(21rem, 50vh);
+}
+
+/* The page says it in large already. */
+.pageart .covername {
+  display: none;
+}
+
+.pagetext {
+  flex: 1;
   min-width: 0;
 }
 
-.herotext h1 {
-  margin: 0.2rem 0 0.6rem;
-  font-size: 2.9rem;
+.pagetext h1 {
+  margin: 0.25rem 0 0.8rem;
+  font-size: 3.4rem;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
 }
 
-.herotext button:not(.primary) {
-  background: rgba(241, 242, 247, 0.16);
+.pagetext .actions {
+  margin-top: 1.6rem;
 }
 
-.herotext button:not(.primary):hover {
-  background: rgba(241, 242, 247, 0.28);
+.pagetext .primary {
+  min-width: 15rem;
+  padding: 0.95rem 2.5rem;
+  font-size: 1.3rem;
 }
 
-.herotext .actions {
+.options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
+  gap: 0.75rem;
   margin-top: 1.1rem;
 }
 
-.eyebrow,
-.hero .quiet {
-  color: #d3d7e4;
+.option {
+  padding: 0.75rem 1.1rem;
+  text-align: left;
 }
 
-.qualityline {
-  margin-top: 0.75rem;
+.option small {
+  display: block;
+  color: #d3d7e4;
+  font-size: 0.88rem;
+  font-weight: 400;
+}
+
+.gamepage button:not(.primary) {
+  background: rgba(241, 242, 247, 0.16);
+}
+
+.gamepage button:not(.primary):hover {
+  background: rgba(241, 242, 247, 0.28);
+}
+
+.eyebrow {
+  color: #d3d7e4;
 }
 
 .hostline {

@@ -150,13 +150,13 @@ function nearest(from, direction, list) {
 
 // ---- the controller ------------------------------------------------------------
 
-const PAD_BUTTONS = { 0: 'a', 1: 'b', 2: 'x', 3: 'y', 4: 'l1', 5: 'r1', 12: 'up', 13: 'down', 14: 'left', 15: 'right' };
+const PAD_BUTTONS = { 0: 'a', 1: 'b', 2: 'x', 3: 'y', 4: 'l1', 5: 'r1', 6: 'l2', 7: 'r2', 12: 'up', 13: 'down', 14: 'left', 15: 'right' };
 const PAD_STICK = 0.55;
 const PAD_REPEAT_AFTER = 380;
 const PAD_REPEAT_EVERY = 110;
 
-// Calls onPress with a, b, x, y, l1, r1, up, down, left or right. Directions
-// repeat while held. Nothing is read while this window is not the one in
+// Calls onPress with a, b, x, y, l1, r1, l2, r2, up, down, left or right.
+// Directions and the triggers repeat while held. Nothing is read while this window is not the one in
 // front, so a game never plays the library behind it.
 function watchController(onPress) {
   const held = new Map();
@@ -198,7 +198,7 @@ function watchController(onPress) {
         if (inFront) {
           onPress(name);
         }
-      } else if (now >= due && inFront && ['up', 'down', 'left', 'right'].includes(name)) {
+      } else if (now >= due && inFront && ['up', 'down', 'left', 'right', 'l2', 'r2'].includes(name)) {
         held.set(name, now + PAD_REPEAT_EVERY);
         onPress(name);
       }

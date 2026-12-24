@@ -42,14 +42,23 @@ function padBar() {
   if (!view.pad) {
     return '';
   }
-  const library = !view.sheet && !isHost() && view.screen === 'games' && view.data.games.length && !view.data.session;
+  const list = inList();
   const hints = [
-    ['A', library ? 'Stream' : 'Choose'],
-    ...(library ? [['X', isPinned(currentGame()) ? 'Unpin' : 'Pin'], ['Y', 'Quality']] : []),
-    ['B', view.sheet ? 'Close' : 'Back'],
+    ['A', list ? 'Open' : 'Choose'],
+    ...(aboutGame() ? [['X', isPinned(currentGame()) ? 'Unpin' : 'Pin'], ['Y', 'Quality']] : []),
+    // Worth a word once the list is longer than the screen.
+    ...(list && view.data.games.length > 21 ? [['L2 R2', 'Next letter']] : []),
+    ['B', view.sheet ? 'Close' : list ? 'To the top' : 'Back'],
   ];
-  return `<footer class="padbar">${hints.map(([glyph, label]) => `<span><span class="glyph">${glyph}</span>${label}</span>`).join('')}</footer>`;
+  return `<footer class="padbar">${hints.map(([glyph, label]) => `<span><span class="glyph ${glyph.length > 1 ? 'wide' : ''}">${glyph}</span>${label}</span>`).join('')}</footer>`;
 }
+
+// On the Deck, with the list of games in front, or a page of one of them.
+const inGames = () => !view.sheet && !isHost() && view.screen === 'games' && view.data.host && view.data.games.length > 0;
+const inList = () => inGames() && !pageGame();
+// Whether X and Y have a game to act on: not the one being streamed, whose
+// quality is switched on its page.
+const aboutGame = () => inGames() && !(view.data.session && currentGame() === view.data.session.app);
 
 function render() {
   if (!view.data) {
@@ -61,8 +70,9 @@ function render() {
   document.documentElement.classList.toggle('pc', isHost());
   document.documentElement.classList.toggle('pad', view.pad);
   const content = isHost() && !view.data.hostStatus?.installed ? setupScreen() : screen.content();
+  // A game's page takes the whole window.
   draw(root, `
-    ${topBar()}
+    ${!isHost() && screen.id === 'games' && view.data.host && pageGame() ? '' : topBar()}
     <main class="body" data-key="${view.data.role}-${screen.id}">${content}</main>
     ${padBar()}
     ${sheet()}
@@ -90,6 +100,9 @@ function report(result, done) {
 
 // Run something that takes a moment, with its button saying so meanwhile.
 async function during(name, work) {
+  if (view.busy === name) {
+    return undefined;
+  }
   view.busy = name;
   render();
   try {
@@ -106,7 +119,13 @@ function take(state) {
   }
 }
 
+// Closing a sheet goes back to the button that opened it.
+let sheetFrom = null;
+
 function openSheet(value) {
+  if (!view.sheet) {
+    sheetFrom = document.activeElement;
+  }
   view.sheet = value;
   document.activeElement?.blur();
   render();
@@ -116,11 +135,36 @@ function openSheet(value) {
 function closeSheet() {
   view.sheet = null;
   render();
+  if (focusables().includes(sheetFrom)) {
+    sheetFrom.focus();
+  }
+}
+
+// A game's page, and back to where the list was.
+function openPage(app) {
+  if (!pageGame()) {
+    view.listAt = document.querySelector('.shelves')?.scrollTop || 0;
+  }
+  view.selected = app;
+  view.page = app;
+  render();
+  focusFirst();
+}
+
+function closePage() {
+  view.page = null;
+  render();
+  const list = document.querySelector('.shelves');
+  if (list) {
+    list.scrollTop = view.listAt;
+  }
+  focusFirst();
 }
 
 function show(screen, pane = null) {
   view.screen = screen;
   view.pane = pane;
+  view.page = null;
   render();
   if (screen === 'pcs') {
     checkAll();
@@ -199,6 +243,9 @@ async function replaceGame(app) {
 async function startStream(app) {
   const started = await window.solstice.startStream(app);
   take(started.state);
+  if (started.ok) {
+    view.page = app;
+  }
   say(started.ok ? null : started.message, 'error');
 }
 
@@ -309,15 +356,9 @@ const ACTIONS = {
 
   // ---- the library ----
 
-  // One press picks a game, a second one on the same game streams it.
-  select: ({ app }) => {
-    if (currentGame() === app && view.selected === app) {
-      return ACTIONS.stream();
-    }
-    view.selected = app;
-    render();
-    return null;
-  },
+  'open-page': ({ app }) => openPage(app),
+
+  'close-page': () => closePage(),
 
   // A sleeping PC would take the request and fail at it, so it is asked first
   // whether it is there.
@@ -840,10 +881,42 @@ function goBack() {
     act(view.sheet.kind === 'pair' && view.sheet.state !== 'failed' ? 'cancel-pairing' : 'close-sheet');
   } else if (view.scan && !view.scan.loading) {
     act('close-scan');
+  } else if (!isHost() && view.screen === 'games' && pageGame()) {
+    closePage();
   } else if (document.activeElement?.closest('.panebody')) {
     document.querySelector('.pane.on').focus();
   } else if (view.screen !== screens()[0].id) {
     show(screens()[0].id);
+  } else if (inList()) {
+    // Next to the tabs and everything else above the games.
+    goTo(document.querySelector('.shelves .tile'));
+    document.querySelector('.shelves').scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}
+
+// Onto a game in the list, which is then the one X and Y are about.
+function goTo(tile, block = 'nearest') {
+  tile.focus({ preventScroll: true });
+  tile.scrollIntoView({ block, behavior: 'smooth' });
+  view.selected = tile.dataset.app;
+  render();
+}
+
+// Through a long list by first letter, and by shelf where a shelf is not in
+// alphabetical order.
+function jump(step) {
+  const tiles = [...document.querySelectorAll('.shelves .tile')];
+  const last = tiles.at(-1)?.closest('section');
+  const letter = (tile) => {
+    const [first] = tile.dataset.app.normalize('NFD').toUpperCase();
+    return /\p{L}/u.test(first) ? first : '#';
+  };
+  const groups = tiles.map((tile) => (tile.closest('section') === last ? letter(tile) : tile.closest('section').dataset.key));
+  const starts = [...groups.keys()].filter((at) => groups[at] !== groups[at - 1]);
+  const at = tiles.findIndex((tile) => tile.dataset.app === currentGame());
+  const next = step > 0 ? starts.find((start) => start > at) : starts.findLast((start) => start < at);
+  if (next !== undefined) {
+    goTo(tiles[next], 'center');
   }
 }
 
@@ -882,11 +955,11 @@ document.addEventListener('error', (event) => {
   }
 }, true);
 
-// Moving onto a game picks it, so the next press streams it.
+// The list remembers the game it is at.
 function move(direction) {
-  const { action, app } = moveFocus(direction)?.dataset || {};
-  if (action === 'select' && view.selected !== app) {
-    view.selected = app;
+  const to = moveFocus(direction);
+  if (to?.matches('.shelves .tile') && view.selected !== to.dataset.app) {
+    view.selected = to.dataset.app;
     render();
   }
 }
@@ -903,6 +976,9 @@ document.addEventListener('keydown', (event) => {
   } else if (ARROWS[event.key] && !(typing && /Left|Right/.test(event.key))) {
     event.preventDefault();
     move(ARROWS[event.key]);
+  } else if (/^Page(Up|Down)$/.test(event.key) && inList()) {
+    event.preventDefault();
+    jump(event.key === 'PageDown' ? 1 : -1);
   }
 });
 
@@ -918,21 +994,22 @@ watchController((press) => {
       return;
     }
   }
-  const library = !view.sheet && !isHost() && view.screen === 'games' && view.data.games.length && !view.data.session;
   if (ARROWS[`Arrow${press[0].toUpperCase()}${press.slice(1)}`]) {
     move(press);
   } else if (press === 'a') {
     document.activeElement?.click();
   } else if (press === 'b') {
     goBack();
-  } else if ((press === 'l1' || press === 'r1') && !view.sheet) {
+  } else if ((press === 'l2' || press === 'r2') && inList()) {
+    jump(press === 'r2' ? 1 : -1);
+  } else if ((press === 'l1' || press === 'r1') && document.querySelector('.tabs') && !view.sheet) {
     const list = screens();
     const at = list.findIndex(({ id }) => id === view.screen);
     show(list[(at + (press === 'l1' ? list.length - 1 : 1)) % list.length].id);
     focusFirst();
-  } else if (press === 'x' && library) {
+  } else if (press === 'x' && aboutGame()) {
     act('pin', { app: currentGame() });
-  } else if (press === 'y' && library) {
+  } else if (press === 'y' && aboutGame()) {
     act('choose', { field: 'game-preset', app: currentGame() });
   }
 });
@@ -952,6 +1029,8 @@ function arrive() {
 
 async function load() {
   take(await window.solstice.getState());
+  // Started from Steam, straight into a game.
+  view.page = view.data.session?.app || null;
   render();
   arrive();
 
@@ -994,7 +1073,17 @@ async function load() {
   // The engine can end on its own when the game does: show the library as it
   // is now rather than a stream that is over.
   window.solstice.onSessionChanged(async () => {
-    await reload();
+    const before = view.data.session?.app;
+    take(await window.solstice.getState());
+    const now = view.data.session?.app;
+    if (now && now !== before) {
+      view.screen = 'games';
+      view.page = now;
+    }
+    render();
+    if (pageGame() && !view.sheet) {
+      focusFirst();
+    }
     // What was streamed may still be open on the PC, to come back to.
     if (!view.data.session && view.data.host) {
       checkHost(view.data.host);

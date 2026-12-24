@@ -38,6 +38,13 @@ jobs:
         working-directory: app
         run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:covers && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam && npm run test:icons
 
+      # The Deck's games in the real window, with a controller that is played.
+      - name: Test the window with a controller
+        working-directory: app
+        run: |
+          command -v xvfb-run || { sudo apt-get update -q && sudo apt-get install -qy xvfb; }
+          xvfb-run -a -s '-screen 0 1280x800x24' npm run test:library
+
       - name: Set release version
         id: version
         working-directory: app
