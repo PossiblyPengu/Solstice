@@ -103,7 +103,7 @@ async function retroArchGames(program) {
   const own = path.dirname(program);
   const setting = parseIni(await read(path.join(own, 'retroarch.cfg'))).find(({ key }) => key === 'playlist_directory')?.value.replace(/^"|"$/g, '');
   // Its paths can start with a colon, for the folder it is in itself.
-  const expand = (file) => path.resolve(own, String(file).replace(/^:[\\/]?/, `${own}${path.sep}`));
+  const expand = (file) => path.resolve(own, String(file).replace(/^:[\\/]?/, () => own + path.sep));
   const folder = setting && setting !== 'default' ? expand(setting) : path.join(own, 'playlists');
   const games = [];
   for (const file of (await fs.readdir(folder).catch(() => [])).filter((name) => /\.lpl$/i.test(name))) {

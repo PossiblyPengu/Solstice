@@ -207,7 +207,7 @@ const roms = (...parts) => D('Emulation', 'roms', ...parts);
 const chrono = write(roms('snes', 'Chrono Trigger (USA).zip'));
 write(D('Emulation', 'tools', 'RetroArch', 'playlists', 'Nintendo - SNES.lpl'), JSON.stringify({
   version: '1.5', default_core_path: '', items: [
-    { path: `${chrono}#Chrono Trigger (USA).sfc`, label: 'Chrono Trigger', core_path: path.join(':', 'cores', 'snes9x_libretro.dll').replace(/^:/, ':'), core_name: 'Snes9x' },
+    { path: `${chrono}#Chrono Trigger (USA).sfc`, label: 'Chrono Trigger', core_path: [':', 'cores', 'snes9x_libretro.dll'].join(path.sep), core_name: 'Snes9x' },
     { path: chrono, label: 'No core', core_path: 'DETECT' },
     { path: roms('gone.sfc'), label: 'Gone', core_path: core },
   ],
