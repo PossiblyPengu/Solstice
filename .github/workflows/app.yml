@@ -36,7 +36,7 @@ jobs:
 
       - name: Test
         working-directory: app
-        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:covers && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam
+        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:covers && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam && npm run test:icons
 
       - name: Set release version
         id: version
@@ -100,7 +100,7 @@ jobs:
 
       - name: Test
         working-directory: app
-        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:covers && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam
+        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:covers && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:steam && npm run test:icons
 
       - name: Set release version
         id: version
@@ -115,7 +115,8 @@ jobs:
 
       # The host engine is a service with administrator rights, outside the
       # app's folder: an update must keep it, removing Solstice must not.
-      - name: Check that uninstalling removes the host engine
+      # And everything Windows shows Solstice with has its icon, not Electron's.
+      - name: Check the icon, and that uninstalling removes the host engine
         shell: pwsh
         run: |
           $setup = (Get-ChildItem app\dist\Solstice-Setup-*.exe | Select-Object -First 1).FullName
@@ -126,6 +127,22 @@ jobs:
           foreach ($run in 'install', 'update') {
             Start-Process $setup -ArgumentList '/S' -Wait
             if (-not (Get-Service SolsticeHost -ErrorAction SilentlyContinue)) { throw "The service is gone after the $run." }
+          }
+          Add-Type -AssemblyName System.Drawing
+          function Test-Icon($what, $file) {
+            $picture = [System.Drawing.Icon]::ExtractAssociatedIcon($file).ToBitmap()
+            $sun = $picture.GetPixel(5, 16); $moon = $picture.GetPixel(26, 16)
+            Write-Host "$what ($($picture.Width) px): sun $sun, moon $moon"
+            if ($sun.R -lt 220 -or $sun.B -gt 110 -or $moon.B -lt 220 -or $moon.R -gt 225) { throw "$what doesn't have Solstice's icon." }
+          }
+          $folder = Join-Path $env:LOCALAPPDATA 'Programs\solstice'
+          Test-Icon 'The installer' $setup
+          Test-Icon 'Solstice' (Join-Path $folder 'solstice.exe')
+          Test-Icon 'The uninstaller' (Join-Path $folder 'Uninstall Solstice.exe')
+          foreach ($place in 'Desktop', 'Programs') {
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath($place)) 'Solstice.lnk'))
+            Write-Host "$place shortcut: $($link.TargetPath), icon $($link.IconLocation)"
+            if ($link.TargetPath -ne (Join-Path $folder 'solstice.exe')) { throw "The $place shortcut isn't Solstice's." }
           }
           $key = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like 'Solstice*'
           Start-Process ($key.QuietUninstallString -replace '^"([^"]+)".*$', '$1') -ArgumentList '/currentuser', '/S'

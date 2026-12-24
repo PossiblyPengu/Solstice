@@ -1,3 +1,9 @@
+; An update keeps the shortcuts that are there, and Windows keeps the picture it
+; remembers for them. This has it look again, so a new icon shows at once.
+!macro customInstall
+  System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
+!macroend
+
 ; The host engine is a Windows service outside the app's own folder (see
 ; src/main/service.js), so removing Solstice has to remove that too. An update
 ; runs the old version's uninstaller as well, and must leave it alone.

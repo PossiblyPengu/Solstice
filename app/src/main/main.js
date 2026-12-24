@@ -11,7 +11,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, globalShortcut, shell, clipboard, dialog } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, screen, globalShortcut, shell, clipboard, dialog } = require('electron');
 const config = require('./config');
 const diagnostics = require('./diagnostics');
 const discover = require('./discover');
@@ -30,6 +30,9 @@ let statsWindow = null;
 let dockWatcher = null;
 // The preset in use before the Deck was docked, so undocking puts it back.
 let presetBeforeDock = null;
+// The app's mark (scripts/make-icons.js). The .ico holds a drawing for every
+// size Windows asks for, down to the tray's.
+const ICON = path.join(__dirname, '..', '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 const OVERLAY_SHORTCUT = 'Control+Shift+S';
 const STATS_SHORTCUT = 'Control+Shift+P';
 
@@ -330,6 +333,7 @@ function createWindow() {
     height: 800,
     minWidth: 900,
     minHeight: 600,
+    icon: ICON,
     // The Deck gives the library its whole screen; on the PC it hosts from,
     // Solstice is a window like any other.
     fullscreen: role() === 'client',
@@ -349,34 +353,13 @@ function createWindow() {
   window.on('closed', () => { window = null; });
 }
 
-function trayIcon() {
-  // A tray icon has to be a bitmap; the moon half of the app's mark, drawn
-  // here so no binary asset has to live in the repo.
-  const size = 32;
-  const buffer = Buffer.alloc(size * size * 4);
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const dx = x - size / 2 + 0.5;
-      const dy = y - size / 2 + 0.5;
-      const inside = dx * dx + dy * dy <= 13 * 13;
-      const lit = inside && dx >= 0 ? 255 : 0;
-      const offset = (y * size + x) * 4;
-      buffer[offset] = 0xe6;
-      buffer[offset + 1] = 0xec;
-      buffer[offset + 2] = 0xf2;
-      buffer[offset + 3] = lit;
-    }
-  }
-  return nativeImage.createFromBuffer(buffer, { width: size, height: size });
-}
-
 // The host lives in the tray: it is the one place that shows the PC is up,
 // whether a session is running, and who is allowed in.
 function buildTray() {
   if (tray || !host.isSupported()) {
     return;
   }
-  tray = new Tray(trayIcon());
+  tray = new Tray(ICON);
   tray.setToolTip('Solstice Host');
   tray.on('click', showWindow);
   refreshTrayMenu();
@@ -451,6 +434,10 @@ app.on('second-instance', (_event, argv) => {
   showWindow();
   openRequested(argv);
 });
+
+// The id the installer gives its shortcuts: with it the taskbar knows the window
+// and a pinned Solstice are the same app, and shows its icon and name.
+app.setAppUserModelId('app.solstice.Solstice');
 
 app.whenReady().then(() => {
   if (second) {
