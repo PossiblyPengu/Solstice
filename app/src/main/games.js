@@ -291,16 +291,49 @@ function epicInstallations(file) {
     && entry.artifactId && !/^UE_\d/.test(entry.artifactId) && entry.dir && fs.existsSync(entry.dir));
 }
 
-async function epicGames(manifests, lists) {
+// The launcher's shortcuts have what its list doesn't: the game's name. They
+// say how it starts as well, should the list be somewhere else one day.
+function epicShortcuts(files) {
+  const found = new Map();
+  for (const file of files) {
+    let text = '';
+    try {
+      text = readText(file);
+    } catch {
+      continue;
+    }
+    const address = /^URL=com\.epicgames\.launcher:\/\/apps\/([^?\s]+)\?action=launch/im.exec(text)?.[1];
+    if (address) {
+      const parts = address.split(/%3A|:/i);
+      found.set(parts.at(-1), { parts, name: path.basename(file).replace(/\.url$/i, ''), program: /^IconFile=(.+?)\s*$/im.exec(text)?.[1] });
+    }
+  }
+  return found;
+}
+
+// The folder of a game of theirs has one of the launcher's own in it.
+function epicFolder(program) {
+  let folder = path.dirname(program);
+  for (let up = 0; up < 6 && path.dirname(folder) !== folder; up += 1) {
+    if (fs.existsSync(path.join(folder, '.egstore'))) {
+      return folder;
+    }
+    folder = path.dirname(folder);
+  }
+  return null;
+}
+
+async function epicGames(manifests, lists, links) {
   const items = epicManifests(manifests);
+  const shortcuts = epicShortcuts(links);
   const games = [];
   // An update in progress is not in the way: the game is there, and the
   // launcher finishes it first.
   for (const entry of lists.flatMap(epicInstallations)) {
-    // The list has no names. The old launcher's may still be there; the folder
-    // is called after the game otherwise.
+    // The list has no names. The old launcher's may still be there, or there is
+    // a shortcut; the folder is called after the game otherwise.
     const folder = path.resolve(entry.dir);
-    let name = items.find((item) => item.AppName === entry.artifactId)?.DisplayName;
+    let name = items.find((item) => item.AppName === entry.artifactId)?.DisplayName || shortcuts.get(entry.artifactId)?.name;
     if (!name) {
       name = programs.tidy(path.basename(folder));
       const about = entry.launchExecutable && !/\s/.test(name) ? programs.called((await programs.describe(path.join(folder, entry.launchExecutable))).product) : '';
@@ -332,6 +365,13 @@ async function epicGames(manifests, lists) {
       cmd: epicCommand(item.CatalogNamespace, item.CatalogItemId, item.AppName),
       folder: item.InstallLocation,
     });
+  }
+  // A shortcut can stay behind as well, so its game has to be there.
+  for (const [id, { parts, name, program }] of shortcuts) {
+    const folder = program && isFile(program) ? epicFolder(program) : null;
+    if (folder) {
+      games.push({ id: `epic:${id}`, source: 'Epic Games', name, cmd: epicCommand(...parts), folder });
+    }
   }
   return games;
 }
@@ -421,7 +461,7 @@ const mark = (text) => crypto.createHash('sha256').update(text.toLowerCase()).di
 
 // Shortcuts lie in folders of their own in the Start menu, on the desktop
 // mostly not.
-async function shortcutsIn(folders, readLink) {
+async function linksIn(folders) {
   const found = [];
   const look = async (folder, depth) => {
     let entries = [];
@@ -434,13 +474,8 @@ async function shortcutsIn(folders, readLink) {
       const file = path.join(folder, entry.name);
       if (entry.isDirectory() && depth) {
         await look(file, depth - 1);
-      } else if (/\.lnk$/i.test(entry.name)) {
-        try {
-          const { target, args, cwd } = readLink(file);
-          found.push({ name: entry.name.slice(0, -4).replace(/ - (shortcut|verkn\u00fcpfung|raccourci|acceso directo|collegamento)$/i, ''), target, args, cwd, link: file });
-        } catch {
-          // One that leads nowhere.
-        }
+      } else if (/\.(lnk|url)$/i.test(entry.name)) {
+        found.push(file);
       }
     }
   };
@@ -448,6 +483,19 @@ async function shortcutsIn(folders, readLink) {
     await look(folder, 3);
   }
   return found;
+}
+
+function shortcutsTo(files, readLink) {
+  return files.filter((file) => /\.lnk$/i.test(file)).flatMap((file) => {
+    try {
+      const { target, args, cwd } = readLink(file);
+      const name = path.basename(file).slice(0, -4).replace(/ - (shortcut|verkn\u00fcpfung|raccourci|acceso directo|collegamento)$/i, '');
+      return [{ name, target, args, cwd, link: file }];
+    } catch {
+      // One that leads nowhere.
+      return [];
+    }
+  });
 }
 
 // How to start a program: straight, where that works. One that asks for
@@ -534,6 +582,8 @@ async function scan({
   }
   const installed = list(answer.installed);
   const steam = answer.steam || steamRoot;
+  const where = { ...(places || usualPlaces()), dolphin: answer.dolphin };
+  const links = await linksIn([...list(where.menu), ...list(where.desktop)]);
   const found = new Map();
   const read = async (source, work) => {
     try {
@@ -548,18 +598,18 @@ async function scan({
     }
   };
   await read('Steam', () => steamGames(steam));
-  await read('Epic Games', () => epicGames(manifests, [...new Set([answer.epic, epicList].filter(Boolean).map((folder) => path.join(folder, 'installations.jsonl')))]));
+  await read('Epic Games', () => epicGames(manifests, [...new Set([answer.epic, epicList].filter(Boolean).map((folder) => path.join(folder, 'installations.jsonl')))],
+    links.filter((file) => /\.url$/i.test(file))));
   await read('GOG', () => gogGames(list(answer.gog)));
   await read('Ubisoft', () => ubisoftGames(list(answer.ubisoft)));
   await read('Xbox', () => xboxGames(list(answer.xbox)));
   await read('Riot Games', () => riotGames(installed));
   await read('Rockstar Games', () => rockstarGames(installed));
 
-  const where = { ...(places || usualPlaces()), dolphin: answer.dolphin };
   const taken = [...found.values()].map((game) => game.folder || game.dir).filter((folder) => folder && path.isAbsolute(folder));
   let rest = { games: [], emulators: [], romFolders: [], stopped: false };
   await read('folders and shortcuts', async () => {
-    const shortcuts = [...steamShortcuts(steam), ...await shortcutsIn([...list(where.menu), ...list(where.desktop)], readLink)];
+    const shortcuts = [...steamShortcuts(steam), ...shortcutsTo(links, readLink)];
     rest = await programs.find({
       shortcuts,
       installed: installed.map((entry) => ({ ...entry, source: shopOf(entry), sure: Boolean(shopOf(entry)) })),

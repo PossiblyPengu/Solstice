@@ -177,9 +177,18 @@ write(at('Local', 'com.epicgames.eglv2', 'installations.jsonl'), [
   line('C', { dir: epicFolder('ManifoldGarden'), artifactId: 'Removed' }),
   line('C', { dir: epicFolder('ManifoldGarden'), artifactId: 'Removed', deleted: true }),
   line('D', { dir: epicFolder('Alan Wake'), artifactId: 'Heron' }),
+  line('G', { dir: epicFolder('ROR2'), artifactId: 'Tern' }),
   line('E', { dir: at('gone'), artifactId: 'Gone' }),
   '{"installationId":"F","complete":true,"di',
 ].join('\r\n'));
+// Its shortcuts: one with the name the list lacks, one of a game it lacks, and
+// one that stayed behind.
+const epicLink = (name, app, icon) => write(at('Users', 'me', 'Desktop', `${name}.url`), `[{000214A0-0000-0000-C000-000000000046}]\r\nProp3=19,0\r\n[InternetShortcut]\r\nIDList=\r\nIconIndex=0\r\nURL=com.epicgames.launcher://apps/${app}?action=launch&silent=true\r\nIconFile=${icon}\r\n`);
+exe(path.join(epicFolder('ROR2'), 'Tern.exe'));
+write(path.join(epicFolder('Harbour'), '.egstore', 'x.mancpn'));
+epicLink('Rain of Rooks 2', 'ns%3Aitem%3ATern', path.join(epicFolder('ROR2'), 'Tern.exe'));
+epicLink('The Quiet Harbour', 'ns%3Aitem%3AGannet', exe(path.join(epicFolder('Harbour'), 'Game', 'Binaries', 'Win64', 'Harbour.exe')));
+epicLink('Long Gone', 'Dodo', at('gone', 'dodo.exe'));
 const item = (name, values, encoding = 'utf8') => write(at('Manifests', `${name}.item`),
   Buffer.concat([Buffer.from(encoding === 'utf8' ? '' : '\uFEFF', 'utf16le'), Buffer.from(JSON.stringify({ AppName: name, CatalogNamespace: 'ns', CatalogItemId: 'item', ...values }), encoding)]));
 item('Heron', { DisplayName: 'Alan Wake Remastered', InstallLocation: epicFolder('Alan Wake'), AppCategories: ['public', 'games', 'applications'] });
@@ -324,7 +333,7 @@ const options = {
   assert.deepStrictEqual(kinds('game'), [
     'A Short Hike (itch.io)', 'Alan Wake Remastered (Epic Games)', 'Custom Quest (This PC)', 'Deep One (This PC)', 'Fallout (GOG)', 'Hollow Knight (This PC)',
     'jam-entry (This PC)', 'Käpt’n Blaubär (Epic Games)', 'League of Legends (Riot Games)', 'Manifold Garden (Epic Games)', 'My Pinball (This PC)', 'No Categories (Epic Games)',
-    'Quiet Harbor (This PC)', 'Red Dead Redemption 2 (Rockstar Games)', 'Roblox Player (This PC)', 'Sky Fort (This PC)', 'Stands Alone (Epic Games)', 'The Walking Dead: Destinies (Epic Games)',
+    'Quiet Harbor (This PC)', 'Rain of Rooks 2 (Epic Games)', 'Red Dead Redemption 2 (Rockstar Games)', 'Roblox Player (This PC)', 'Sky Fort (This PC)', 'Stands Alone (Epic Games)', 'The Quiet Harbour (Epic Games)', 'The Walking Dead: Destinies (Epic Games)',
     'Tiny Metal (Amazon Games)', 'World of Warcraft (Battle.net)',
   ]);
   assert.deepStrictEqual(kinds('maybe'), ['Homemade (This PC)', 'Pad Thing (This PC)', 'Retro Racer (This PC)', 'solo (This PC)']);
@@ -353,6 +362,8 @@ const options = {
   assert.strictEqual(start('League of Legends'), `"${riotClient}" --launch-product=league_of_legends --launch-patchline=live`);
   assert.strictEqual(start('Red Dead Redemption 2'), `"${rockstar}" -launchTitleInFolder "${at('RDR2')}"`);
   assert.strictEqual(start('Manifold Garden'), 'com.epicgames.launcher://apps/ns%3Aitem%3ALorikeet?action=launch&silent=true');
+  assert.strictEqual(start('The Quiet Harbour'), 'com.epicgames.launcher://apps/ns%3Aitem%3AGannet?action=launch&silent=true');
+  assert.strictEqual(game('The Quiet Harbour').folder, epicFolder('Harbour'));
   assert.strictEqual(start('Alan Wake Remastered'), 'com.epicgames.launcher://apps/ns%3Aitem%3AHeron?action=launch&silent=true');
   // What has no folder to itself is not closed by its folder.
   assert.strictEqual(game('jam-entry').folder, null);
