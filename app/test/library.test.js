@@ -101,6 +101,7 @@ const pad = { connected: true, axes: [0, 0], buttons: Array.from({ length: 17 },
 navigator.getGamepads = () => [pad];
 document.hasFocus = () => true;
 
+const $ = (selector) => document.querySelector(selector);
 const wait = (time) => new Promise((resolve) => {
   setTimeout(resolve, time);
 });
@@ -112,6 +113,14 @@ async function press(...names) {
     await wait(45);
   }
 }
+// The list glides to where it is going.
+async function still() {
+  for (let same = 0, last = null; same < 4; await wait(50)) {
+    const now = $('.shelves').scrollTop;
+    same = now === last ? same + 1 : 0;
+    last = now;
+  }
+}
 const shot = async (name) => {
   if (shots) {
     await wait(700);
@@ -119,7 +128,6 @@ const shot = async (name) => {
   }
 };
 
-const $ = (selector) => document.querySelector(selector);
 const at = () => document.activeElement.innerText.trim().split('\n')[0];
 const title = () => $('.gamepage h1')?.innerText;
 const hints = () => $('.padbar').innerText.replace(/\s+/g, ' ');
@@ -138,7 +146,7 @@ async function run() {
   // Far down in the list, a game's page is one press away, and it is about
   // that game.
   await press('down', 'down', 'down', 'down', 'right');
-  await wait(450);
+  await still();
   const deep = tileAt();
   const scrolled = $('.shelves').scrollTop;
   assert.ok(scrolled > 200, 'the list has scrolled');
@@ -198,7 +206,7 @@ async function run() {
 
   // Up to everything above the games in two presses, and through the letters.
   await press('b');
-  await wait(800);
+  await still();
   assert.strictEqual(tileAt(), 'Iron Signal');
   assert.strictEqual($('.shelves').scrollTop, 0);
   await press('up');
