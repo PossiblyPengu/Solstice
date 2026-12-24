@@ -81,8 +81,9 @@ const known = {
     state.session = null;
     return { ...state };
   },
+  // Takes as long as the test wants.
   addToSteam: () => new Promise((resolve) => {
-    setTimeout(resolve, 500, answer());
+    told.added = () => resolve(answer());
   }),
 };
 window.solstice = new Proxy({}, {
@@ -105,17 +106,23 @@ const $ = (selector) => document.querySelector(selector);
 const wait = (time) => new Promise((resolve) => {
   setTimeout(resolve, time);
 });
+// The window looks at the controller once per frame, however long one takes.
+async function frames(count) {
+  for (let i = 0; i < count; i += 1) {
+    await new Promise(requestAnimationFrame);
+  }
+}
 async function press(...names) {
   for (const name of names) {
     pad.buttons[PRESS[name]].pressed = true;
-    await wait(45);
+    await frames(2);
     pad.buttons[PRESS[name]].pressed = false;
-    await wait(45);
+    await frames(2);
   }
 }
 // The list glides to where it is going.
 async function still() {
-  for (let same = 0, last = null; same < 4; await wait(50)) {
+  for (let same = 0, last = null; same < 8; await frames(2)) {
     const now = $('.shelves').scrollTop;
     same = now === last ? same + 1 : 0;
     last = now;
@@ -134,9 +141,10 @@ const hints = () => $('.padbar').innerText.replace(/\s+/g, ' ');
 const tileAt = () => document.activeElement.closest('.tile')?.dataset.app;
 
 async function run() {
-  await wait(400);
+  while (!$('.shelves')) {
+    await wait(20);
+  }
   window.dispatchEvent(new Event('gamepadconnected'));
-  assert.ok($('.shelves'), 'the list comes first');
   await press('down');
   await press('b');
   assert.strictEqual(tileAt(), 'Iron Signal');
@@ -180,7 +188,7 @@ async function run() {
   await press('a', 'down', 'a');
   assert.ok($('.sheet'), 'the qualities are listed');
   await press('down', 'down', 'a');
-  await wait(60);
+  await frames(2);
   assert.deepStrictEqual(calls.at(-1), ['setGamePreset', deep, 'docked']);
   assert.match(at(), /^Quality: Docked/);
   await press('a', 'b');
@@ -190,7 +198,8 @@ async function run() {
   assert.strictEqual(at(), 'Unpin');
   await press('right', 'a', 'a');
   assert.strictEqual(at(), 'Adding…');
-  await wait(500);
+  told.added();
+  await frames(2);
   assert.strictEqual(at(), 'Add to Steam');
   assert.strictEqual(calls.filter(([name]) => name === 'addToSteam').length, 1, 'pressed twice, added once');
   await press('l1');
@@ -237,7 +246,7 @@ async function run() {
   assert.match($('.eyebrow, .hostline').innerText, /Starting/);
   state.session = { ...state.session, onScreen: true };
   await told.onSessionChanged();
-  await wait(50);
+  await frames(2);
   assert.strictEqual(title(), 'Österlen');
   assert.strictEqual(at(), 'End stream');
   await shot('streaming');
@@ -251,7 +260,7 @@ async function run() {
   assert.strictEqual(at(), 'End stream');
   await press('a');
   await told.onSessionChanged();
-  await wait(80);
+  await frames(2);
   assert.strictEqual(at(), 'Resume');
   assert.match($('.eyebrow').innerText, /Still open on GAMING-PC/i);
   await shot('open');
