@@ -3,7 +3,7 @@
 // The host's half of pairing: the engine exposes the pairing requests clients
 // open, and takes the PIN that completes one. Talking to it directly is what
 // lets Solstice pair a Deck from its own window instead of sending the user to
-// a browser tab.
+// a browser tab. host.js uses the same `request` for the games and settings.
 //
 // The engine serves the Web UI on localhost with its own self-signed
 // certificate, so the certificate is not verified - the connection never
@@ -80,7 +80,8 @@ function request({ path, method = 'GET', body, credentials, port }) {
             return;
           }
           if (res.statusCode < 200 || res.statusCode >= 300) {
-            resolve({ ok: false, error: 'http', message: `The host answered ${res.statusCode}.` });
+            const reason = typeof parsed?.error === 'string' ? `: ${parsed.error}` : '.';
+            resolve({ ok: false, error: 'http', message: `The host answered ${res.statusCode}${reason}` });
             return;
           }
           resolve({ ok: true, data: parsed });
@@ -160,4 +161,17 @@ function unpair(credentials, port, uuid) {
   }).then((result) => ({ ok: result.ok, message: result.message, error: result.error }));
 }
 
-module.exports = { authHeader, parsePairings, pending, approve, cancel, unpair };
+// A Deck that pairs again is added again by Sunshine up to 2026.914, which then
+// turns it away because it is there twice. The newest of each stays. `devices`
+// is the list in the engine's state file, in the order they were paired.
+async function dropDoubles(credentials, port, devices) {
+  const plain = (certificate) => String(certificate || '').replace(/\s+/g, '');
+  const newest = new Map(devices.filter((device) => device?.cert).map((device) => [plain(device.cert), device]));
+  const older = devices.filter((device) => device?.cert && device.uuid && newest.get(plain(device.cert)) !== device);
+  for (const device of older) {
+    await unpair(credentials, port, device.uuid);
+  }
+  return older.length;
+}
+
+module.exports = { dropDoubles, request, authHeader, parsePairings, pending, approve, cancel, unpair };

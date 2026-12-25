@@ -19,7 +19,7 @@ function presetName(mode) {
 function render() {
   const session = view.data?.session;
   if (!session) {
-    root.innerHTML = '<div class="overlay"><div class="ot">No stream is running.</div>'
+    root.innerHTML = '<div class="overlay"><div class="ohead">No stream is running.</div>'
       + '<div class="oa"><button data-action="close">Close</button></div></div>';
     return;
   }
@@ -31,7 +31,7 @@ function render() {
   root.innerHTML = `
     <div class="overlay">
       <div class="ohead">
-        <span class="omk"></span>
+        <span class="sunmark up"></span>
         <span class="oname">${escapeHtml(session.app)}</span>
         <span class="ohost">from ${escapeHtml(host ? host.name : session.address)}</span>
         <span class="ospacer"></span>
@@ -40,7 +40,6 @@ function render() {
 
       ${view.notice ? `<div class="onote">${escapeHtml(view.notice)}</div>` : ''}
 
-      <div class="osection">Stream quality</div>
       <div class="opresets">
         <button class="op ${mode === 'handheld' ? 'on' : ''}" data-action="preset" data-mode="handheld" ${view.busy ? 'disabled' : ''}>
           Handheld <span>${escapeHtml(view.data.presets.handheld.resolution)}</span>
@@ -55,7 +54,7 @@ function render() {
           : ''}
       </div>
       <div class="ohint">${mode === 'auto'
-        ? 'Automatic: the engine\'s own stream settings apply.'
+        ? 'Streaming with the engine\'s own settings.'
         : `${preset.resolution} · ${preset.fps} FPS · ${Math.round(preset.bitrate / 1000)} Mbps · ${preset.videoCodec}`}
         ${view.data.docked ? ' · the Deck is docked' : ''}</div>
 
@@ -71,13 +70,13 @@ function render() {
           </div>
         </div>` : `
         <div class="oa">
-          <button class="statsbtn" data-action="stats">Stats</button>
-          <button class="danger" data-action="quit-game" ${view.busy ? 'disabled' : ''}>Quit game on PC</button>
+          <button data-action="stats">Stats</button>
+          <button data-action="quit-game" ${view.busy ? 'disabled' : ''}>Quit game on PC</button>
           <span class="ospacer"></span>
           <button class="primary" data-action="end" ${view.busy ? 'disabled' : ''}>End stream</button>
         </div>`}
-      <div class="okeys">Overlay: ${escapeHtml(view.data.overlayShortcut || '')}
-        ${view.data.overlayShortcutReady ? '' : ' (not available on this system — use the app window)'}</div>
+      <div class="okeys">Show or hide this: ${escapeHtml(view.data.overlayShortcut || '')}
+        ${view.data.overlayShortcutReady ? '' : ' (not accepted by this system, use the Solstice window)'}</div>
     </div>`;
 }
 

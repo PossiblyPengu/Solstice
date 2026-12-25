@@ -8,12 +8,13 @@
 // the Deck it is the client. Which side it shows follows the platform, with a
 // setting to switch when both would be useful.
 
-const path = require('node:path');
 const fs = require('node:fs');
+const path = require('node:path');
 const crypto = require('node:crypto');
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, globalShortcut, shell, clipboard, dialog } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, screen, globalShortcut, shell, clipboard, dialog } = require('electron');
 const config = require('./config');
 const diagnostics = require('./diagnostics');
+const discover = require('./discover');
 const engine = require('./engine');
 const docked = require('./docked');
 const host = require('./host');
@@ -30,6 +31,9 @@ let statsWindow = null;
 let dockWatcher = null;
 // The preset in use before the Deck was docked, so undocking puts it back.
 let presetBeforeDock = null;
+// The app's mark (scripts/make-icons.js). The .ico holds a drawing for every
+// size Windows asks for, down to the tray's.
+const ICON = path.join(__dirname, '..', '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 const OVERLAY_SHORTCUT = 'Control+Shift+S';
 const STATS_SHORTCUT = 'Control+Shift+P';
 
@@ -54,8 +58,10 @@ function state() {
     presetMode: stored.presetMode,
     presets: stored.presets,
     games: selected ? config.playedGames(selected.id) : [],
-    recent: selected ? config.recentGames(selected.id) : [],
+    recent: selected ? config.recentGames(selected.id, 7) : [],
+    played: selected ? config.playedTimes(selected.id) : {},
     playedAt: selected ? config.playedAt(selected.id) : {},
+    art: selected ? config.artFor(selected.id) : {},
     pins: selected ? config.pinnedGames(selected.id) : [],
     gamePresets: selected ? config.gamePresetsFor(selected.id) : {},
     gameInputs: selected ? config.gameInputsFor(selected.id) : {},
@@ -263,16 +269,15 @@ function statSnapshot() {
     return { active: false };
   }
   const reported = statsReader.snapshot();
-  const preset = session.preset || null;
   const engineReported = reported.fps !== null || reported.mbps !== null
     || reported.ms !== null || reported.loss !== null || reported.codec !== null;
   return {
     active: true,
     app: session.app,
-    fps: reported.fps ?? (preset ? preset.fps : null),
-    mbps: reported.mbps ?? measuredMbps ?? (preset ? preset.bitrate / 1000 : null),
+    fps: reported.fps,
+    mbps: reported.mbps ?? measuredMbps,
     ms: reported.ms ?? measuredMs,
-    codec: reported.codec ?? (preset && preset.videoCodec !== 'auto' ? preset.videoCodec : null),
+    codec: reported.codec,
     loss: reported.loss ?? null,
     engine: engineReported,
   };
@@ -331,8 +336,13 @@ function createWindow() {
   window = new BrowserWindow({
     width: 1280,
     height: 800,
-    fullscreen: true,
-    backgroundColor: '#0b1016',
+    minWidth: 900,
+    minHeight: 600,
+    icon: ICON,
+    // The Deck gives the library its whole screen; on the PC it hosts from,
+    // Solstice is a window like any other.
+    fullscreen: role() === 'client',
+    backgroundColor: '#0e1220',
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
@@ -348,81 +358,62 @@ function createWindow() {
   window.on('closed', () => { window = null; });
 }
 
-function trayIcon() {
-  // A tray icon has to be a bitmap; the moon half of the app's mark, drawn
-  // here so no binary asset has to live in the repo.
-  const size = 32;
-  const buffer = Buffer.alloc(size * size * 4);
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const dx = x - size / 2 + 0.5;
-      const dy = y - size / 2 + 0.5;
-      const inside = dx * dx + dy * dy <= 13 * 13;
-      const lit = inside && dx >= 0 ? 255 : 0;
-      const offset = (y * size + x) * 4;
-      buffer[offset] = 0xe6;
-      buffer[offset + 1] = 0xec;
-      buffer[offset + 2] = 0xf2;
-      buffer[offset + 3] = lit;
-    }
-  }
-  return nativeImage.createFromBuffer(buffer, { width: size, height: size });
-}
-
 // The host lives in the tray: it is the one place that shows the PC is up,
 // whether a session is running, and who is allowed in.
 function buildTray() {
   if (tray || !host.isSupported()) {
     return;
   }
-  tray = new Tray(trayIcon());
+  tray = new Tray(ICON);
   tray.setToolTip('Solstice Host');
-  tray.on('click', () => {
-    if (window) {
-      window.show();
-      window.focus();
-    } else {
-      createWindow();
-    }
-  });
+  tray.on('click', showWindow);
   refreshTrayMenu();
 }
+
+function showWindow() {
+  if (window) {
+    window.show();
+    window.focus();
+  } else {
+    createWindow();
+  }
+}
+
+// Everything that shows the host: it changes on its own when the engine is
+// done starting.
+function hostChanged() {
+  refreshTrayMenu();
+  send('host:changed', host.status());
+}
+
+host.setListener(hostChanged);
 
 function refreshTrayMenu() {
   if (!tray) {
     return;
   }
   const status = host.status();
-  const streaming = status.streaming ? 'Streaming now' : status.running ? 'Waiting for a Deck' : 'Host stopped';
+  const streaming = status.starting ? 'Starting' : status.streaming ? 'Streaming now' : status.running ? 'Waiting for a Deck' : 'Host stopped';
   tray.setToolTip(`Solstice Host · ${streaming}`);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: streaming, enabled: false },
     { type: 'separator' },
     {
       label: status.running ? 'Stop host' : 'Start host',
-      click: () => {
-        if (host.running()) {
-          host.stop();
-        } else {
-          const started = host.start();
-          if (!started.ok) {
-            send('host:message', { kind: 'error', text: started.message });
-          }
+      enabled: !status.starting,
+      click: async () => {
+        const working = status.running ? host.stop() : host.start();
+        hostChanged();
+        const done = await working;
+        hostChanged();
+        if (!done.ok) {
+          showWindow();
         }
-        refreshTrayMenu();
-        send('host:changed', host.status());
       },
     },
     {
       label: 'Show Solstice',
-      click: () => {
-        if (window) {
-          window.show();
-          window.focus();
-        } else {
-          createWindow();
-        }
-      },
+      click: showWindow,
     },
     {
       label: 'Web UI',
@@ -438,7 +429,25 @@ function refreshTrayMenu() {
   ]));
 }
 
+// A second copy of Solstice on a PC would stop the engine for the first one
+// when it closes: opening it again shows the window that is there.
+const second = host.isSupported() && !app.requestSingleInstanceLock();
+if (second) {
+  app.quit();
+}
+app.on('second-instance', (_event, argv) => {
+  showWindow();
+  openRequested(argv);
+});
+
+// The id the installer gives its shortcuts: with it the taskbar knows the window
+// and a pinned Solstice are the same app, and shows its icon and name.
+app.setAppUserModelId('app.solstice.Solstice');
+
 app.whenReady().then(() => {
+  if (second) {
+    return;
+  }
   // A host on a PC is installed to keep the PC reachable: start with Windows
   // and bring the engine up before any window is opened.
   if (host.isSupported() && role() === 'host' && host.startAtLogin()) {
@@ -446,14 +455,7 @@ app.whenReady().then(() => {
   }
   if (host.isSupported() && role() === 'host') {
     buildTray();
-    const installed = host.ensureEngine();
-    if (installed.ok) {
-      if (!host.credentials()) {
-        host.createCredentials();
-      }
-      host.start();
-      refreshTrayMenu();
-    }
+    host.start();
   }
 
   createWindow();
@@ -464,14 +466,18 @@ app.whenReady().then(() => {
 
   // The app window owns the Deck's screen between sessions; while one runs it
   // steps back, and comes forward again when the engine exits for any reason.
+  // Until the stream is there it stays, so the desktop never shows through.
   engine.setListener((session) => {
     if (session) {
-      statsReader.reset();
-      if (config.get().statsOnStart) {
-        showStats();
-      }
-      if (window) {
-        window.minimize();
+      if (!session.onScreen) {
+        statsReader.reset();
+      } else {
+        if (config.get().statsOnStart) {
+          showStats();
+        }
+        if (window) {
+          window.minimize();
+        }
       }
     } else {
       hideOverlay();
@@ -485,6 +491,9 @@ app.whenReady().then(() => {
     }
     send('session:changed', session);
   });
+
+  // What the engine would have said in a dialog.
+  engine.setTroubleListener((text) => send('session:notice', { text, kind: 'error' }));
 
   // The overlay and the stats card are reached with hotkeys while a stream
   // covers the screen.
@@ -522,19 +531,7 @@ app.whenReady().then(() => {
       : 'The Deck was undocked, so the stream went back to the preset it had.');
   });
 
-  // Launched by a Steam library shortcut: open straight into that PC and
-  // game, as if it had been picked in the library.
-  const requested = requestedStream(process.argv.slice(1));
-  if (requested) {
-    const hostEntry = config.hostById(requested.hostId);
-    if (hostEntry) {
-      config.selectHost(hostEntry.id);
-      const started = startStream(hostEntry, requested.appName);
-      if (!started.ok && started.message) {
-        send('session:notice', { text: started.message });
-      }
-    }
-  }
+  openRequested(process.argv.slice(1));
 
   app.on('activate', () => {
     if (!window) {
@@ -562,6 +559,10 @@ app.on('before-quit', () => {
   // A pairing left running would leave the engine waiting for a PIN nobody
   // will send.
   engine.cancelPairing();
+  // The host engine is a service: it would go on without the app.
+  if (host.isSupported() && !second) {
+    host.stopSoon();
+  }
 });
 
 // ---- What the panel asks for -------------------------------------------
@@ -576,6 +577,22 @@ ipcMain.handle('hosts:select', (_event, id) => {
 ipcMain.handle('hosts:save', (_event, entry) => {
   const saved = config.upsertHost(entry || {});
   return saved.ok ? { ok: true, state: state() } : { ok: false, message: saved.message };
+});
+
+// Look for PCs on the local network. `sweep` also asks every address of the
+// subnet when no PC announces itself.
+ipcMain.handle('hosts:discover', async (_event, sweep) => {
+  try {
+    const found = await discover.discover({ sweep: sweep === true });
+    const answers = {};
+    await Promise.all(config.hosts().map(async (entry) => {
+      answers[entry.id] = (await discover.identify(entry.address))?.uid || null;
+    }));
+    return { ok: true, found: config.matchFound(found, answers) };
+  } catch (error) {
+    diagnostics.record('network', `Looking for PCs failed: ${error.message}`);
+    return { ok: false, message: 'Solstice could not search this network.' };
+  }
 });
 
 ipcMain.handle('hosts:input', (_event, id, input) => {
@@ -598,23 +615,39 @@ ipcMain.handle('hosts:remove', (_event, id) => {
     diagnostics.record('steam', `Could not remove the PC’s Steam shortcuts: ${removed.message}`);
   }
   config.removeHost(id);
+  if (id) {
+    fs.rmSync(artFolder(id), { recursive: true, force: true });
+  }
   return state();
 });
+
+const artFolder = (id) => path.join(app.getPath('userData'), 'art', String(id).replace(/[^\w-]+/g, '-'));
+
+// Keep what a PC offers, then fetch the games' pictures behind the window's
+// back: the list is useful at once, and the pictures follow when they are in.
+async function refreshApps(entry, known = null) {
+  const listed = known || await engine.listApps(entry.address);
+  if (!listed.ok) {
+    return listed;
+  }
+  config.setGames(entry.id, listed.apps);
+  if (!listed.apps.includes(entry.app)) {
+    config.rememberApp(entry.id, listed.apps[0]);
+  }
+  engine.listArt(entry.address, artFolder(entry.id)).then((listing) => {
+    config.setArt(entry.id, listing);
+    send('games:art', { id: entry.id });
+  }).catch((error) => diagnostics.record('engine', `Fetching the game pictures failed: ${error.message}`));
+  return listed;
+}
 
 ipcMain.handle('apps:refresh', async () => {
   const selected = config.selectedHost();
   if (!selected) {
     return { ok: false, message: 'Add your PC first.' };
   }
-  const listed = await engine.listApps(selected.address);
-  if (!listed.ok) {
-    return { ok: false, message: listed.message, state: state() };
-  }
-  config.setGames(selected.id, listed.apps);
-  if (!listed.apps.includes(selected.app)) {
-    config.rememberApp(selected.id, listed.apps[0]);
-  }
-  return { ok: true, state: state() };
+  const listed = await refreshApps(selected);
+  return { ok: listed.ok, message: listed.message, state: state() };
 });
 
 ipcMain.handle('presets:set', (_event, mode, presets) => {
@@ -726,6 +759,21 @@ function requestedStream(argv) {
   return { hostId, appName };
 }
 
+// Launched by a Steam library shortcut: open straight into that PC and game,
+// as if it had been picked in the library.
+function openRequested(argv) {
+  const requested = requestedStream(argv);
+  const hostEntry = requested && config.hostById(requested.hostId);
+  if (!hostEntry) {
+    return;
+  }
+  config.selectHost(hostEntry.id);
+  const started = startStream(hostEntry, requested.appName);
+  if (!started.ok && started.message) {
+    send('session:notice', { text: started.message });
+  }
+}
+
 // Add a tile to the Steam library: a shortcut that starts this app straight
 // into the selected PC and game. Adding the same game again updates its tile.
 ipcMain.handle('stream:add-steam', (_event, appName) => {
@@ -751,13 +799,20 @@ ipcMain.handle('session:end', () => {
   return state();
 });
 
-// Ask the PC to close the running game, then end the stream: the session has
-// nothing left to show once the app is gone.
+// The game that is open on the PC, streaming or not, or null: a stream that
+// ended leaves its game there. The PC tells it without the engine being run.
+ipcMain.handle('session:open-game', async () => {
+  const selected = config.selectedHost();
+  const info = selected ? await discover.identify(selected.address) : null;
+  return info?.game ? config.gameNumbered(selected.id, info.game) : null;
+});
+
+// Ask the PC to close the open game, then end the stream if there is one: it
+// has nothing left to show once the app is gone.
 ipcMain.handle('session:quit-game', async () => {
   const selected = config.selectedHost();
-  const session = engine.session();
-  if (!selected || !session) {
-    return { ok: false, message: 'No stream is running.', state: state() };
+  if (!selected) {
+    return { ok: false, message: 'Add your PC first.', state: state() };
   }
   const result = await engine.quitApp(selected.address);
   if (!result.ok) {
@@ -913,8 +968,7 @@ ipcMain.handle('updates:install', () => update.install());
 
 // ---- Pairing -----------------------------------------------------------
 
-// The Deck half: it picks the PIN, starts the engine's pairing, and shows that
-// PIN while the PC approves it.
+// The Deck half: it picks the PIN and shows it while the PC is asked for it.
 ipcMain.handle('pair:start', async () => {
   const selected = config.selectedHost();
   if (!selected) {
@@ -922,16 +976,12 @@ ipcMain.handle('pair:start', async () => {
   }
   const pin = String(crypto.randomInt(1000, 10000));
   const started = engine.startPairing(selected.address, pin, async (result) => {
-    send('pair:result', { ...result, address: selected.address, pin });
+    send('pair:result', { ok: result.ok, message: result.message, address: selected.address, pin });
     if (result.ok) {
-      // The PIN was accepted, so the app list is now readable: refresh it so
-      // the library is ready when the dialog closes.
-      const listed = await engine.listApps(selected.address);
+      // The PIN was accepted, so the app list is now readable: keep it so the
+      // library is ready when the dialog closes.
+      const listed = await refreshApps(selected, result.listed);
       if (listed.ok) {
-        config.setGames(selected.id, listed.apps);
-        if (!listed.apps.includes(selected.app)) {
-          config.rememberApp(selected.id, listed.apps[0]);
-        }
         send('pair:apps', { apps: listed.apps });
       }
     }
@@ -1004,10 +1054,11 @@ ipcMain.handle('trust:remove', (_event, address) => {
 
 ipcMain.handle('host:status', () => (host.isSupported() ? host.status() : null));
 
-ipcMain.handle('role:set', (_event, role) => {
-  const next = role === 'host' || role === 'client' ? role : null;
+ipcMain.handle('role:set', (_event, chosen) => {
+  const next = chosen === 'host' || chosen === 'client' ? chosen : null;
   config.get().role = next;
   config.save();
+  window?.setFullScreen(role() === 'client');
   if (role() === 'client') {
     registerOverlayShortcut();
     registerStatsShortcut();
@@ -1017,43 +1068,98 @@ ipcMain.handle('role:set', (_event, role) => {
     if (host.startAtLogin()) {
       host.applyStartAtLogin(true);
     }
-    const installed = host.ensureEngine();
-    if (installed.ok) {
-      if (!host.credentials()) {
-        host.createCredentials();
-      }
-      host.start();
-    }
+    host.start();
     refreshTrayMenu();
   }
   return state();
 });
 
-ipcMain.handle('host:start', () => {
-  const started = host.start();
+ipcMain.handle('host:start', async () => {
+  const started = await host.start();
   refreshTrayMenu();
   return { ...started, state: state() };
 });
 
-ipcMain.handle('host:stop', () => {
-  const stopped = host.stop();
+ipcMain.handle('host:stop', async () => {
+  const stopped = await host.stop();
   refreshTrayMenu();
   return { ...stopped, state: state() };
 });
 
-ipcMain.handle('host:install', () => {
-  const installed = host.ensureEngine();
+ipcMain.handle('host:restart', async () => {
+  const restarted = await host.restart();
   refreshTrayMenu();
-  return { ...installed, state: state() };
+  return { ...restarted, state: state() };
 });
 
-ipcMain.handle('host:credentials', () => {
-  const made = host.createCredentials();
-  return { ...made, state: state() };
+ipcMain.handle('host:options', async (_event, values) => {
+  const applied = await host.setOptions(values);
+  refreshTrayMenu();
+  return { ...applied, state: state() };
 });
 
-ipcMain.handle('host:firewall', () => {
-  const opened = host.openFirewall();
+ipcMain.handle('host:driver-page', () => shell.openExternal(host.DRIVER_PAGE));
+
+// Everything hosting needs, behind one question from Windows.
+ipcMain.handle('host:install', async () => {
+  const installed = await host.install();
+  const done = installed.ok ? await host.start() : installed;
+  refreshTrayMenu();
+  return { ...done, state: state() };
+});
+
+// The games installed on this PC, and which of them a Deck may start.
+ipcMain.handle('host:scan-games', () => host.scanGames());
+
+ipcMain.handle('host:add-games', async (_event, ids) => ({ ...await host.offerGames(ids), state: state() }));
+
+// What a search doesn't find: another folder to look in, or the program itself.
+// Both are picked in Windows' own dialog, so the window never names a path.
+ipcMain.handle('host:add-folder', async () => {
+  const chosen = await dialog.showOpenDialog(window, { title: 'A folder with games', properties: ['openDirectory'] });
+  return chosen.canceled || !chosen.filePaths.length
+    ? { ok: true, canceled: true }
+    : host.setGameFolder(chosen.filePaths[0], true);
+});
+
+ipcMain.handle('host:remove-folder', (_event, folder) => host.setGameFolder(String(folder), false));
+
+ipcMain.handle('host:add-program', async () => {
+  const chosen = await dialog.showOpenDialog(window, {
+    title: 'The program that starts the game',
+    properties: ['openFile', 'noResolveAliases'],
+    filters: [{ name: 'Programs and shortcuts', extensions: ['exe', 'lnk', 'url', 'bat', 'cmd'] }],
+  });
+  return chosen.canceled || !chosen.filePaths.length
+    ? { ok: true, canceled: true, state: state() }
+    : { ...await host.addProgram(chosen.filePaths[0]), state: state() };
+});
+
+ipcMain.handle('host:remove-game', async (_event, id) => ({ ...await host.removeGame(id), state: state() }));
+
+// The pictures a Deck shows for them. The window names a game by its place in
+// the list and its name, and a picture by the key it was found under.
+ipcMain.handle('covers:search', (_event, game, query) => host.searchCovers(game, query));
+
+ipcMain.handle('covers:use', async (_event, game, key) => ({ ...await host.useCover(game, key), state: state() }));
+
+ipcMain.handle('covers:file', async (_event, game) => {
+  const chosen = await dialog.showOpenDialog(window, {
+    title: `A picture for ${game?.name}`,
+    properties: ['openFile'],
+    filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] }],
+  });
+  return chosen.canceled || !chosen.filePaths.length
+    ? { ok: true, canceled: true, state: state() }
+    : { ...await host.useCoverFile(game, chosen.filePaths[0]), state: state() };
+});
+
+ipcMain.handle('covers:clear', async (_event, game) => ({ ...await host.setCover(game, null), state: state() }));
+
+ipcMain.handle('covers:missing', async () => ({ ...await host.findMissingCovers(), state: state() }));
+
+ipcMain.handle('host:firewall', async () => {
+  const opened = await host.openFirewall();
   return { ...opened, state: state() };
 });
 

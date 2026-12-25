@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- assets/solstice.svg for 32 pixels and less: the same ring, larger and
+       thicker, without the rays and the thin outline, which only blur there. -->
+  <defs>
+    <clipPath id="disc">
+      <circle cx="256" cy="256" r="216"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="#12151d"/>
+  <g clip-path="url(#disc)">
+    <rect width="512" height="512" fill="#f6b73c"/>
+    <circle cx="416" cy="256" r="269" fill="#c9d6ff"/>
+    <circle cx="256" cy="256" r="128" fill="#12151d"/>
+  </g>
+</svg>

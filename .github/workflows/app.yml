@@ -36,7 +36,14 @@ jobs:
 
       - name: Test
         working-directory: app
-        run: npm run test && npm run test:host && npm run test:pairing && npm run test:wake && npm run test:docked && npm run test:stats && npm run test:connection && npm run test:steam
+        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:covers && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:connection && npm run test:steam && npm run test:icons
+
+      # The Deck's games in the real window, with a controller that is played.
+      - name: Test the window with a controller
+        working-directory: app
+        run: |
+          command -v xvfb-run || { sudo apt-get update -q && sudo apt-get install -qy xvfb; }
+          xvfb-run -a -s '-screen 0 1280x800x24' npm run test:library
 
       - name: Set release version
         id: version
@@ -100,7 +107,13 @@ jobs:
 
       - name: Test
         working-directory: app
-        run: npm run test && npm run test:host && npm run test:pairing && npm run test:wake && npm run test:docked && npm run test:stats && npm run test:connection && npm run test:steam
+        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:covers && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:connection && npm run test:steam && npm run test:icons
+
+      # With nothing played: Windows' own registry, shortcuts and folders, on a
+      # machine full of programs that are no games.
+      - name: Search this machine for games
+        working-directory: app
+        run: npm run test:real-scan
 
       - name: Set release version
         id: version
@@ -113,6 +126,44 @@ jobs:
         working-directory: app
         run: npm run dist:win
 
+      # The host engine is a service with administrator rights, outside the
+      # app's folder: an update must keep it, removing Solstice must not.
+      # And everything Windows shows Solstice with has its icon, not Electron's.
+      - name: Check the icon, and that uninstalling removes the host engine
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem app\dist\Solstice-Setup-*.exe | Select-Object -First 1).FullName
+          $engine = Join-Path $env:ProgramFiles 'Solstice Host'
+          Copy-Item app\host-engine $engine -Recurse
+          New-Service -Name SolsticeHost -StartupType Manual -BinaryPathName "`"$engine\tools\sunshinesvc.exe`"" | Out-Null
+          Start-Service SolsticeHost
+          foreach ($run in 'install', 'update') {
+            Start-Process $setup -ArgumentList '/S' -Wait
+            if (-not (Get-Service SolsticeHost -ErrorAction SilentlyContinue)) { throw "The service is gone after the $run." }
+          }
+          Add-Type -AssemblyName System.Drawing
+          function Test-Icon($what, $file) {
+            $picture = [System.Drawing.Icon]::ExtractAssociatedIcon($file).ToBitmap()
+            $sun = $picture.GetPixel(5, 16); $moon = $picture.GetPixel(26, 16)
+            Write-Host "$what ($($picture.Width) px): sun $sun, moon $moon"
+            if ($sun.R -lt 220 -or $sun.B -gt 110 -or $moon.B -lt 220 -or $moon.R -gt 225) { throw "$what doesn't have Solstice's icon." }
+          }
+          $folder = Join-Path $env:LOCALAPPDATA 'Programs\solstice'
+          Test-Icon 'The installer' $setup
+          Test-Icon 'Solstice' (Join-Path $folder 'solstice.exe')
+          Test-Icon 'The uninstaller' (Join-Path $folder 'Uninstall Solstice.exe')
+          foreach ($place in 'Desktop', 'Programs') {
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath($place)) 'Solstice.lnk'))
+            Write-Host "$place shortcut: $($link.TargetPath), icon $($link.IconLocation)"
+            if ($link.TargetPath -ne (Join-Path $folder 'solstice.exe')) { throw "The $place shortcut isn't Solstice's." }
+          }
+          $key = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -like 'Solstice*'
+          Start-Process ($key.QuietUninstallString -replace '^"([^"]+)".*$', '$1') -ArgumentList '/currentuser', '/S'
+          for ($i = 0; $i -lt 60 -and ((Test-Path $engine) -or (Get-Service SolsticeHost -ErrorAction SilentlyContinue)); $i++) { Start-Sleep 1 }
+          if (Get-Service SolsticeHost -ErrorAction SilentlyContinue) { throw 'The service is still there.' }
+          if (Test-Path $engine) { throw 'The engine is still there.' }
+          Write-Host "Removed after $i seconds"
+
       - uses: actions/upload-artifact@v4
         with:
           name: solstice-app-windows
@@ -121,6 +172,56 @@ jobs:
             app/dist/latest.yml
             app/dist/*.blockmap
           if-no-files-found: error
+
+  # Solstice pairs in Moonlight's place and keeps its windows away, which rests
+  # on how Moonlight stores and logs things. This runs the real ones: the
+  # newest, which is what Solstice downloads, and the one before it. It does
+  # not hold a release up, since a new Moonlight can be what fails it.
+  engines:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        moonlight: [latest, tags/v6.1.0]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch the engines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir engines && cd engines
+          asset() {
+            gh api "repos/$1/releases/$2" > release.json
+            echo "$1 $(jq -r .tag_name release.json)" >&2
+            jq -er --arg name "$3" '[.assets[] | select(.name | test($name))][0].browser_download_url' release.json \
+              || { jq -r '.assets[].name' release.json >&2; return 1; }
+          }
+          curl -fsSL -o moonlight "$(asset moonlight-stream/moonlight-qt '${{ matrix.moonlight }}' '^Moonlight-.*x86_64[.]AppImage$')"
+          curl -fsSL -o sunshine.deb "$(asset LizardByte/Sunshine latest 'ubuntu.?24[.]04.amd64[.]deb$')"
+          chmod +x moonlight
+          sudo apt-get update -q
+          sudo apt-get install -qy ./sunshine.deb xvfb x11-utils imagemagick libgl1 libegl1 libopengl0
+
+      - name: Pair and stream with them
+        working-directory: app
+        env:
+          SOLSTICE_ENGINE_BIN: ${{ github.workspace }}/engines/moonlight
+          SUNSHINE_BIN: sunshine
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          SHOTS_DIR: ${{ github.workspace }}/shots
+        run: xvfb-run -a -s '-screen 0 1280x800x24' npm run test:real-engines
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engines-${{ matrix.moonlight == 'latest' && 'latest' || 'before' }}
+          path: shots
+          if-no-files-found: ignore
 
   release:
     needs: [linux, windows]

@@ -1,15 +1,20 @@
 'use strict';
 
-// The Windows host: it installs and supervises the bundled host engine, owns
-// the Web UI credentials, opens the firewall, and reports what the PC is doing.
+// The Windows host: it sets up and supervises the bundled host engine, owns
+// the Web UI credentials, and reports what the PC is doing.
 //
-// The engine is Sunshine, run as a normal user process (which is what makes
-// launching games work without a service account). It is given its own config
-// directory, so Solstice controls where the app list, credentials and log live
-// instead of guessing at an existing installation:
+// The engine is Sunshine, run as a Windows service with administrator rights
+// (service.js says why and how). It has a folder of its own, so an installation
+// the user already has is left alone:
 //
-//   %LOCALAPPDATA%\Solstice\engine\   the engine itself
-//   %LOCALAPPDATA%\Solstice\config\   apps.json, sunshine_state.json, sunshine.log
+//   %ProgramFiles%\Solstice Host\          the engine itself
+//   %ProgramFiles%\Solstice Host\config\   its files: sunshine.conf, apps.json,
+//                                          sunshine_state.json, sunshine.log
+//   %LOCALAPPDATA%\Solstice\config\        Solstice's own: the covers of added
+//                                          games and the script that closes one
+//
+// Solstice itself has no such rights. It reads the engine's files, and asks the
+// engine to change them, which is also what makes a change count right away.
 //
 // Nothing here runs on a machine that is not Windows: the client app uses the
 // same window, and the host screen stays hidden there.
@@ -17,46 +22,49 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
-const { spawn, spawnSync } = require('node:child_process');
-const { app } = require('electron');
+const { spawnSync } = require('node:child_process');
+const { app, nativeImage } = require('electron');
+const covers = require('./covers');
+const games = require('./games');
 const pairingApi = require('./pairing');
 const diagnostics = require('./diagnostics');
+const service = require('./service');
 
 const ENGINE_EXE = 'sunshine.exe';
 const WEB_UI_PORT = 47990;
-const PORTS_TCP = ['47984', '47989', '48010'];
-const PORTS_UDP = ['47998', '47999', '48000', '48010'];
-const FIREWALL_RULE = 'Solstice Host';
+// The engine needs a few seconds to come up, more on a busy PC.
+const ANSWER_MS = 45000;
 
-let engineProcess = null;
 let settings = null;
 
 function isSupported() {
   return process.platform === 'win32';
 }
 
+// %LOCALAPPDATA%\Solstice: what Solstice keeps for itself, and where the engine
+// was before it became a service.
 function baseDir() {
-  // %LOCALAPPDATA%\Solstice: a machine-local home for the engine and its
-  // config, next to the app's own settings rather than in Program Files (which
-  // needs elevation to write).
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   return path.join(local, 'Solstice');
 }
 
 function paths() {
   const root = baseDir();
-  const engine = path.join(root, 'engine');
   const config = path.join(root, 'config');
+  const engine = service.folder();
+  const data = path.join(engine, 'config');
   return {
     root,
-    engine,
     config,
+    covers: path.join(config, 'covers'),
+    engine,
     exe: path.join(engine, ENGINE_EXE),
-    configFile: path.join(config, 'sunshine.conf'),
-    apps: path.join(config, 'apps.json'),
-    state: path.join(config, 'sunshine_state.json'),
-    log: path.join(config, 'sunshine.log'),
+    configFile: path.join(data, 'sunshine.conf'),
+    apps: path.join(data, 'apps.json'),
+    state: path.join(data, 'sunshine_state.json'),
+    log: path.join(data, 'sunshine.log'),
   };
 }
 
@@ -120,12 +128,12 @@ function installedVersion() {
 }
 
 function engineInstalled() {
-  return fs.existsSync(paths().exe);
+  return installedVersion() !== null && fs.existsSync(paths().exe) && service.state() !== 'missing';
 }
 
-// Copy the bundled engine into place, and copy it again whenever the app ships
-// a newer one: that is what keeps an installed host up to date.
-function ensureEngine() {
+// Put the engine in place, or a newer one over it. Windows asks for permission
+// each time, so this only runs when somebody asked for it.
+async function install() {
   if (!isSupported()) {
     return { ok: false, message: 'The host runs on Windows.' };
   }
@@ -133,182 +141,234 @@ function ensureEngine() {
   if (!source) {
     return { ok: false, message: 'This build does not include the host engine.' };
   }
-  const wanted = bundledVersion();
-  if (engineInstalled() && installedVersion() === wanted) {
-    return { ok: true, version: wanted, updated: false };
+  const account = credentials() || { username: 'solstice', password: crypto.randomBytes(9).toString('base64url') };
+  const result = await service.install({ source, before: baseDir(), ...account });
+  if (!result.ok) {
+    diagnostics.record('host', result.message);
+    return result;
   }
+  getSettings().credentials = account;
+  saveSettings();
+  removeOldEngine();
+  return { ok: true };
+}
+
+// The engine that ran without a service is of no use any more. Its config
+// folder stays: covers picked in the Web UI may still be shown from there.
+function oldEngine() {
+  return path.join(baseDir(), 'engine');
+}
+
+function removeOldEngine() {
   try {
-    const target = paths();
-    fs.mkdirSync(target.engine, { recursive: true });
-    // Entry by entry: copying the folder itself would nest it inside the
-    // engine directory on the second install.
-    for (const entry of fs.readdirSync(source)) {
-      fs.cpSync(path.join(source, entry), path.join(target.engine, entry), {
-        recursive: true,
-        force: true,
-      });
+    for (const entry of fs.readdirSync(oldEngine()).filter((name) => name.toLowerCase() !== 'config')) {
+      fs.rmSync(path.join(oldEngine(), entry), { recursive: true, force: true });
     }
-    fs.mkdirSync(target.config, { recursive: true });
-    // Sunshine keeps its own tray icon, which would sit next to ours; the
-    // setting is written once, before the engine ever runs.
-    ensureConfigLine('system_tray', 'disabled');
-    return { ok: true, version: wanted, updated: true };
   } catch (error) {
-    console.error('Solstice: could not install the host engine', error);
-    diagnostics.record('host', `Could not install the host engine: ${error.message}`);
-    return { ok: false, message: error.message };
+    if (error.code !== 'ENOENT') {
+      diagnostics.record('host', `Could not remove the old host engine: ${error.message}`);
+    }
   }
 }
 
-function ensureConfigLine(key, value) {
-  const file = paths().configFile;
-  let text = '';
-  try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch {
-    text = '';
-  }
-  // The engine's config is one `key = value` per line; the key is rewritten
-  // rather than appended so a later run of the same app cannot duplicate it.
-  const lines = text.split(/\r?\n/).filter((line) => !line.trim().startsWith(`${key} =`));
-  const body = lines.filter((line) => line.trim().length > 0);
-  body.push(`${key} = ${value}`);
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${body.join('\n')}\n`, 'utf8');
-  } catch (error) {
-    console.error('Solstice: could not write the engine config', error);
-    diagnostics.record('host', `Could not write the engine config: ${error.message}`);
-  }
-}
-
-function running() {
-  return engineProcess !== null;
-}
-
-function start() {
-  if (!isSupported()) {
-    return { ok: false, message: 'The host runs on Windows.' };
-  }
-  if (engineProcess) {
-    return { ok: true, message: 'Already running.' };
-  }
-  const installed = ensureEngine();
-  if (!installed.ok) {
-    return installed;
-  }
-  ensureConfigLine('system_tray', 'disabled');
-  try {
-    engineProcess = spawn(paths().exe, [paths().configFile], {
-      cwd: paths().engine,
-      windowsHide: true,
-      stdio: 'ignore',
-      detached: false,
-    });
-  } catch (error) {
-    return { ok: false, message: error.message };
-  }
-  engineProcess.on('error', () => { engineProcess = null; });
-  engineProcess.on('exit', () => { engineProcess = null; });
-  return { ok: true };
-}
-
-function stop() {
-  if (!engineProcess) {
-    return { ok: true };
-  }
-  const pid = engineProcess.pid;
-  engineProcess = null;
-  try {
-    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
-  } catch (error) {
-    return { ok: false, message: error.message };
-  }
-  return { ok: true };
-}
-
-// ---- Web UI credentials -------------------------------------------------
+// ---- asking the engine ----------------------------------------------------
 
 function credentials() {
   const stored = getSettings().credentials;
   return stored && stored.username && stored.password ? stored : null;
 }
 
-// Sunshine's documented way to set the Web UI account, run before the engine
-// starts so first-run visitors never meet an empty login form.
-function createCredentials() {
-  if (!isSupported()) {
-    return { ok: false, message: 'The host runs on Windows.' };
+async function ask(path, method, body) {
+  if (busy) {
+    await busy;
   }
-  if (!engineInstalled()) {
-    return { ok: false, message: 'The host engine is not installed yet.' };
+  if (!running()) {
+    return { ok: false, message: 'Start hosting first.' };
   }
-  const username = 'solstice';
-  const password = crypto.randomBytes(9).toString('base64url');
-  // The config path comes first, as it does when the engine starts, so the
-  // account is written into this installation's state file and not into a
-  // Sunshine folder the user may also have.
-  const result = spawnSync(paths().exe, [paths().configFile, '--creds', username, password], {
-    cwd: paths().engine,
-    windowsHide: true,
-    encoding: 'utf8',
-  });
-  if (result.status !== 0) {
-    const detail = (result.stderr || '').trim().slice(-400);
-    console.error('Solstice: setting credentials failed', detail);
-    diagnostics.record('host', `Setting the Web UI credentials failed${detail ? `: ${detail}` : ''}`);
-    return { ok: false, message: 'Could not set the Web UI account. Set it from the Web UI itself.' };
-  }
-  getSettings().credentials = { username, password };
-  saveSettings();
-  return { ok: true, credentials: { username, password } };
+  const answer = await pairingApi.request({ path, method, body, credentials: credentials(), port: WEB_UI_PORT });
+  return answer.error === 'unauthorized'
+    ? { ...answer, message: 'The host engine does not know Solstice\'s account any more. Settings, Set up again, fixes that.' }
+    : answer;
 }
 
-// ---- Firewall -----------------------------------------------------------
-
-function firewallInstalled() {
-  if (!isSupported()) {
-    return false;
+// The engine writes its config as a whole, from everything it is sent.
+async function changeConfig(values) {
+  const now = await ask('/api/config', 'GET');
+  if (!now.ok) {
+    return now;
   }
-  const result = spawnSync('netsh', ['advfirewall', 'firewall', 'show', 'rule', `name=${FIREWALL_RULE} (TCP)`], {
-    windowsHide: true,
-    encoding: 'utf8',
-  });
-  return result.status === 0 && (result.stdout || '').includes(`${FIREWALL_RULE} (TCP)`);
+  const { status: _status, platform: _platform, version: _version, ...lines } = now.data || {};
+  return ask('/api/config', 'POST', { ...lines, ...values });
 }
 
-// The ports Sunshine needs, opened for the private network profile so the
-// Deck can reach the PC. Elevation is requested once, from the app, so the
-// rules stay correct when the engine is updated or reinstalled. The rules are
-// written by a temporary script, which avoids quoting a netsh command line
-// through PowerShell.
-function openFirewall() {
-  if (!isSupported()) {
-    return { ok: false, message: 'The host runs on Windows.' };
-  }
-  const script = [
-    `New-NetFirewallRule -DisplayName '${FIREWALL_RULE} (TCP)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${PORTS_TCP.join(',')} -Profile Private -ErrorAction Stop | Out-Null`,
-    `New-NetFirewallRule -DisplayName '${FIREWALL_RULE} (UDP)' -Direction Inbound -Action Allow -Protocol UDP -LocalPort ${PORTS_UDP.join(',')} -Profile Private -ErrorAction Stop | Out-Null`,
-  ].join('\n');
-
-  const file = path.join(app.getPath('userData'), 'firewall.ps1');
+// What a line of the engine's config says, or null when it is not there.
+function configValue(key) {
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${script}\n`, 'utf8');
-  } catch (error) {
-    return { ok: false, message: error.message };
+    const line = fs.readFileSync(paths().configFile, 'utf8').split(/\r?\n/)
+      .find((entry) => entry.split('=')[0].trim() === key);
+    return line ? line.slice(line.indexOf('=') + 1).trim() : null;
+  } catch {
+    return null;
   }
+}
 
-  const result = spawnSync('powershell', [
-    '-NoProfile', '-NonInteractive', '-Command',
-    `Start-Process -Verb RunAs -Wait -WindowStyle Hidden -FilePath powershell ` +
-      `-ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${file}'`,
-  ], { windowsHide: true, encoding: 'utf8' });
+// ---- controllers ----------------------------------------------------------
 
-  if (result.status !== 0 || !firewallInstalled()) {
-    return { ok: false, message: 'Windows did not allow the firewall change. Allow the prompt when it appears.' };
+// Windows lets no program pretend to be a controller by itself: the engine
+// needs one of these two drivers for a Deck's buttons to reach a game. The
+// first is free and does two controller types, the second is paid and does
+// them all.
+const DRIVER_PAGE = 'https://github.com/nefarius/ViGEmBus/releases/latest';
+const BASIC_GAMEPADS = ['auto', 'x360', 'ds4'];
+const ALL_GAMEPADS = [...BASIC_GAMEPADS, 'xone', 'xseries', 'ds5', 'switch', 'generic'];
+const DRIVER_CHECK_MS = 30000;
+let virtualHid = false;
+let virtualHidAskedAt = 0;
+
+function controllerDriver() {
+  // Asking the registry starts a program, and the window asks for the status
+  // every few seconds: now and then is often enough, and once it is there, once.
+  if (!virtualHid && Date.now() - virtualHidAskedAt > DRIVER_CHECK_MS) {
+    virtualHidAskedAt = Date.now();
+    virtualHid = spawnSync('reg', ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Enum\\ROOT\\LIBVIRTUALHID'],
+      { windowsHide: true, stdio: 'ignore' }).status === 0;
+  }
+  if (virtualHid) {
+    return 'virtualhid';
+  }
+  const file = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'drivers', 'ViGEmBus.sys');
+  return fs.existsSync(file) ? 'vigembus' : null;
+}
+
+// ---- what can be set -------------------------------------------------------
+
+function options() {
+  const stored = configValue('gamepad');
+  const gamepads = controllerDriver() === 'virtualhid' ? ALL_GAMEPADS : BASIC_GAMEPADS;
+  return {
+    matchScreen: !['disabled', null].includes(configValue('dd_configuration_option')),
+    gamepad: gamepads.includes(stored) ? stored : 'auto',
+    gamepads,
+  };
+}
+
+// The engine reads its config when it starts, so a change restarts it, but
+// never under a running stream: status() says then that it is still to come.
+async function setOptions(values) {
+  const lines = {};
+  if (typeof values?.matchScreen === 'boolean') {
+    lines.dd_configuration_option = values.matchScreen ? 'verify_only' : 'disabled';
+    // A game stays open when a stream ends, and the PC's screen must not stay
+    // at the Deck's size with it.
+    lines.dd_config_revert_on_disconnect = 'enabled';
+  }
+  if (ALL_GAMEPADS.includes(values?.gamepad)) {
+    lines.gamepad = values.gamepad;
+  }
+  if (!Object.keys(lines).length) {
+    return { ok: true };
+  }
+  const changed = await changeConfig(lines);
+  if (!changed.ok) {
+    return { ok: false, message: changed.message };
+  }
+  if (needsRestart() && !streaming()) {
+    // Not waited for: the window shows that the engine is starting.
+    restart();
   }
   return { ok: true };
+}
+
+// ---- running ----------------------------------------------------------------
+
+// What the engine starts with, kept with the settings because the service can
+// go on running when Solstice is closed and opened again.
+function setup() {
+  let text = '';
+  try {
+    text = fs.readFileSync(paths().configFile, 'utf8');
+  } catch {
+    // Nothing is set, then.
+  }
+  return crypto.createHash('sha256').update(`${controllerDriver()}\n${text}`).digest('hex');
+}
+
+function needsRestart() {
+  const { startedWith } = getSettings();
+  return running() && !busy && Boolean(startedWith) && startedWith !== setup();
+}
+
+function running() {
+  return service.state() === 'running';
+}
+
+// Starting takes a few seconds: what is under way, and who wants to know when
+// it is done.
+let busy = null;
+let listener = () => {};
+
+function setListener(callback) {
+  listener = callback;
+}
+
+function during(work) {
+  busy = busy || work()
+    .catch((error) => ({ ok: false, message: error.message }))
+    .then((result) => {
+      busy = null;
+      if (!result.ok) {
+        diagnostics.record('host', result.message);
+      }
+      listener();
+      return result;
+    });
+  return busy;
+}
+
+function start() {
+  if (!isSupported()) {
+    return Promise.resolve({ ok: false, message: 'The host runs on Windows.' });
+  }
+  if (!engineInstalled()) {
+    return Promise.resolve({ ok: false, message: 'This PC has to be set up first.' });
+  }
+  if (!busy && running()) {
+    return Promise.resolve({ ok: true });
+  }
+  return during(launch);
+}
+
+function restart() {
+  return during(async () => {
+    const stopped = await service.stop();
+    return stopped.ok ? launch() : stopped;
+  });
+}
+
+async function launch() {
+  getSettings().startedWith = setup();
+  saveSettings();
+  const started = await service.start();
+  if (!started.ok) {
+    return started;
+  }
+  // The service runs at once, the engine it starts answers later.
+  const until = Date.now() + ANSWER_MS;
+  while (Date.now() < until) {
+    const answer = await pairingApi.request({ path: '/api/config', credentials: credentials(), port: WEB_UI_PORT });
+    if (answer.ok || answer.error === 'unauthorized') {
+      return { ok: true };
+    }
+    await new Promise((done) => setTimeout(done, 500));
+  }
+  return { ok: false, message: 'The host engine was started, but it does not answer.' };
+}
+
+async function stop() {
+  if (busy) {
+    await busy;
+  }
+  return service.stop();
 }
 
 // ---- What the host shows ------------------------------------------------
@@ -321,34 +381,420 @@ function readJson(file) {
   }
 }
 
-// apps.json is the engine's own list of what clients may launch.
-function appsOnOffer() {
+// apps.json is the engine's own list of what clients may launch: { env, apps }.
+// Its API names an entry by its place in it.
+function appEntries() {
   const parsed = readJson(paths().apps);
-  if (!Array.isArray(parsed)) {
-    return [];
+  return parsed && Array.isArray(parsed.apps)
+    ? parsed.apps.map((entry, index) => ({ ...entry, index }))
+      .filter((entry) => typeof entry.name === 'string' && entry.name.trim())
+    : [];
+}
+
+// The engine expands $(NAME) in what it reads and takes $$ for a plain $.
+const escapeValue = (value) => value.replace(/\$/g, '$$$$');
+const plainValue = (value) => String(value || '').replace(/\$\$/g, '$');
+
+// A picture named without a folder is one of the engine's own.
+function coverUrl(entry) {
+  const image = plainValue(entry['image-path']);
+  const file = [path.join(paths().engine, 'assets', image), image]
+    .find((candidate) => image && path.isAbsolute(candidate) && fs.existsSync(candidate));
+  return file ? pathToFileURL(file).href : null;
+}
+
+// The games on offer, with their pictures. Only the ones Solstice added carry
+// an id: those it can also take off the list again.
+function offers() {
+  return appEntries().map((entry) => ({
+    name: plainValue(entry.name).trim(),
+    id: typeof entry['solstice-id'] === 'string' ? entry['solstice-id'] : null,
+    index: entry.index,
+    art: coverUrl(entry),
+  }));
+}
+
+// ---- Adding games -------------------------------------------------------
+
+// What the last scan found. The window asks for games by id, so only what
+// this PC's own launchers listed can ever become a command.
+let lastScan = [];
+
+const sameText = (a, b) => a.toLowerCase() === b.toLowerCase();
+
+// A game added by hand in the Web UI is on offer just as much, so its command
+// counts as well as the id Solstice writes.
+function onOffer(game, entries) {
+  const target = (game.detached || game.cmd).toLowerCase();
+  return entries.some((entry) => entry['solstice-id'] === game.id
+    || [entry.cmd, ...(Array.isArray(entry.detached) ? entry.detached : [])].some((command) => {
+      const [, ...rest] = plainValue(command).toLowerCase().split(target);
+      // Steam's game 10 is not its game 1030.
+      return rest.some((after) => !/^\w/.test(after));
+    }));
+}
+
+async function scanGames(options) {
+  const { found, failed, stopped } = await games.scan({
+    mine: gameFolders(),
+    own: [paths().engine, path.dirname(process.execPath)],
+    ...options,
+  });
+  lastScan = found;
+  for (const { source, message } of failed) {
+    diagnostics.record('games', `Could not look for ${source} games: ${message}`);
   }
-  return parsed
-    .map((entry) => (entry && typeof entry.name === 'string' ? entry.name.trim() : ''))
-    .filter(Boolean);
+  const entries = appEntries();
+  const passed = new Set(getSettings().passedGames);
+  return {
+    found: found.map((game) => ({
+      id: game.id,
+      name: game.name,
+      source: game.source,
+      art: game.cover ? pathToFileURL(game.cover).href : null,
+      added: onOffer(game, entries),
+      // What the window shows it with: its games first, then the ones for
+      // emulators, then what may not be a game at all.
+      kind: game.emulated ? 'emulated' : game.maybe ? 'maybe' : 'game',
+      // Left out the last time games were added, so not picked again.
+      passed: passed.has(game.id),
+      // Where one without a launcher is, which can be all there is to know it by.
+      place: game.place || null,
+    })),
+    failed: failed.map(({ source }) => source),
+    stopped,
+    folders: gameFolders(),
+  };
+}
+
+// Folders the user wants looked through, on top of the usual ones.
+function gameFolders() {
+  const folders = getSettings().gameFolders;
+  return Array.isArray(folders) ? folders.filter((folder) => typeof folder === 'string') : [];
+}
+
+function setGameFolder(folder, wanted) {
+  const others = gameFolders().filter((one) => !sameText(one, folder));
+  getSettings().gameFolders = wanted ? [...others, folder] : others;
+  return { ok: saveSettings() };
+}
+
+// A program the user picked in Windows' own dialog, straight onto the list.
+async function addProgram(file) {
+  let game;
+  try {
+    game = await games.fromFile(file);
+  } catch (error) {
+    return { ok: false, added: 0, message: error.message };
+  }
+  if (onOffer(game, appEntries())) {
+    return { ok: false, added: 0, message: `${game.name} is on offer already.` };
+  }
+  lastScan = [...lastScan.filter(({ id }) => id !== game.id), game];
+  return { ...await addGames([game.id]), name: game.name };
+}
+
+// The engine only sends PNG pictures, and Steam's are JPEG. Each picture is a
+// file of its own, so one that changes is a new one for whoever shows it.
+const isPng = (data) => data.length > 24 && data.toString('latin1', 1, 4) === 'PNG';
+// More than any screen here shows, and it all has to go to the Deck.
+const COVER_HEIGHT = 1200;
+
+function saveCover(id, data) {
+  let png = data;
+  if (!isPng(data)) {
+    let image = nativeImage.createFromBuffer(data);
+    if (image.isEmpty()) {
+      throw new Error('it cannot be read');
+    }
+    if (image.getSize().height > COVER_HEIGHT) {
+      image = image.resize({ height: COVER_HEIGHT, quality: 'best' });
+    }
+    png = image.toPNG();
+  }
+  const version = crypto.createHash('sha256').update(png).digest('hex').slice(0, 8);
+  const file = path.join(paths().covers, `${id.replace(/[^\w.-]+/g, '-')}-${version}.png`);
+  fs.mkdirSync(paths().covers, { recursive: true });
+  fs.writeFileSync(file, png);
+  return file;
+}
+
+// The picture for a game, saved, or null: the one its launcher has here, the
+// one its shop has, the one in the database of covers. A game is as good on
+// offer without one, so whatever goes wrong only leaves it out.
+async function findCover(game) {
+  const steam = /^steam:(\d+)$/.exec(game.id)?.[1];
+  const sources = [
+    () => steam && game.cover && fs.readFileSync(game.cover),
+    () => steam && covers.steamPicture(steam),
+    async () => {
+      const found = await covers.best(game);
+      return found && covers.picture(found);
+    },
+    // The Xbox app has no more than a logo.
+    () => !steam && game.cover && fs.readFileSync(game.cover),
+  ];
+  let trouble = null;
+  for (const source of sources) {
+    try {
+      const data = await source();
+      if (data) {
+        return saveCover(game.id, data);
+      }
+    } catch (error) {
+      trouble = trouble || error;
+    }
+  }
+  if (trouble) {
+    diagnostics.record('games', `Could not get a picture of ${game.name}: ${trouble.message}`);
+  }
+  return null;
+}
+
+// The engine reads its list of games when it starts and when it changes it
+// itself. Doing that makes it forget the game that is running, which ends a
+// stream, so a list is only changed between streams.
+const LIST_IN_USE = 'A Deck is streaming, and changing the games would end that. Try again afterwards.';
+
+// A game started through its launcher is not the engine's own process, so the
+// engine cannot close it when a Deck quits it. What it can do is run a command
+// then: this one closes whatever runs from the game's folder, first by asking.
+const CLOSE_GAME = `# Written by Solstice. The engine runs this when a Deck quits a game.
+param([Parameter(Mandatory = $true)][string]$Folder)
+$ErrorActionPreference = 'SilentlyContinue'
+$inside = $Folder.TrimEnd('\\') + '\\'
+function Get-Running {
+  @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase) })
+}
+$left = @(Get-Running)
+foreach ($process in $left) { [void]$process.CloseMainWindow() }
+for ($i = 0; $i -lt 16 -and $left.Count; $i++) {
+  Start-Sleep -Milliseconds 500
+  $left = @(Get-Running)
+}
+$left | Stop-Process -Force
+exit 0
+`;
+
+function closeCommand(folder) {
+  const clean = typeof folder === 'string' ? path.win32.normalize(folder).replace(/\\+$/, '') : '';
+  // Only a folder of the game's own: never a drive or something right on it,
+  // such as Program Files.
+  if (!/^[a-z]:\\/i.test(clean) || clean.split('\\').filter(Boolean).length < 3 || clean.includes('"')) {
+    return null;
+  }
+  const script = path.join(paths().config, 'close-game.ps1');
+  try {
+    fs.mkdirSync(paths().config, { recursive: true });
+    fs.writeFileSync(script, CLOSE_GAME, 'utf8');
+  } catch (error) {
+    diagnostics.record('games', `Could not write the command that closes a game: ${error.message}`);
+    return null;
+  }
+  return `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${script}" "${clean}"`;
+}
+
+async function addGames(ids) {
+  if (running() && streaming()) {
+    return { ok: false, added: 0, message: LIST_IN_USE };
+  }
+  const before = appEntries();
+  const wanted = lastScan.filter((game) => Array.isArray(ids) && ids.includes(game.id) && !onOffer(game, before));
+  const pictures = await covers.each(wanted, findCover);
+  let added = 0;
+  for (const game of wanted) {
+    // A Deck starts a game by its name, so two games cannot share one.
+    const names = appEntries().map((entry) => plainValue(entry.name).trim());
+    const free = [game.name, `${game.name} (${game.source})`].find((name) => !names.some((one) => sameText(one, name)));
+    let name = free;
+    for (let n = 2; !name; n += 1) {
+      const next = `${game.name} (${game.source} ${n})`;
+      name = names.some((one) => sameText(one, next)) ? null : next;
+    }
+    const cover = pictures[wanted.indexOf(game)];
+    const close = closeCommand(game.folder);
+    const saved = await ask('/api/apps', 'POST', {
+      index: -1,
+      name: escapeValue(name),
+      ...(game.cmd ? { cmd: escapeValue(game.cmd) } : {}),
+      ...(game.detached ? { detached: [escapeValue(game.detached)] } : {}),
+      ...(game.dir ? { 'working-dir': escapeValue(game.dir) } : {}),
+      ...(cover ? { 'image-path': escapeValue(cover) } : {}),
+      ...(close ? { 'prep-cmd': [{ do: '', undo: escapeValue(close), elevated: false }] } : {}),
+      'solstice-id': game.id,
+    });
+    if (!saved.ok) {
+      diagnostics.record('games', `Could not offer ${game.name}: ${saved.message}`);
+      return { ok: false, added, message: `${game.name} could not be added: ${saved.message}` };
+    }
+    added += 1;
+  }
+  return { ok: true, added };
+}
+
+// The games picked from a search. The ones left out are remembered, so that the
+// next search doesn't pick them again.
+async function offerGames(ids) {
+  const added = await addGames(ids);
+  if (added.ok) {
+    const entries = appEntries();
+    const left = lastScan.filter((game) => !game.maybe && !game.emulated && !onOffer(game, entries)).map(({ id }) => id);
+    getSettings().passedGames = [...new Set([...(getSettings().passedGames || []), ...left])].filter((id) => !ids.includes(id));
+    saveSettings();
+  }
+  return added;
+}
+
+// ---- Pictures ------------------------------------------------------------
+
+// The launcher, where two of them have a game of the same name.
+const SHARED_NAME = new RegExp(` \\((${games.SOURCES.map((source) => source.replace(/\W/g, '\\$&')).join('|')})( \\d+)?\\)$`);
+
+// A game as covers.js looks for it. One added by hand has no id of Solstice's,
+// but a command for Steam says as much.
+function coverGame(entry) {
+  const own = entry['solstice-id'];
+  const steam = /steam:\/\/(?:rungameid|run)\/(\d+)/i.exec([entry.cmd, entry.detached].flat().join(' '))?.[1];
+  const name = plainValue(entry.name).trim();
+  return {
+    id: typeof own === 'string' && own ? own : steam ? `steam:${steam}` : `own:${name}`,
+    name: name.replace(SHARED_NAME, ''),
+  };
+}
+
+// The entry the window means. The list can have changed since it was drawn.
+function entryOf(game) {
+  const entries = appEntries().filter((entry) => plainValue(entry.name).trim() === game?.name);
+  return entries.find((entry) => entry.index === game.index) || entries[0] || null;
+}
+
+const gone = (game) => ({ ok: false, message: `${game?.name || 'That game'} is no longer on offer.` });
+
+// Give a game on offer another picture, or none. Its file in Solstice's folder
+// goes when no other game shows it.
+async function setCover(game, file) {
+  if (running() && streaming()) {
+    return { ok: false, message: LIST_IN_USE };
+  }
+  const entry = entryOf(game);
+  if (!entry) {
+    return gone(game);
+  }
+  const { 'image-path': before, ...rest } = entry;
+  const saved = await ask('/api/apps', 'POST', { ...rest, ...(file ? { 'image-path': escapeValue(file) } : {}) });
+  if (!saved.ok) {
+    return { ok: false, message: saved.message };
+  }
+  const old = plainValue(before);
+  const used = appEntries().some((other) => plainValue(other['image-path']) === old);
+  if (old && !used && path.dirname(old) === paths().covers) {
+    fs.rmSync(old, { force: true });
+  }
+  return { ok: true };
+}
+
+// What the last search found, by key: only those can be picked.
+let lastCovers = new Map();
+
+async function searchCovers(game, query) {
+  const entry = entryOf(game);
+  if (!entry) {
+    return { ...gone(game), covers: [] };
+  }
+  const wanted = coverGame(entry);
+  const text = typeof query === 'string' && query.trim() ? query.trim().slice(0, 100) : wanted.name;
+  try {
+    const found = await covers.search(text);
+    const steam = /^steam:(\d+)$/.exec(wanted.id)?.[1];
+    const own = steam && text === wanted.name ? await covers.steamPicture(steam).catch(() => null) : null;
+    if (own) {
+      found.unshift({ key: 'steam', name: 'From Steam', year: null, data: own, thumb: `data:image/jpeg;base64,${own.toString('base64')}` });
+    }
+    lastCovers = new Map(found.map((cover) => [cover.key, cover]));
+    return { ok: true, query: text, covers: found.map(({ key, name, year, thumb }) => ({ key, name, year, thumb })) };
+  } catch (error) {
+    diagnostics.record('games', `Could not look for covers: ${error.message}`);
+    return { ok: false, query: text, covers: [], message: 'The covers could not be reached. Check that this PC is online.' };
+  }
+}
+
+// Save a picture for a game and show it from now on.
+async function giveCover(game, read) {
+  const entry = entryOf(game);
+  if (!entry) {
+    return gone(game);
+  }
+  let file;
+  try {
+    file = saveCover(coverGame(entry).id, await read());
+  } catch (error) {
+    diagnostics.record('games', `Could not save a picture of ${game.name}: ${error.message}`);
+    return { ok: false, message: `The picture could not be used: ${error.message}.` };
+  }
+  return setCover(game, file);
+}
+
+async function useCover(game, key) {
+  const cover = lastCovers.get(key);
+  return cover
+    ? giveCover(game, () => cover.data || covers.picture(cover))
+    : { ok: false, message: 'Search again: that cover is no longer listed.' };
+}
+
+const useCoverFile = (game, file) => giveCover(game, () => fs.readFileSync(file));
+
+// Look for a picture for every game that shows none.
+async function findMissingCovers() {
+  if (running() && streaming()) {
+    return { ok: false, message: LIST_IN_USE };
+  }
+  const bare = appEntries().filter((entry) => !coverUrl(entry));
+  const files = await covers.each(bare, (entry) => {
+    const game = coverGame(entry);
+    const scanned = lastScan.find(({ id }) => id === game.id);
+    return findCover({ ...game, cover: scanned?.cover });
+  });
+  let found = 0;
+  for (const [at, file] of files.entries()) {
+    if (file) {
+      const saved = await setCover({ index: bare[at].index, name: plainValue(bare[at].name).trim() }, file);
+      if (!saved.ok) {
+        return { ...saved, found };
+      }
+      found += 1;
+    }
+  }
+  return { ok: true, found, left: bare.length - found };
+}
+
+async function removeGame(id) {
+  if (typeof id !== 'string' || !id) {
+    return { ok: false, message: 'Only games Solstice added can be removed here.' };
+  }
+  if (running() && streaming()) {
+    return { ok: false, message: LIST_IN_USE };
+  }
+  const list = readJson(paths().apps)?.apps;
+  if (!Array.isArray(list)) {
+    return { ok: false, message: 'The list of games cannot be read.' };
+  }
+  const index = list.findIndex((entry) => entry?.['solstice-id'] === id);
+  if (index === -1) {
+    return { ok: true };
+  }
+  const removed = await ask(`/api/apps/${index}`, 'DELETE');
+  return { ok: removed.ok, message: removed.message };
 }
 
 // The engine keeps paired clients and the Web UI account in its state file.
 // Only the names are needed; the certificates stay where they are.
 function pairedClients() {
   const parsed = readJson(paths().state);
-  if (!parsed || !parsed.devices) {
-    return [];
-  }
-  const devices = Array.isArray(parsed.devices)
-    ? parsed.devices
-    : Object.entries(parsed.devices).map(([uuid, value]) => ({
-      uuid,
-      ...(value && typeof value === 'object' ? value : {}),
-    }));
-  return devices
+  const devices = parsed?.root?.named_devices;
+  return (Array.isArray(devices) ? devices : [])
     .filter((device) => device && typeof device === 'object')
     .map((device) => ({
-      uuid: device.uuid || device.id || null,
+      uuid: device.uuid || null,
       name: device.name || device.uuid || 'Unknown device',
     }));
 }
@@ -398,6 +844,8 @@ function isTrusted(address) {
 // Approve a pending request with the PIN the Deck is showing. The address the
 // request came from is what a trusted device is remembered by, so it is read
 // before the request disappears with the approval.
+const dropDoubles = () => pairingApi.dropDoubles(credentials(), WEB_UI_PORT, readJson(paths().state)?.root?.named_devices || []);
+
 async function approvePairing({ pairingId, pin, name, trust }) {
   const before = await pendingPairings();
   const request = before.ok ? before.pending.find((entry) => entry.id === pairingId) : null;
@@ -408,6 +856,7 @@ async function approvePairing({ pairingId, pin, name, trust }) {
   if (trust && request && request.address) {
     trustDevice(name || request.name, request.address);
   }
+  await dropDoubles();
   return { ok: true };
 }
 
@@ -457,6 +906,9 @@ async function autoApproveTrusted(pending) {
       approved += 1;
     }
   }
+  if (approved) {
+    await dropDoubles();
+  }
   return { approved };
 }
 
@@ -495,22 +947,28 @@ function status() {
   return {
     supported,
     installed: supported ? engineInstalled() : false,
+    // Hosting worked here before the engine became a service: its games and
+    // Decks come along when it is set up again.
+    upgrade: supported && !installed && fs.existsSync(path.join(oldEngine(), ENGINE_EXE)),
     version: installed,
     // The engine that ships with this build, when it is not the one on disk:
     // that is what the Update engine button installs.
     updateAvailable: Boolean(supported && bundled && bundled !== installed),
-    running: running(),
+    starting: Boolean(busy),
+    running: running() && !busy,
     streaming: running() && streaming(),
     credentials: credentials(),
     webUi: supported && engineInstalled()
       ? { url: `https://localhost:${WEB_UI_PORT}`, address: localAddress() }
       : null,
-    firewall: supported ? firewallInstalled() : false,
+    firewall: supported ? service.firewallOpen() : false,
+    driver: supported ? controllerDriver() : null,
+    options: supported ? options() : null,
+    needsRestart: needsRestart(),
     clients: supported ? pairedClients() : [],
-    apps: supported ? appsOnOffer() : [],
+    apps: supported ? offers() : [],
     trusted: supported ? trustedDevices() : [],
     startAtLogin: startAtLogin(),
-    enginePath: supported ? paths().exe : null,
   };
 }
 
@@ -556,22 +1014,39 @@ module.exports = {
   isSupported,
   paths,
   status,
+  install,
   start,
   stop,
+  stopSoon: service.stopSoon,
+  restart,
   running,
-  ensureEngine,
-  ensureConfigLine,
-  createCredentials,
+  setListener,
+  options,
+  setOptions,
+  closeCommand,
+  DRIVER_PAGE,
   credentials,
-  openFirewall,
-  firewallInstalled,
+  openFirewall: service.openFirewall,
   startAtLogin,
   applyStartAtLogin,
   // The reads that answer "what is happening on this PC", used by the panel
   // and by the tests, which is why they are reachable on their own.
-  appsOnOffer,
+  offers,
   pairedClients,
   streaming,
+  // The games on this PC, and putting them on offer.
+  scanGames,
+  setGameFolder,
+  offerGames,
+  addGames,
+  addProgram,
+  removeGame,
+  // Their pictures.
+  setCover,
+  searchCovers,
+  useCover,
+  useCoverFile,
+  findMissingCovers,
   // Pairing: the requests waiting for a PIN, and the devices trusted to skip
   // the question next time.
   pendingPairings,

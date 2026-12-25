@@ -14,7 +14,7 @@ Module._resolveFilename = function (request, ...rest) {
   return request === 'electron' ? stubPath : resolve.call(this, request, ...rest);
 };
 
-const { streamArgs, pairArgs, quitArgs, pickAsset } = require('../src/main/engine');
+const { streamArgs, pairArgs, quitArgs, pickAsset, parseArt } = require('../src/main/engine');
 const config = require('../src/main/config');
 
 // Input choices are per PC and normalised: anything the engine would not
@@ -50,13 +50,13 @@ assert.deepStrictEqual(
 );
 
 assert.deepStrictEqual(streamArgs('192.168.1.20', 'Desktop', null), [
-  'stream', '--quit-after', '192.168.1.20', 'Desktop',
+  'stream', '--no-quit-after', '--game-optimization', '192.168.1.20', 'Desktop',
 ]);
 
 // The engine's own performance overlay flag is an engine argument, so it
 // goes before the action.
 assert.deepStrictEqual(streamArgs('192.168.1.20', 'Desktop', null, { performanceOverlay: true }), [
-  '--performance-overlay', 'stream', '--quit-after', '192.168.1.20', 'Desktop',
+  '--performance-overlay', 'stream', '--no-quit-after', '--game-optimization', '192.168.1.20', 'Desktop',
 ]);
 
 // Quitting the game on the PC is the engine's own action, on the pairing it
@@ -71,7 +71,7 @@ assert.deepStrictEqual(pairArgs('192.168.1.20', '4821'), [
 
 const preset = { resolution: '1280x800', fps: 60, bitrate: 15000, videoCodec: 'HEVC', hdr: false };
 assert.deepStrictEqual(streamArgs('pc', 'Hades', preset), [
-  'stream', '--quit-after', 'pc', 'Hades',
+  'stream', '--no-quit-after', '--game-optimization', 'pc', 'Hades',
   '--resolution', '1280x800', '--fps', '60', '--bitrate', '15000',
   '--video-codec', 'HEVC', '--no-hdr',
 ]);
@@ -89,7 +89,7 @@ assert.deepStrictEqual(
     input: { gamepad: 'x360', swapButtons: true, captureSystemKeys: 'never', absoluteMouse: true },
   }),
   [
-    'stream', '--quit-after', 'pc', 'Hades',
+    'stream', '--no-quit-after', '--game-optimization', 'pc', 'Hades',
     '--gamepad', 'x360', '--swap-gamepad-buttons',
     '--capture-system-keys', 'never', '--absolute-mouse',
   ],
@@ -99,7 +99,7 @@ assert.deepStrictEqual(
     input: { gamepad: 'auto', swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false },
   }),
   [
-    'stream', '--quit-after', 'pc', 'Hades',
+    'stream', '--no-quit-after', '--game-optimization', 'pc', 'Hades',
     '--capture-system-keys', 'fullscreen',
   ],
 );
@@ -108,11 +108,11 @@ assert.deepStrictEqual(
 // without one, the game's name goes as before.
 assert.deepStrictEqual(
   streamArgs('pc', 'Hades', null, { launchName: 'Hades (Steam)' }),
-  ['stream', '--quit-after', 'pc', 'Hades (Steam)'],
+  ['stream', '--no-quit-after', '--game-optimization', 'pc', 'Hades (Steam)'],
 );
 assert.deepStrictEqual(
   streamArgs('pc', 'Hades', null, { launchName: '   ' }),
-  ['stream', '--quit-after', 'pc', 'Hades'],
+  ['stream', '--no-quit-after', '--game-optimization', 'pc', 'Hades'],
 );
 
 // The engine download picks the official build for the platform: the x86_64
@@ -320,5 +320,40 @@ for (const bad of ['not json at all', '{}', JSON.stringify({ hosts: [] }), JSON.
   assert.match(refused.message, /not a Solstice backup/);
 }
 assert.strictEqual(JSON.stringify(config.get()), before);
+
+// The engine's long list says where each game's picture is kept.
+{
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'solstice art '));
+  const picture = (name, width, height) => {
+    const header = Buffer.alloc(24);
+    header.write('\x89PNG\r\n\x1a\n', 'latin1');
+    header.writeUInt32BE(width, 16);
+    header.writeUInt32BE(height, 20);
+    fs.writeFileSync(path.join(folder, name), header);
+    return path.join(folder, name);
+  };
+  const address = (file) => `file://${process.platform === 'win32' ? '/' : ''}${file.replace(/\\/g, '/')}`;
+  const real = picture('1.png', 600, 900);
+  const percent = picture('50% off.png', 600, 900);
+  const generic = picture('2.png', 130, 180);
+  const read = parseArt([
+    'Name, ID, HDR Support, App Collection Game, Hidden, Direct Launch, Boxart URL',
+    `"Hades",1,true,false,false,false,"${address(real)}"`,
+    `"The ""Best"", Game",2,true,false,false,false,"${address(percent)}"`,
+    `"Placeholder",3,false,false,false,false,"${address(generic)}"`,
+    '"Not yet",4,false,false,false,false,"qrc:/res/no_app_image.png"',
+    `"Gone",5,false,false,false,false,"${address(path.join(folder, 'gone.png'))}"`,
+    'something else',
+  ].join('\r\n'));
+  assert.deepStrictEqual(Object.keys(read.art), ['Hades', 'The "Best", Game']);
+  assert.strictEqual(path.resolve(read.art.Hades), real);
+  assert.strictEqual(path.resolve(read.art['The "Best", Game']), percent);
+  assert.deepStrictEqual(read.missing, ['Not yet']);
+  assert.deepStrictEqual(read.ids, { Hades: 1, 'The "Best", Game': 2, Placeholder: 3, 'Not yet': 4, Gone: 5 });
+  fs.rmSync(folder, { recursive: true });
+}
 
 console.log('app tests passed');
