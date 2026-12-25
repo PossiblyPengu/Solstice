@@ -67,15 +67,18 @@ function lastPlayed(name) {
 
 // Whether the PC answers, and what to do when it does not. A button stays
 // usable while it works, so that a controller stays on it.
-function hostLine(more = '') {
+function hostLine(more = '', test = false) {
   const { host } = view.data;
   const online = view.answers[host.id];
   const testing = view.busy === 'test-connection' ? 'Testing…' : 'Test connection';
+  const testButton = test
+    ? button(testing, 'test-connection', { kind: 'small', off: view.busy === 'test-connection' })
+    : '';
   if (online !== false) {
     return `
       <div class="hostline">
         ${sunMark(online)}<span>${escapeHtml(online ? `${host.name} is ready` : `Checking whether ${host.name} answers`)}</span>
-        ${button(testing, 'test-connection', { kind: 'small', off: view.busy === 'test-connection' })}
+        ${testButton}
         ${online ? more : ''}
       </div>`;
   }
@@ -83,7 +86,7 @@ function hostLine(more = '') {
     <div class="hostline">
       ${sunMark(false)}<span>${escapeHtml(host.name)} does not answer</span>
       ${host.mac ? button(view.busy === 'wake' ? 'Waking…' : 'Wake it', 'wake', { kind: 'small' }) : ''}
-      ${button(testing, 'test-connection', { kind: 'small', off: view.busy === 'test-connection' })}
+      ${testButton}
       ${button(view.busy === 'probe' ? 'Checking…' : 'Check again', 'probe', { kind: 'small' })}
     </div>`;
 }
@@ -100,7 +103,7 @@ function listLine() {
         ${button('Show game', 'open-page', { kind: 'small', data: { app: running } })}
       </div>`;
   }
-  return hostLine(games.length ? button(view.busy === 'refresh' ? 'Refreshing…' : 'Refresh games', 'refresh', { kind: 'small' }) : '');
+  return hostLine(games.length ? button(view.busy === 'refresh' ? 'Refreshing…' : 'Refresh games', 'refresh', { kind: 'small' }) : '', true);
 }
 
 function option(title, hint, action, data = {}) {
@@ -218,7 +221,7 @@ function gamesScreen() {
         <div class="welcometext">
           <h1>Pair with ${escapeHtml(host.name)}</h1>
           <p>Pairing is done once. This Deck shows a PIN, you type it on the PC, and the games it offers appear here.</p>
-          ${hostLine()}
+          ${hostLine('', true)}
           <div class="actions">
             ${button('Pair', 'pair', { kind: 'primary big', first: true })}
             ${button(view.busy === 'refresh' ? 'Asking the PC…' : 'Already paired', 'refresh', { off: view.busy === 'refresh' })}
@@ -400,12 +403,11 @@ function controlsPane() {
   return `
     <h2>Controls</h2>
     <p class="quiet">How this Deck's controls reach ${escapeHtml(host.name)}. Used from the next stream on.</p>
-    ${row('Controller type', 'What the PC sees as the controller.', pick(labelOf(GAMEPADS, input.gamepad || 'auto'), 'input-gamepad'))}
     ${row('Swap A and B, X and Y', 'For games that show the buttons the other way round.', toggle(input.swapButtons, 'input-toggle', 'Swap A and B, X and Y', { input: 'swapButtons' }))}
     ${row('Send system keys', 'Alt + Tab and the like go to the PC.', pick(labelOf(SYSTEM_KEYS, input.captureSystemKeys || 'fullscreen'), 'captureSystemKeys'))}
     ${row('Absolute mouse', 'Better for desktops, worse for shooters.', toggle(input.absoluteMouse, 'input-toggle', 'Absolute mouse', { input: 'absoluteMouse' }))}
     ${row('Test connection', `Check whether ${host.name} answers and how long a handshake takes.`, button(view.busy === 'test-connection' ? 'Testing…' : 'Test connection', 'test-connection', { off: view.busy === 'test-connection' }))}
-    <p class="quiet">Each game can also keep its own choices of these, set from its page.</p>`;
+    <p class="quiet">Which controller games see is set on the PC, in Solstice's settings there. Each game can also keep its own choices of these, set from its page.</p>`;
 }
 
 function streamPane() {

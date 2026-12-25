@@ -20,29 +20,25 @@ const config = require('../src/main/config');
 // Input choices are per PC and normalised: anything the engine would not
 // understand falls back to the default rather than leaving the stream broken.
 assert.deepStrictEqual(config.normalizeInput(null), {
-  gamepad: 'auto',
   swapButtons: false,
   captureSystemKeys: 'fullscreen',
   absoluteMouse: false,
 });
 assert.deepStrictEqual(
   config.normalizeInput({
-    gamepad: 'ds5',
     swapButtons: true,
     captureSystemKeys: 'always',
     absoluteMouse: true,
   }),
   {
-    gamepad: 'ds5',
     swapButtons: true,
     captureSystemKeys: 'always',
     absoluteMouse: true,
   },
 );
 assert.deepStrictEqual(
-  config.normalizeInput({ gamepad: 'bogus', swapButtons: 1, captureSystemKeys: 'sometimes', absoluteMouse: 'yes' }),
+  config.normalizeInput({ gamepad: 'ds5', swapButtons: 1, captureSystemKeys: 'sometimes', absoluteMouse: 'yes' }),
   {
-    gamepad: 'auto',
     swapButtons: false,
     captureSystemKeys: 'fullscreen',
     absoluteMouse: false,
@@ -82,25 +78,25 @@ assert.deepStrictEqual(
 );
 
 // The Input choices go to the engine as its own flags, in the same options
-// list as the quality preset. "auto" has no flag: the engine's own choice
-// stays; the rest are passed on every stream.
+// list as the quality preset. Both ways of each switch are passed, so the
+// choice made here wins over whatever the engine last saved.
 assert.deepStrictEqual(
   streamArgs('pc', 'Hades', null, {
-    input: { gamepad: 'x360', swapButtons: true, captureSystemKeys: 'never', absoluteMouse: true },
+    input: { swapButtons: true, captureSystemKeys: 'never', absoluteMouse: true },
   }),
   [
     'stream', '--no-quit-after', '--game-optimization', 'pc', 'Hades',
-    '--gamepad', 'x360', '--swap-gamepad-buttons',
+    '--swap-gamepad-buttons',
     '--capture-system-keys', 'never', '--absolute-mouse',
   ],
 );
 assert.deepStrictEqual(
   streamArgs('pc', 'Hades', null, {
-    input: { gamepad: 'auto', swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false },
+    input: { swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false },
   }),
   [
     'stream', '--no-quit-after', '--game-optimization', 'pc', 'Hades',
-    '--capture-system-keys', 'fullscreen',
+    '--no-swap-gamepad-buttons', '--capture-system-keys', 'fullscreen', '--no-absolute-mouse',
   ],
 );
 
@@ -180,8 +176,8 @@ assert.deepStrictEqual(config.normalizeGameInputs(null), {});
 assert.deepStrictEqual(
   config.normalizeGameInputs({
     pc: {
-      Hades: { gamepad: 'ds5', swapButtons: true, captureSystemKeys: 'always', absoluteMouse: true },
-      Portal: { gamepad: 'bogus' },
+      Hades: { swapButtons: true, captureSystemKeys: 'always', absoluteMouse: true },
+      Portal: { swapButtons: 'yes' },
       Broken: null,
       Bad: 'x360',
     },
@@ -190,15 +186,15 @@ assert.deepStrictEqual(
   }),
   {
     pc: {
-      Hades: { gamepad: 'ds5', swapButtons: true, captureSystemKeys: 'always', absoluteMouse: true },
-      Portal: { gamepad: 'auto', swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false },
+      Hades: { swapButtons: true, captureSystemKeys: 'always', absoluteMouse: true },
+      Portal: { swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false },
     },
   },
 );
 // Starting a game with its own choices passes those; a game without choices
 // keeps using the PC's Input settings.
-const pcInput = { gamepad: 'x360', swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false };
-const gameInput = { gamepad: 'ds5', swapButtons: true, captureSystemKeys: 'never', absoluteMouse: true };
+const pcInput = { swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false };
+const gameInput = { swapButtons: true, captureSystemKeys: 'never', absoluteMouse: true };
 assert.deepStrictEqual(config.streamingInput(pcInput, gameInput), gameInput);
 assert.deepStrictEqual(config.streamingInput(pcInput, null), pcInput);
 assert.deepStrictEqual(config.streamingInput(pcInput, undefined), pcInput);
@@ -251,11 +247,11 @@ assert.deepStrictEqual(config.playedAt('missing'), {});
 // one of Solstice's own.
 config.get().hosts = [
   { id: 'pc-1', name: 'Living room', address: '192.168.1.20', mac: '3C:7C:3F:1A:2B:9D',
-    input: { gamepad: 'ds5', swapButtons: false, captureSystemKeys: 'always', absoluteMouse: false } },
+    input: { swapButtons: false, captureSystemKeys: 'always', absoluteMouse: false } },
 ];
 config.get().hostId = 'pc-1';
 config.get().gamePresets = { 'pc-1': { Hades: 'handheld' } };
-config.get().gameInputs = { 'pc-1': { Hades: { gamepad: 'x360' } } };
+config.get().gameInputs = { 'pc-1': { Hades: { swapButtons: true } } };
 config.get().gameCommands = { 'pc-1': { Hades: 'Hades (Steam)' } };
 config.get().pins = { 'pc-1': ['Hades'] };
 config.get().recent = { 'pc-1': { Hades: 1234567 } };
@@ -284,14 +280,14 @@ const restored = config.restoreBackup({
   },
   recent: { 'pc-2': { Portal: 42 } },
   gamePresets: { 'pc-2': { Portal: 'docked', Hades: 'custom' } },
-  gameInputs: { 'pc-2': { Portal: { gamepad: 'switch', absoluteMouse: true } } },
+  gameInputs: { 'pc-2': { Portal: { swapButtons: true, absoluteMouse: true } } },
   gameCommands: { 'pc-2': { Portal: '  Portal (Alt)  ', Gone: '   ' } },
   pins: { 'pc-2': ['Portal'] },
 });
 assert.strictEqual(restored.ok, true);
 assert.deepStrictEqual(config.selectedHost().name, 'Desk');
 assert.deepStrictEqual(config.selectedHost().input, {
-  gamepad: 'auto', swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false,
+  swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false,
 });
 assert.strictEqual(config.get().presetMode, 'handheld');
 assert.strictEqual(config.get().presets.handheld.resolution, '1280x720');
@@ -309,7 +305,8 @@ assert.strictEqual(config.get().presetMode, 'custom');
 assert.deepStrictEqual(config.streamingPreset(), {
   resolution: '1600x900', fps: 45, bitrate: 18000, videoCodec: 'H.264', hdr: false,
 });
-assert.deepStrictEqual(config.gameInput('pc-2', 'Portal').gamepad, 'switch');
+assert.strictEqual(config.gameInput('pc-2', 'Portal').swapButtons, true);
+assert.strictEqual(config.gameInput('pc-2', 'Portal').absoluteMouse, true);
 // The pins are kept in the backup; they show once the PC's game list is known.
 config.get().games = { 'pc-2': ['Portal'] };
 assert.deepStrictEqual(config.pinnedGames('pc-2'), ['Portal']);

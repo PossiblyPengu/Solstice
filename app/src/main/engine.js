@@ -659,17 +659,18 @@ function streamArgs(address, appName, preset, options = {}) {
   }
   if (options.input) {
     const input = options.input;
-    if (input.gamepad && input.gamepad !== 'auto') {
-      args.push('--gamepad', input.gamepad);
-    }
     if (input.swapButtons) {
       args.push('--swap-gamepad-buttons');
+    } else {
+      args.push('--no-swap-gamepad-buttons');
     }
     if (input.captureSystemKeys) {
       args.push('--capture-system-keys', input.captureSystemKeys);
     }
     if (input.absoluteMouse) {
       args.push('--absolute-mouse');
+    } else {
+      args.push('--no-absolute-mouse');
     }
   }
   return args;

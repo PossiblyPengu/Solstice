@@ -32,10 +32,8 @@ const CODECS = { auto: 'auto', 'h.264': 'H.264', hevc: 'HEVC', av1: 'AV1' };
 // How this Deck's controls are sent to the PC. These are passed to the
 // engine as its own flags each time a stream starts, so a controller that
 // behaves wrongly in a game can be corrected without opening the engine's UI.
-const GAMEPADS = ['auto', 'x360', 'ds4', 'ds5', 'switch', 'xone', 'xseries', 'generic'];
 const SYSTEM_KEYS = ['never', 'fullscreen', 'always'];
 const DEFAULT_INPUT = {
-  gamepad: 'auto',
   swapButtons: false,
   captureSystemKeys: 'fullscreen',
   absoluteMouse: false,
@@ -44,7 +42,6 @@ const DEFAULT_INPUT = {
 function normalizeInput(values) {
   const source = values && typeof values === 'object' ? values : {};
   return {
-    gamepad: GAMEPADS.includes(source.gamepad) ? source.gamepad : DEFAULT_INPUT.gamepad,
     swapButtons: source.swapButtons === true,
     captureSystemKeys: SYSTEM_KEYS.includes(source.captureSystemKeys)
       ? source.captureSystemKeys

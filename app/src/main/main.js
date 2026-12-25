@@ -919,11 +919,14 @@ ipcMain.handle('diagnostics:copy', (_event, text) => {
 // another Deck. A file is only applied once it is recognised as a Solstice
 // backup; anything else leaves the current settings untouched.
 ipcMain.handle('backup:save', async () => {
-  const chosen = await dialog.showSaveDialog(window || undefined, {
+  const options = {
     title: 'Save Solstice backup',
     defaultPath: 'solstice-backup.json',
     filters: [{ name: 'Solstice backup', extensions: ['json'] }],
-  });
+  };
+  const chosen = window
+    ? await dialog.showSaveDialog(window, options)
+    : await dialog.showSaveDialog(options);
   if (chosen.canceled || !chosen.filePath) {
     return { ok: false, canceled: true };
   }
@@ -937,11 +940,14 @@ ipcMain.handle('backup:save', async () => {
 });
 
 ipcMain.handle('backup:load', async () => {
-  const chosen = await dialog.showOpenDialog(window || undefined, {
+  const options = {
     title: 'Load Solstice backup',
     properties: ['openFile'],
     filters: [{ name: 'Solstice backup', extensions: ['json'] }],
-  });
+  };
+  const chosen = window
+    ? await dialog.showOpenDialog(window, options)
+    : await dialog.showOpenDialog(options);
   if (chosen.canceled || !chosen.filePaths?.length) {
     return { ok: false, canceled: true };
   }

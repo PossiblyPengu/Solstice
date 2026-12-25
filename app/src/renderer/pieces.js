@@ -176,7 +176,6 @@ function sheet() {
     const input = own || host?.input || {};
     return sheetFrame(`Controls for ${app}`, `
       <p class="quiet">How the Deck's controls are sent when ${escapeHtml(app)} starts on ${escapeHtml(host?.name || 'your PC')}. Saved for this game and PC; without its own choices it keeps using ${escapeHtml(host?.name || 'the PC')}'s Controls.</p>
-      ${row('Controller type', 'What the PC sees as the controller.', button(labelOf(GAMEPADS, input.gamepad || 'auto'), 'cycle-game-input', { data: { app, field: 'gamepad' } }))}
       ${row('Swap A and B, X and Y', 'For games that show the buttons the other way round.', toggle(input.swapButtons === true, 'toggle-game-input', 'Swap A and B, X and Y', { app, field: 'swapButtons' }))}
       ${row('Send system keys', 'Alt + Tab and the like go to the PC.', button(labelOf(SYSTEM_KEYS, input.captureSystemKeys || 'fullscreen'), 'cycle-game-input', { data: { app, field: 'captureSystemKeys' } }))}
       ${row('Absolute mouse', 'Better for desktops, worse for shooters.', toggle(input.absoluteMouse === true, 'toggle-game-input', 'Absolute mouse', { app, field: 'absoluteMouse' }))}`,

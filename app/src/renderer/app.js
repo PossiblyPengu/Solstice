@@ -317,13 +317,6 @@ function choiceFor({ field: name, mode, app }) {
         current: ownPreset(app) || 'auto',
         apply: (value) => window.solstice.setGamePreset(app, value).then(take),
       };
-    case 'input-gamepad':
-      return {
-        title: 'Controller type',
-        options: GAMEPADS,
-        current: view.data.host.input?.gamepad || 'auto',
-        apply: (value) => saveInput('gamepad', value),
-      };
     case 'resolution':
       return {
         title: `${presetName(mode)} resolution`,
@@ -587,6 +580,7 @@ const ACTIONS = {
 
   'select-host': async ({ id }) => {
     view.pcMenu = false;
+    view.search = '';
     take(await window.solstice.selectHost(id));
     view.selected = null;
     show('games');
@@ -713,9 +707,7 @@ const ACTIONS = {
     const current = { ...hostInput, ...(view.data.gameInputs?.[app] || {}) };
     const step = (values, value) => values[(values.indexOf(value) + 1) % values.length];
     const next = { ...current };
-    if (field === 'gamepad') {
-      next.gamepad = step(GAMEPADS.map(([value]) => value), current.gamepad || 'auto');
-    } else if (field === 'captureSystemKeys') {
+    if (field === 'captureSystemKeys') {
       next.captureSystemKeys = step(SYSTEM_KEYS.map(([value]) => value), current.captureSystemKeys || 'fullscreen');
     }
     take(await window.solstice.setGameInput(app, next));
