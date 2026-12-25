@@ -91,7 +91,11 @@ const spaced = steam.upsertShortcut(second.entries, {
 assert.deepStrictEqual(steam.readShortcutInfo(spaced.entries['2']), {
   hostId: 'pc-1', appName: 'Half-Life 2',
 });
-assert.ok(!spaced.entries['2'].LaunchOptions.value.includes(' '), 'the app name stays one argument');
+const encodedApp = spaced.entries['2'].LaunchOptions.value
+  .split(' ')
+  .find((part) => part.startsWith('--solstice-app='))
+  .slice('--solstice-app='.length);
+assert.ok(encodedApp && !encodedApp.includes(' '), 'the app name stays one argument');
 
 // Another PC's shortcut is separate even with the same game name.
 const otherPc = steam.upsertShortcut(spaced.entries, { hostId: 'pc-2', appName: 'Hades', exe });
