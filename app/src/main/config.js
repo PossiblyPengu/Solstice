@@ -11,12 +11,20 @@ const { app } = require('electron');
 const wake = require('./wake');
 const diagnostics = require('./diagnostics');
 
-// The same two presets the plugin ships. Kept in the app so a stream can be
-// started without ever opening Moonlight's settings.
+// The two presets the plugin ships, plus a Custom one for your own settings.
+// Kept in the app so a stream can be started without ever opening Moonlight's
+// settings.
 const DEFAULT_PRESETS = {
   handheld: { resolution: '1280x800', fps: 60, bitrate: 15000, videoCodec: 'HEVC', hdr: false },
   docked: { resolution: '1920x1080', fps: 60, bitrate: 30000, videoCodec: 'HEVC', hdr: false },
+  custom: { resolution: '1920x1080', fps: 60, bitrate: 20000, videoCodec: 'HEVC', hdr: false },
 };
+
+const PRESET_MODES = ['handheld', 'docked', 'custom'];
+
+function isPresetMode(mode) {
+  return PRESET_MODES.includes(mode);
+}
 
 const CODECS = { auto: 'auto', 'h.264': 'H.264', hevc: 'HEVC', av1: 'AV1' };
 
@@ -66,7 +74,7 @@ function normalizeRecent(values) {
 
 // Each game can keep its own stream quality choice, per PC. Automatic is the
 // absence of a choice: the game then follows the global preset and the dock.
-// Only a real Handheld or Docked choice is stored.
+// Only a real Handheld, Docked or Custom choice is stored.
 function normalizeGamePresets(values) {
   const clean = {};
   if (!values || typeof values !== 'object') {
@@ -78,7 +86,7 @@ function normalizeGamePresets(values) {
     }
     const games = {};
     for (const [appName, mode] of Object.entries(entries)) {
-      if (appName && (mode === 'handheld' || mode === 'docked')) {
+      if (appName && isPresetMode(mode)) {
         games[appName] = mode;
       }
     }
@@ -113,13 +121,37 @@ function normalizeGameInputs(values) {
   return clean;
 }
 
+// Each game can keep its own launch command, per PC: the app sends it to the
+// engine in place of the game's name when it starts that game.
+function normalizeGameCommands(values) {
+  const clean = {};
+  if (!values || typeof values !== 'object') {
+    return clean;
+  }
+  for (const [hostId, entries] of Object.entries(values)) {
+    if (!entries || typeof entries !== 'object') {
+      continue;
+    }
+    const games = {};
+    for (const [appName, command] of Object.entries(entries)) {
+      if (appName && typeof command === 'string' && command.trim()) {
+        games[appName] = command.trim();
+      }
+    }
+    if (Object.keys(games).length) {
+      clean[hostId] = games;
+    }
+  }
+  return clean;
+}
+
 // The mode a game streams at: its own choice when it has one, otherwise the
 // global mode, which may be automatic (nothing is passed to the engine).
 function gameModeFor(globalMode, ownMode) {
-  if (ownMode === 'handheld' || ownMode === 'docked') {
+  if (isPresetMode(ownMode)) {
     return ownMode;
   }
-  return globalMode === 'handheld' || globalMode === 'docked' ? globalMode : 'auto';
+  return isPresetMode(globalMode) ? globalMode : 'auto';
 }
 
 // Pinned games, per PC: a list of the names the library keeps on top, with
@@ -180,6 +212,7 @@ const state = {
   presets: {
     handheld: { ...DEFAULT_PRESETS.handheld },
     docked: { ...DEFAULT_PRESETS.docked },
+    custom: { ...DEFAULT_PRESETS.custom },
   },
   // The last app list each PC offered, so the library shows something the
   // moment the app opens instead of an empty screen.
@@ -190,12 +223,15 @@ const state = {
   // Start a stream with the engine's --performance-overlay flag and show
   // the stats card over it.
   statsOnStart: false,
+  // Ask before ending a stream or quitting the game on the PC, since the game
+  // may not have saved.
+  confirmQuit: true,
   // When each game was last streamed, per PC and in milliseconds since the
   // epoch. This is the app's own record, so the library order works without
   // asking the PC anything.
   recent: {},
-  // Each game's own stream quality choice, per PC: "handheld" or "docked".
-  // A game with no entry follows the global preset and the dock.
+  // Each game's own stream quality choice, per PC: "handheld", "docked" or
+  // "custom". A game with no entry follows the global preset and the dock.
   gamePresets: {},
   // Games pinned to the top of the library, per PC. A pinned game sits in the
   // Pinned row and sorts before the rest of the grid.
@@ -203,6 +239,9 @@ const state = {
   // Each game's own controller and input choices, per PC. A game with no
   // entry follows the PC's Input settings.
   gameInputs: {},
+  // Each game's own launch command override, per PC. A game with no entry
+  // streams under its own name.
+  gameCommands: {},
 };
 
 let loaded = false;
@@ -247,20 +286,21 @@ function get() {
           .map((host) => ({ ...host, input: normalizeInput(host.input) }))
         : [];
       state.hostId = typeof stored.hostId === 'string' ? stored.hostId : null;
-      state.presetMode = stored.presetMode === 'handheld' || stored.presetMode === 'docked'
-        ? stored.presetMode
-        : 'auto';
+      state.presetMode = isPresetMode(stored.presetMode) ? stored.presetMode : 'auto';
       state.presets = {
         handheld: normalizePreset(stored.presets?.handheld, DEFAULT_PRESETS.handheld),
         docked: normalizePreset(stored.presets?.docked, DEFAULT_PRESETS.docked),
+        custom: normalizePreset(stored.presets?.custom, DEFAULT_PRESETS.custom),
       };
       state.games = stored.games && typeof stored.games === 'object' ? stored.games : {};
       state.role = stored.role === 'host' || stored.role === 'client' ? stored.role : null;
       state.statsOnStart = stored.statsOnStart === true;
+      state.confirmQuit = stored.confirmQuit !== false;
       state.recent = normalizeRecent(stored.recent);
       state.gamePresets = normalizeGamePresets(stored.gamePresets);
       state.pins = normalizePins(stored.pins);
       state.gameInputs = normalizeGameInputs(stored.gameInputs);
+      state.gameCommands = normalizeGameCommands(stored.gameCommands);
     } catch {
       // First run, or a file that is not readable: start clean rather than
       // refuse to open.
@@ -282,6 +322,65 @@ function save() {
     diagnostics.record('settings', `Could not save the app settings: ${error.message}`);
     return false;
   }
+}
+
+// A backup of the settings the user can carry to another Deck: the saved PCs
+// (with their input choices), the quality presets, each game's preset and
+// input choices, the pins and the recent games.
+function backupData() {
+  const stored = get();
+  return {
+    format: 'solstice-backup',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    hosts: stored.hosts,
+    hostId: stored.hostId,
+    presetMode: stored.presetMode,
+    presets: stored.presets,
+    recent: stored.recent,
+    gamePresets: stored.gamePresets,
+    gameInputs: stored.gameInputs,
+    gameCommands: stored.gameCommands,
+    pins: stored.pins,
+  };
+}
+
+// Read a backup file back. Only a file that is plainly a Solstice backup is
+// accepted; the settings are translated through the same normalisation the
+// app uses on its own file, so nothing unexpected is stored.
+function restoreBackup(raw) {
+  let backup = raw;
+  if (typeof raw === 'string') {
+    try {
+      backup = JSON.parse(raw);
+    } catch {
+      return { ok: false, message: 'That file is not a Solstice backup (it is not readable JSON).' };
+    }
+  }
+  if (!backup || typeof backup !== 'object' || backup.format !== 'solstice-backup' || !Array.isArray(backup.hosts)) {
+    return { ok: false, message: 'That file is not a Solstice backup. Choose a file saved with Save backup.' };
+  }
+  const stored = get();
+  stored.hosts = backup.hosts
+    .filter((host) => host && typeof host === 'object')
+    .map((host) => ({ ...host, input: normalizeInput(host.input) }));
+  stored.hostId = typeof backup.hostId === 'string' ? backup.hostId : null;
+  stored.presetMode = isPresetMode(backup.presetMode) ? backup.presetMode : 'auto';
+  stored.presets = {
+    handheld: normalizePreset(backup.presets?.handheld, DEFAULT_PRESETS.handheld),
+    docked: normalizePreset(backup.presets?.docked, DEFAULT_PRESETS.docked),
+    custom: normalizePreset(backup.presets?.custom, DEFAULT_PRESETS.custom),
+  };
+  stored.recent = normalizeRecent(backup.recent);
+  stored.gamePresets = normalizeGamePresets(backup.gamePresets);
+  stored.pins = normalizePins(backup.pins);
+  stored.gameInputs = normalizeGameInputs(backup.gameInputs);
+  stored.gameCommands = normalizeGameCommands(backup.gameCommands);
+  if (!stored.hosts.some((host) => host.id === stored.hostId)) {
+    stored.hostId = stored.hosts.length ? stored.hosts[0].id : null;
+  }
+  save();
+  return { ok: true };
 }
 
 function hosts() {
@@ -352,6 +451,7 @@ function removeHost(id) {
   delete stored.gamePresets[id];
   delete stored.pins[id];
   delete stored.gameInputs[id];
+  delete stored.gameCommands[id];
   if (stored.hostId === id) {
     stored.hostId = stored.hosts.length ? stored.hosts[0].id : null;
   }
@@ -402,6 +502,13 @@ function recentGames(id, limit = 5) {
   return recentByPlayed(gamesFor(id), get().recent[id] || {}, limit);
 }
 
+// When each game was last streamed from this app, per PC, in milliseconds
+// since the epoch. A game that was never streamed has no entry.
+function playedAt(id) {
+  const entries = get().recent[id];
+  return entries && typeof entries === 'object' ? { ...entries } : {};
+}
+
 // The Pinned row: only games the PC still offers and that are pinned, in the
 // same order they sort in above the rest of the grid.
 function pinnedGames(id) {
@@ -446,10 +553,11 @@ function setHostInput(id, values) {
 
 function setPresets(mode, presets) {
   const stored = get();
-  stored.presetMode = mode === 'handheld' || mode === 'docked' ? mode : 'auto';
+  stored.presetMode = isPresetMode(mode) ? mode : 'auto';
   stored.presets = {
     handheld: normalizePreset(presets?.handheld, stored.presets.handheld),
     docked: normalizePreset(presets?.docked, stored.presets.docked),
+    custom: normalizePreset(presets?.custom, stored.presets.custom),
   };
   save();
   return stored;
@@ -462,8 +570,8 @@ function streamingPreset() {
   return stored.presetMode === 'auto' ? null : stored.presets[stored.presetMode];
 }
 
-// One game's own stream quality choice, per PC: only a real Handheld or
-// Docked choice is stored, so Automatic (no choice) follows the global
+// One game's own stream quality choice, per PC: only a real Handheld, Docked
+// or Custom choice is stored, so Automatic (no choice) follows the global
 // preset and the dock.
 function gamePresetsFor(id) {
   const entries = get().gamePresets[id];
@@ -472,7 +580,7 @@ function gamePresetsFor(id) {
 
 function gamePreset(id, appName) {
   const mode = get().gamePresets[id]?.[appName];
-  return mode === 'handheld' || mode === 'docked' ? mode : null;
+  return isPresetMode(mode) ? mode : null;
 }
 
 function setGamePreset(id, appName, mode) {
@@ -480,7 +588,7 @@ function setGamePreset(id, appName, mode) {
     return null;
   }
   const stored = get();
-  if (mode !== 'handheld' && mode !== 'docked') {
+  if (!isPresetMode(mode)) {
     if (stored.gamePresets[id]) {
       delete stored.gamePresets[id][appName];
       if (!Object.keys(stored.gamePresets[id]).length) {
@@ -553,9 +661,56 @@ function streamingInput(hostInput, ownInput) {
     : normalizeInput(hostInput);
 }
 
+// One game's own launch command, per PC: null when the game streams under its
+// own name.
+function gameCommandsFor(id) {
+  const entries = get().gameCommands[id];
+  return entries && typeof entries === 'object' ? { ...entries } : {};
+}
+
+function gameCommand(id, appName) {
+  const command = get().gameCommands[id]?.[appName];
+  return typeof command === 'string' && command.trim() ? command.trim() : null;
+}
+
+// Save this game's own launch command, or clear it with null or an empty
+// string so the app sends the game's name again.
+function setGameCommand(id, appName, command) {
+  if (!hostById(id) || !appName) {
+    return null;
+  }
+  const stored = get();
+  const clean = typeof command === 'string' ? command.trim() : '';
+  if (!clean) {
+    if (stored.gameCommands[id]) {
+      delete stored.gameCommands[id][appName];
+      if (!Object.keys(stored.gameCommands[id]).length) {
+        delete stored.gameCommands[id];
+      }
+    }
+    save();
+    return null;
+  }
+  if (!stored.gameCommands[id] || typeof stored.gameCommands[id] !== 'object') {
+    stored.gameCommands[id] = {};
+  }
+  stored.gameCommands[id][appName] = clean;
+  save();
+  return clean;
+}
+
+// The launch command a game streams with: its own override when it has one,
+// otherwise its name as the PC's app list gives it.
+function streamingCommand(appName, override) {
+  const own = typeof override === 'string' ? override.trim() : '';
+  return own || appName;
+}
+
 module.exports = {
   get,
   save,
+  backupData,
+  restoreBackup,
   hosts,
   hostById,
   selectedHost,
@@ -568,6 +723,7 @@ module.exports = {
   recordStreamed,
   playedGames,
   recentGames,
+  playedAt,
   pinnedGames,
   setPinned,
   orderByPlayed,
@@ -589,4 +745,9 @@ module.exports = {
   gameInput,
   setGameInput,
   streamingInput,
+  normalizeGameCommands,
+  gameCommandsFor,
+  gameCommand,
+  setGameCommand,
+  streamingCommand,
 };

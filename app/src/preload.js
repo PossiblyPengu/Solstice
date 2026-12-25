@@ -16,11 +16,13 @@ contextBridge.exposeInMainWorld('solstice', {
   setPresetMode: (mode) => ipcRenderer.invoke('presets:mode', mode),
   setGamePreset: (appName, mode) => ipcRenderer.invoke('games:preset', appName, mode),
   setGameInput: (appName, input) => ipcRenderer.invoke('games:input', appName, input),
+  setGameCommand: (appName, command) => ipcRenderer.invoke('games:command', appName, command),
   setPinned: (appName, pinned) => ipcRenderer.invoke('games:pin', appName, pinned),
   startStream: (appName) => ipcRenderer.invoke('stream:start', appName),
   stopStream: () => ipcRenderer.invoke('stream:stop'),
   addToSteam: (appName) => ipcRenderer.invoke('stream:add-steam', appName),
   probe: (address) => ipcRenderer.invoke('host:probe', address),
+  testConnection: () => ipcRenderer.invoke('host:test'),
   wakeHost: () => ipcRenderer.invoke('host:wake'),
   quit: () => ipcRenderer.invoke('window:quit'),
 
@@ -38,11 +40,16 @@ contextBridge.exposeInMainWorld('solstice', {
   openStats: () => ipcRenderer.invoke('stats:open'),
   hideStats: () => ipcRenderer.invoke('stats:hide'),
   setStatsOnStart: (enabled) => ipcRenderer.invoke('stats:on-start', enabled),
+  setConfirmQuit: (enabled) => ipcRenderer.invoke('settings:confirm-quit', enabled),
 
   // The Diagnostics screen: the engine in use, whether the saved PC answers,
   // and the last errors kept; Copy report puts the same text on the clipboard.
   getDiagnostics: () => ipcRenderer.invoke('diagnostics:get'),
   copyReport: (text) => ipcRenderer.invoke('diagnostics:copy', text),
+
+  // Backing up the saved settings to a file and reading one back.
+  saveBackup: () => ipcRenderer.invoke('backup:save'),
+  loadBackup: () => ipcRenderer.invoke('backup:load'),
 
   // The app's own updates: check the newest release, download it, and
   // restart into it. The main process pushes progress as it changes.

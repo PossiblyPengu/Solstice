@@ -77,6 +77,86 @@ body {
   cursor: pointer;
 }
 
+/* ---- the PC list under the top bar's PC chip ---- */
+
+.chipwrap {
+  position: relative;
+}
+
+.chip .caret {
+  font-size: 10px;
+  color: var(--muted);
+  margin-left: 2px;
+}
+
+.chip.open {
+  border-color: var(--accent);
+}
+
+.pcmenu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 40;
+  min-width: 270px;
+  max-width: 360px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+}
+
+.pcmenuitem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.pcmenuitem:hover,
+.pcmenuitem:focus-visible {
+  background: var(--panel-hi);
+  border-color: transparent;
+}
+
+.pcmenuitem.current {
+  background: var(--panel-hi);
+}
+
+.pcmenuname {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pcmenuaddr {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-left: auto;
+}
+
+.pcmenucheck {
+  color: var(--accent);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  flex: none;
+}
+
 .chip:focus-visible,
 button:focus-visible,
 select:focus-visible,
@@ -195,6 +275,26 @@ input:focus-visible {
 
 .tileinput:hover,
 .tileinput:focus-visible {
+  border-color: var(--accent);
+}
+
+/* The Details action on a tile: opens everything about that game. */
+.tiledetails {
+  position: absolute;
+  top: 64px;
+  right: 8px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(11, 16, 22, 0.75);
+  color: #e6ecf2;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.tiledetails:hover,
+.tiledetails:focus-visible {
   border-color: var(--accent);
 }
 
@@ -364,6 +464,20 @@ input:focus-visible {
   color: var(--muted);
 }
 
+.oconfirm {
+  margin-top: 4px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--panel-hi);
+  border: 1px solid var(--line);
+}
+
+.oconfirm-text {
+  margin-bottom: 9px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
 .osection {
   font-size: 10.5px;
   letter-spacing: 0.09em;
@@ -374,7 +488,7 @@ input:focus-visible {
 
 .opresets {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 8px;
 }
 
@@ -513,6 +627,37 @@ input:focus-visible {
   color: var(--muted);
 }
 
+/* ---- library search ---- */
+
+.searchrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
+.searchrow .search {
+  flex: 1;
+  max-width: 420px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 15px;
+}
+
+.searchrow .search::placeholder {
+  color: var(--muted);
+}
+
+.searchempty {
+  margin: 4px 0 14px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
 /* ---- the saved PC's state ---- */
 
 .pcstate {
@@ -533,6 +678,29 @@ input:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The connection test's answer: what the host port said, and the next step
+   when it did not answer. */
+.testresult {
+  margin: -8px 0 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.testresult.ok {
+  border-color: #2f5f45;
+  color: #a9e6c2;
+}
+
+.testresult.error {
+  border-color: #6d3a37;
+  color: #ffb4af;
 }
 
 /* ---- pairing ---- */
@@ -808,6 +976,48 @@ button:disabled {
 
 /* ---- host screen ---- */
 
+/* The overview page's header: what this window is, and the host's controls. */
+.hosthead {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 4px 0 18px;
+}
+
+.hosttitle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.hostmark {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: linear-gradient(90deg, #f2c14e 0 50%, #93a1ae 50% 100%);
+  flex: none;
+}
+
+.hosttitle-big {
+  font-size: 21px;
+  font-weight: 650;
+}
+
+.hosttitle-small {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.hosthead-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
 .hoststate {
   border: 1px solid var(--line);
   border-left-width: 4px;
@@ -838,7 +1048,45 @@ button:disabled {
 .hoststate .small {
   color: var(--muted);
   font-size: 14px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
+}
+
+/* The four facts of the overview: what the host is doing, at a glance. */
+.overviewgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.overviewcard {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.overviewlabel {
+  font-size: 11px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.overviewvalue {
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.overviewsmall {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tile.hosttile {
@@ -963,4 +1211,84 @@ button:disabled {
   color: var(--text);
   flex: 1 1 240px;
   min-width: 0;
+}
+
+/* ---- one game's details ---- */
+
+.detailcols {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.15fr) minmax(280px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.detailart {
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: flex-end;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: linear-gradient(140deg, #24303c, #3d5568);
+  padding: 18px;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.detailart-name {
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.15;
+  word-break: break-word;
+}
+
+.detailart-host {
+  margin-top: 4px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.detailcards .diagcard {
+  margin-bottom: 14px;
+}
+
+.detailrows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.detailrow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 13.5px;
+}
+
+.detailrow span:first-child {
+  color: var(--muted);
+}
+
+.detailquiet {
+  color: #6f7c88;
+}
+
+.detailactions {
+  margin-top: 12px;
+}
+
+.detailfoot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.detailfoot .detailstream {
+  flex: 1;
+}
+
+@media (max-width: 720px) {
+  .detailcols {
+    grid-template-columns: 1fr;
+  }
 }

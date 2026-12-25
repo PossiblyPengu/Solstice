@@ -104,6 +104,17 @@ assert.deepStrictEqual(
   ],
 );
 
+// A game's own launch command is sent to the engine in place of its name;
+// without one, the game's name goes as before.
+assert.deepStrictEqual(
+  streamArgs('pc', 'Hades', null, { launchName: 'Hades (Steam)' }),
+  ['stream', '--quit-after', 'pc', 'Hades (Steam)'],
+);
+assert.deepStrictEqual(
+  streamArgs('pc', 'Hades', null, { launchName: '   ' }),
+  ['stream', '--quit-after', 'pc', 'Hades'],
+);
+
 // The engine download picks the official build for the platform: the x86_64
 // AppImage on Linux (the Deck) and the x64 portable ZIP on Windows. The
 // Windows installer is not used because it installs outside the app's folder.
@@ -137,27 +148,29 @@ assert.deepStrictEqual(
 );
 assert.deepStrictEqual(config.recentByPlayed(['Portal'], { Gone: 500 }), []);
 
-// A game keeps its own stream quality choice, per PC: Handheld or Docked.
-// Automatic is stored as no choice, so the game keeps following the global
-// preset and the dock; values the app does not know are dropped.
+// A game keeps its own stream quality choice, per PC: Handheld, Docked or
+// Custom. Automatic is stored as no choice, so the game keeps following the
+// global preset and the dock; values the app does not know are dropped.
 assert.deepStrictEqual(config.normalizeGamePresets(null), {});
 assert.deepStrictEqual(
   config.normalizeGamePresets({
-    pc: { Hades: 'handheld', Portal: 'docked', Gone: 'auto', Bogus: 'ultra' },
+    pc: { Hades: 'handheld', Portal: 'docked', Custom: 'custom', Gone: 'auto', Bogus: 'ultra' },
     empty: { 'Half-Life 2': 'auto' },
     broken: null,
     bad: 'handheld',
   }),
-  { pc: { Hades: 'handheld', Portal: 'docked' } },
+  { pc: { Hades: 'handheld', Portal: 'docked', Custom: 'custom' } },
 );
 // The preset a game streams at: its own choice when it has one, otherwise
 // the global preset mode, and Automatic when neither names a preset.
 assert.strictEqual(config.gameModeFor('auto', null), 'auto');
 assert.strictEqual(config.gameModeFor('docked', null), 'docked');
 assert.strictEqual(config.gameModeFor('handheld', null), 'handheld');
+assert.strictEqual(config.gameModeFor('custom', null), 'custom');
 assert.strictEqual(config.gameModeFor('auto', 'handheld'), 'handheld');
 assert.strictEqual(config.gameModeFor('docked', 'handheld'), 'handheld');
 assert.strictEqual(config.gameModeFor('handheld', 'docked'), 'docked');
+assert.strictEqual(config.gameModeFor('auto', 'custom'), 'custom');
 assert.strictEqual(config.gameModeFor('auto', 'bogus'), 'auto');
 
 // A game can keep its own controller and input choices, per PC: a game with
@@ -190,6 +203,21 @@ assert.deepStrictEqual(config.streamingInput(pcInput, gameInput), gameInput);
 assert.deepStrictEqual(config.streamingInput(pcInput, null), pcInput);
 assert.deepStrictEqual(config.streamingInput(pcInput, undefined), pcInput);
 
+// Each game can keep its own launch command override, per PC: empty values
+// are dropped and a game without one streams under its own name.
+assert.deepStrictEqual(config.normalizeGameCommands(null), {});
+assert.deepStrictEqual(
+  config.normalizeGameCommands({
+    pc: { Hades: '  Hades (Steam)  ', Portal: '   ', Broken: null, Number: 4 },
+    empty: { Gone: '  ' },
+    broken: null,
+  }),
+  { pc: { Hades: 'Hades (Steam)' } },
+);
+assert.strictEqual(config.streamingCommand('Hades', 'Hades (Steam)'), 'Hades (Steam)');
+assert.strictEqual(config.streamingCommand('Hades', null), 'Hades');
+assert.strictEqual(config.streamingCommand('Hades', '   '), 'Hades');
+
 // Pinned games come before the rest of the grid, each group keeping the
 // recent-first order; pins the PC no longer offers are ignored, and a pin
 // list is cleaned per PC like the other remembered data.
@@ -211,5 +239,86 @@ assert.deepStrictEqual(
   config.normalizePins({ pc: ['Hades', 'Hades', '', 4, 'Portal'], empty: [], broken: 'Hades' }),
   { pc: ['Hades', 'Portal'] },
 );
+
+// The per-game last-streamed times the details screen reads are the app's own
+// record; a game never streamed has no entry.
+config.get().recent = { pc: { Hades: 1234567 } };
+assert.deepStrictEqual(config.playedAt('pc'), { Hades: 1234567 });
+assert.deepStrictEqual(config.playedAt('missing'), {});
+
+// A backup holds what the user set up - the PCs, the presets, the per-game
+// choices, the pins and the recent games - and is refused when the file is not
+// one of Solstice's own.
+config.get().hosts = [
+  { id: 'pc-1', name: 'Living room', address: '192.168.1.20', mac: '3C:7C:3F:1A:2B:9D',
+    input: { gamepad: 'ds5', swapButtons: false, captureSystemKeys: 'always', absoluteMouse: false } },
+];
+config.get().hostId = 'pc-1';
+config.get().gamePresets = { 'pc-1': { Hades: 'handheld' } };
+config.get().gameInputs = { 'pc-1': { Hades: { gamepad: 'x360' } } };
+config.get().gameCommands = { 'pc-1': { Hades: 'Hades (Steam)' } };
+config.get().pins = { 'pc-1': ['Hades'] };
+config.get().recent = { 'pc-1': { Hades: 1234567 } };
+config.get().presetMode = 'docked';
+
+const backup = config.backupData();
+assert.strictEqual(backup.format, 'solstice-backup');
+assert.deepStrictEqual(backup.hosts.map((host) => host.name), ['Living room']);
+assert.deepStrictEqual(backup.gamePresets, { 'pc-1': { Hades: 'handheld' } });
+assert.deepStrictEqual(backup.gameCommands, { 'pc-1': { Hades: 'Hades (Steam)' } });
+assert.deepStrictEqual(backup.pins, { 'pc-1': ['Hades'] });
+assert.deepStrictEqual(backup.recent, { 'pc-1': { Hades: 1234567 } });
+assert.strictEqual(backup.presetMode, 'docked');
+assert.ok(typeof backup.exportedAt === 'string');
+
+// Loading replaces the current settings with the file's, through the same
+// normalisation the app uses on its own file.
+const restored = config.restoreBackup({
+  format: 'solstice-backup',
+  hosts: [{ id: 'pc-2', name: 'Desk', address: '10.0.0.9', input: { gamepad: 'bogus' } }],
+  hostId: 'pc-2',
+  presetMode: 'handheld',
+  presets: {
+    handheld: { resolution: '1280x720', fps: 90, bitrate: 20000, videoCodec: 'AV1', hdr: true },
+    custom: { resolution: '1600x900', fps: 45, bitrate: 18000, videoCodec: 'H.264', hdr: false },
+  },
+  recent: { 'pc-2': { Portal: 42 } },
+  gamePresets: { 'pc-2': { Portal: 'docked', Hades: 'custom' } },
+  gameInputs: { 'pc-2': { Portal: { gamepad: 'switch', absoluteMouse: true } } },
+  gameCommands: { 'pc-2': { Portal: '  Portal (Alt)  ', Gone: '   ' } },
+  pins: { 'pc-2': ['Portal'] },
+});
+assert.strictEqual(restored.ok, true);
+assert.deepStrictEqual(config.selectedHost().name, 'Desk');
+assert.deepStrictEqual(config.selectedHost().input, {
+  gamepad: 'auto', swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false,
+});
+assert.strictEqual(config.get().presetMode, 'handheld');
+assert.strictEqual(config.get().presets.handheld.resolution, '1280x720');
+assert.strictEqual(config.get().presets.handheld.fps, 90);
+assert.strictEqual(config.get().presets.custom.resolution, '1600x900');
+assert.strictEqual(config.get().presets.custom.videoCodec, 'H.264');
+assert.deepStrictEqual(config.gamePreset('pc-2', 'Portal'), 'docked');
+assert.deepStrictEqual(config.gamePreset('pc-2', 'Hades'), 'custom');
+assert.strictEqual(config.gameCommand('pc-2', 'Portal'), 'Portal (Alt)');
+assert.strictEqual(config.gameCommand('pc-2', 'Hades'), null);
+assert.deepStrictEqual(config.gameCommandsFor('pc-2'), { Portal: 'Portal (Alt)' });
+// The Custom preset can be the global mode too, and streams with its own flags.
+config.setPresets('custom', config.get().presets);
+assert.strictEqual(config.get().presetMode, 'custom');
+assert.deepStrictEqual(config.streamingPreset(), {
+  resolution: '1600x900', fps: 45, bitrate: 18000, videoCodec: 'H.264', hdr: false,
+});
+assert.deepStrictEqual(config.gameInput('pc-2', 'Portal').gamepad, 'switch');
+assert.deepStrictEqual(config.pinnedGames('pc-2'), ['Portal']);
+
+// A file that is not a Solstice backup leaves the settings alone and says so.
+const before = JSON.stringify(config.get());
+for (const bad of ['not json at all', '{}', JSON.stringify({ hosts: [] }), JSON.stringify({ format: 'other' }), null]) {
+  const refused = config.restoreBackup(bad);
+  assert.strictEqual(refused.ok, false, `refuses ${String(bad).slice(0, 20)}`);
+  assert.match(refused.message, /not a Solstice backup/);
+}
+assert.strictEqual(JSON.stringify(config.get()), before);
 
 console.log('app tests passed');

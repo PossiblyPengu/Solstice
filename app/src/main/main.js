@@ -9,8 +9,9 @@
 // setting to switch when both would be useful.
 
 const path = require('node:path');
+const fs = require('node:fs');
 const crypto = require('node:crypto');
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, globalShortcut, shell, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, globalShortcut, shell, clipboard, dialog } = require('electron');
 const config = require('./config');
 const diagnostics = require('./diagnostics');
 const engine = require('./engine');
@@ -18,6 +19,7 @@ const docked = require('./docked');
 const host = require('./host');
 const wake = require('./wake');
 const stats = require('./stats');
+const connection = require('./connection');
 const steam = require('./steam');
 const update = require('./update');
 
@@ -53,9 +55,11 @@ function state() {
     presets: stored.presets,
     games: selected ? config.playedGames(selected.id) : [],
     recent: selected ? config.recentGames(selected.id) : [],
+    playedAt: selected ? config.playedAt(selected.id) : {},
     pins: selected ? config.pinnedGames(selected.id) : [],
     gamePresets: selected ? config.gamePresetsFor(selected.id) : {},
     gameInputs: selected ? config.gameInputsFor(selected.id) : {},
+    gameCommands: selected ? config.gameCommandsFor(selected.id) : {},
     session: engine.session(),
     role: role(),
     hostStatus: host.isSupported() ? host.status() : null,
@@ -65,6 +69,7 @@ function state() {
     statsShortcut: STATS_SHORTCUT,
     statsShortcutReady,
     statsOnStart: stored.statsOnStart === true,
+    confirmQuit: stored.confirmQuit !== false,
     update: update.snapshot(),
   };
 }
@@ -652,6 +657,16 @@ ipcMain.handle('games:input', (_event, appName, input) => {
   return state();
 });
 
+// One game's own launch command override, or null to stream under the game's
+// own name again.
+ipcMain.handle('games:command', (_event, appName, command) => {
+  const selected = config.selectedHost();
+  if (selected && appName) {
+    config.setGameCommand(selected.id, appName, command ?? null);
+  }
+  return state();
+});
+
 // The same start path for a game picked in the library and for a Steam
 // shortcut that launched the app with the PC and game on its command line.
 function startStream(selected, appName) {
@@ -676,6 +691,7 @@ function startStream(selected, appName) {
     performanceOverlay: config.get().statsOnStart,
     input: config.streamingInput(selected.input, config.gameInput(selected.id, appName)),
     presetMode,
+    launchName: config.streamingCommand(appName, config.gameCommand(selected.id, appName)),
   });
   if (started.ok) {
     config.recordStreamed(selected.id, appName);
@@ -762,7 +778,8 @@ async function switchPreset(mode, note) {
   config.setPresets(mode, config.get().presets);
   const started = await engine.switchPreset(selected.address, session.app, config.streamingPreset(), mode);
   if (started.ok) {
-    send('session:notice', { text: note || `Streaming at the ${mode === 'docked' ? 'Docked' : 'Handheld'} preset.` });
+    const label = mode === 'docked' ? 'Docked' : mode === 'custom' ? 'Custom' : 'Handheld';
+    send('session:notice', { text: note || `Streaming at the ${label} preset.` });
   }
   return { ...started, state: state() };
 }
@@ -808,6 +825,13 @@ ipcMain.handle('stats:on-start', (_event, enabled) => {
   return state();
 });
 
+// Ask before ending a stream or quitting the game on the PC.
+ipcMain.handle('settings:confirm-quit', (_event, enabled) => {
+  config.get().confirmQuit = enabled !== false;
+  config.save();
+  return state();
+});
+
 // ---- Diagnostics --------------------------------------------------------
 
 // What the Diagnostics screen shows: the engine in use (its label, path and
@@ -832,6 +856,51 @@ ipcMain.handle('diagnostics:get', async () => {
 ipcMain.handle('diagnostics:copy', (_event, text) => {
   clipboard.writeText(String(text || ''));
   return { ok: true };
+});
+
+// ---- Backup and restore -------------------------------------------------
+
+// Save the app's settings to a JSON file the user picks, and read one back on
+// another Deck. A file is only applied once it is recognised as a Solstice
+// backup; anything else leaves the current settings untouched.
+ipcMain.handle('backup:save', async () => {
+  const chosen = await dialog.showSaveDialog(window || undefined, {
+    title: 'Save Solstice backup',
+    defaultPath: 'solstice-backup.json',
+    filters: [{ name: 'Solstice backup', extensions: ['json'] }],
+  });
+  if (chosen.canceled || !chosen.filePath) {
+    return { ok: false, canceled: true };
+  }
+  try {
+    fs.writeFileSync(chosen.filePath, JSON.stringify(config.backupData(), null, 2), 'utf8');
+    return { ok: true, path: chosen.filePath };
+  } catch (error) {
+    diagnostics.record('settings', `Could not save the backup: ${error.message}`);
+    return { ok: false, message: `The backup could not be saved: ${error.message}` };
+  }
+});
+
+ipcMain.handle('backup:load', async () => {
+  const chosen = await dialog.showOpenDialog(window || undefined, {
+    title: 'Load Solstice backup',
+    properties: ['openFile'],
+    filters: [{ name: 'Solstice backup', extensions: ['json'] }],
+  });
+  if (chosen.canceled || !chosen.filePaths?.length) {
+    return { ok: false, canceled: true };
+  }
+  try {
+    const raw = fs.readFileSync(chosen.filePaths[0], 'utf8');
+    const restored = config.restoreBackup(raw);
+    if (!restored.ok) {
+      return restored;
+    }
+    return { ok: true, state: state() };
+  } catch (error) {
+    diagnostics.record('settings', `Could not load the backup: ${error.message}`);
+    return { ok: false, message: `The backup could not be read: ${error.message}` };
+  }
 });
 
 // ---- App updates -------------------------------------------------------
@@ -1003,6 +1072,26 @@ ipcMain.handle('host:open-web-ui', () => {
 });
 
 ipcMain.handle('host:probe', async (_event, address) => engine.probe(address));
+
+// Test the saved PC: whether the host's control port answers and how long a
+// handshake takes, using the same probe and measurement the stats card falls
+// back to. Nothing is streamed and nothing is changed.
+ipcMain.handle('host:test', async () => {
+  const selected = config.selectedHost();
+  if (!selected) {
+    return {
+      ok: false,
+      online: false,
+      ms: null,
+      message: 'Add your PC first.',
+    };
+  }
+  return connection.checkConnection({
+    address: selected.address,
+    probe: engine.probe,
+    rtt: stats.measureRtt,
+  });
+});
 
 // ---- Waking the PC -----------------------------------------------------
 

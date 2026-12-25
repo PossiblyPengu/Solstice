@@ -462,6 +462,11 @@ function listApps(address) {
   });
 }
 
+function launchNameFor(appName, options) {
+  const own = options && typeof options.launchName === 'string' ? options.launchName.trim() : '';
+  return own || appName;
+}
+
 function streamArgs(address, appName, preset, options = {}) {
   const args = [];
   // The engine's own performance overlay flag. Passing it to the engine is
@@ -470,7 +475,9 @@ function streamArgs(address, appName, preset, options = {}) {
   if (options.performanceOverlay) {
     args.push('--performance-overlay');
   }
-  args.push('stream', '--quit-after', address, appName);
+  // A game can keep its own launch command, sent in place of the name the
+  // PC's app list gives it.
+  args.push('stream', '--quit-after', address, launchNameFor(appName, options));
   if (preset) {
     args.push(
       '--resolution', preset.resolution,
@@ -548,6 +555,7 @@ function start(address, appName, preset, options = {}) {
     child,
     startedAt: Date.now(),
     app: appName,
+    launchName: launchNameFor(appName, options),
     address,
     preset: preset || null,
     presetMode: options.presetMode || 'auto',
@@ -778,6 +786,7 @@ function switchPreset(address, appName, preset, presetMode) {
       performanceOverlay: previous.performanceOverlay,
       input: previous.input,
       presetMode: presetMode || previous.presetMode,
+      launchName: previous.launchName,
     };
     let settled = false;
     const finish = (result) => {

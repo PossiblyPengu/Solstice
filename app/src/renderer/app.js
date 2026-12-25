@@ -27,6 +27,23 @@ const view = {
   // The game whose own controller and input choices are being edited: the
   // game's name and the values chosen for it.
   gameInput: null,
+  // The game whose launch command override is being edited: the game's name
+  // and what is typed for it.
+  gameCommand: null,
+  // What is typed in the library's search field. The grid shows only games
+  // whose names match; Pinned and Recently played rows stay as they are.
+  search: '',
+  // The last connection test's answer: the address it ran against, whether
+  // the host port answered and the handshake time.
+  connectionTest: null,
+  // The game whose full details screen is open.
+  detailsApp: null,
+  // The PC list under the PC chip in the top bar, and what each saved PC
+  // answered the last time the list was opened.
+  pcMenu: false,
+  pcStatuses: {},
+  // The session action waiting for confirmation: "stop" or "quit-game".
+  confirmSession: null,
 };
 
 const root = document.getElementById('app');
@@ -39,9 +56,11 @@ function escapeHtml(value) {
 
 // A game's own stream quality choice, when it has one: null follows the
 // global preset and the dock, like the games that never chose.
+const PRESET_MODES = ['handheld', 'docked', 'custom'];
+
 function ownGamePreset(appName) {
   const own = view.data.gamePresets?.[appName];
-  return own === 'handheld' || own === 'docked' ? own : null;
+  return PRESET_MODES.includes(own) ? own : null;
 }
 
 // The preset a game will stream with: its own choice when it has one,
@@ -57,7 +76,7 @@ function presetLabel(appName) {
     return 'Automatic';
   }
   const preset = presets[mode];
-  return `${mode === 'handheld' ? 'Handheld' : 'Docked'} ${preset.resolution}`;
+  return `${presetModeName(mode)} ${preset.resolution}`;
 }
 
 function isPinned(appName) {
@@ -71,6 +90,13 @@ function ownGameInput(appName) {
   return own && typeof own === 'object' ? own : null;
 }
 
+// A game's own launch command override, when it has one: null means the app
+// sends the game's own name to the streaming engine.
+function ownGameCommand(appName) {
+  const command = view.data.gameCommands?.[appName];
+  return typeof command === 'string' && command.trim() ? command.trim() : null;
+}
+
 function sessionActive() {
   return Boolean(view.data.session);
 }
@@ -79,9 +105,13 @@ function topBar() {
   const host = view.data.host;
   const dot = view.online === null ? '' : view.online ? 'online' : 'offline';
   const hostChip = host
-    ? `<button class="chip" data-action="probe" title="Check whether your PC answers">
-         <span class="dot ${dot}"></span>${escapeHtml(host.name)}
-       </button>`
+    ? `<div class="chipwrap">
+         <button class="chip ${view.pcMenu ? 'open' : ''}" data-action="pc-menu"
+           title="Switch PC or check whether it answers" aria-expanded="${view.pcMenu ? 'true' : 'false'}">
+           <span class="dot ${dot}"></span>${escapeHtml(host.name)}<span class="caret">▾</span>
+         </button>
+         ${pcMenu()}
+       </div>`
     : '';
   const hostStatus = view.data.hostStatus;
   const roleChip = hostStatus
@@ -107,6 +137,33 @@ function topBar() {
     </header>`;
 }
 
+// The small list under the PC chip: every saved PC, with its status dot, so
+// another one can be made current without going into Settings.
+function pcMenu() {
+  if (!view.pcMenu) {
+    return '';
+  }
+  const hosts = Array.isArray(view.data.hosts) ? view.data.hosts : [];
+  const current = view.data.host;
+  const rows = hosts.map((entry) => {
+    const isCurrent = entry.id === current?.id;
+    const status = isCurrent && view.online !== null ? view.online : view.pcStatuses[entry.id];
+    const dotClass = status === null || status === undefined ? '' : status ? 'online' : 'offline';
+    return `
+      <button class="pcmenuitem ${isCurrent ? 'current' : ''}" data-action="pc-select" data-id="${escapeHtml(entry.id)}"
+        role="menuitem">
+        <span class="dot ${dotClass}"></span>
+        <span class="pcmenuname">${escapeHtml(entry.name)}</span>
+        <span class="pcmenuaddr">${escapeHtml(entry.address)}</span>
+        ${isCurrent ? '<span class="pcmenucheck">Current</span>' : ''}
+      </button>`;
+  }).join('');
+  return `
+    <div class="pcmenu" role="menu" aria-label="Saved PCs">
+      ${rows || '<p class="hint">No PC saved yet.</p>'}
+    </div>`;
+}
+
 // The state of the saved PC, as the library needs it: whether it answers, and
 // the two things that can be done about it.
 function pcState() {
@@ -124,11 +181,22 @@ function pcState() {
           ? host.name + ' answers.'
           : host.name + ' is not answering.'}</span>
       <span class="spacer"></span>
+      <button data-action="test-connection" ${view.busy ? 'disabled' : ''}>Test connection</button>
       <button data-action="probe" ${view.busy ? 'disabled' : ''}>Refresh</button>
       ${host.mac && !online
         ? `<button class="primary" data-action="wake" ${view.busy ? 'disabled' : ''}>${view.busy ? 'Waking…' : 'Wake PC'}</button>`
         : ''}
-    </div>`;
+    </div>
+    ${connectionResult()}`;
+}
+
+// The last connection test's answer, shown under the action that ran it.
+function connectionResult() {
+  const test = view.connectionTest;
+  if (!test || view.data.host?.address !== test.address) {
+    return '';
+  }
+  return `<p class="testresult ${test.online ? 'ok' : 'error'}">${escapeHtml(test.message)}</p>`;
 }
 
 function messageBar() {
@@ -167,7 +235,12 @@ function library() {
       </div>`;
   }
 
-  const tiles = games.map((name, index) => {
+  const query = view.search.trim().toLowerCase();
+  const visible = games
+    .map((name, index) => ({ name, index }))
+    .filter(({ name }) => !query || name.toLowerCase().includes(query));
+
+  const tiles = visible.map(({ name, index }) => {
     const own = ownGamePreset(name);
     const presetName = presetModeName(own || 'auto');
     const presetTitle = own
@@ -190,6 +263,8 @@ function library() {
       <button class="tileinput ${ownInput ? 'set' : ''}" data-action="edit-game-input" data-app="${escapeHtml(name)}"
         data-index="${index}" title="${escapeHtml(inputTitle)}">Input</button>
       <button class="tileadd" data-action="add-steam" data-app="${escapeHtml(name)}" ${view.busy ? 'disabled' : ''}>Add to Steam</button>
+      <button class="tiledetails" data-action="details" data-app="${escapeHtml(name)}"
+        title="Everything about ${escapeHtml(name)}">Details</button>
     </div>`;
   }).join('');
 
@@ -217,6 +292,13 @@ function library() {
        </div>`
     : '';
 
+  const searchRow = `
+    <div class="searchrow">
+      <input class="search" data-field="search" type="text" placeholder="Search games"
+        value="${escapeHtml(view.search)}" aria-label="Search games" />
+      <button data-action="clear-search" ${view.search ? '' : 'disabled'}>Clear</button>
+    </div>`;
+
   return `
     ${pcState()}
     ${pinnedRow}
@@ -225,11 +307,26 @@ function library() {
       Games on ${escapeHtml(host.name)}
       <button data-action="refresh" ${view.busy ? 'disabled' : ''}>${view.busy ? 'Refreshing…' : 'Refresh'}</button>
     </div>
-    <div class="grid">${tiles}</div>`;
+    ${searchRow}
+    ${visible.length
+      ? `<div class="grid">${tiles}</div>`
+      : `<p class="searchempty">No game matches "${escapeHtml(view.search.trim())}".</p>`}`;
 }
 
 function presetModeName(mode) {
-  return mode === 'docked' ? 'Docked' : mode === 'handheld' ? 'Handheld' : 'Automatic';
+  return mode === 'docked' ? 'Docked' : mode === 'custom' ? 'Custom' : mode === 'handheld' ? 'Handheld' : 'Automatic';
+}
+
+// The preset a game's own choice steps to next: Automatic, Handheld, Docked,
+// Custom, then back to Automatic.
+function nextGamePreset(current) {
+  if (current === 'handheld') {
+    return 'docked';
+  }
+  if (current === 'docked') {
+    return 'custom';
+  }
+  return current === 'custom' ? 'auto' : 'handheld';
 }
 
 function streamBar() {
@@ -335,19 +432,66 @@ function hostScreen() {
         </div>`).join('')}</div>`
     : '<p class="hint">The host offers no games yet. Add them in the Web UI; they appear here and in the Deck\'s library.</p>';
 
+  // The overview page: a header with the engine's identity, the hero that says
+  // what the PC is doing right now with its four facts, then the sections
+  // where each fact can be acted on.
+  const state = status.streaming ? 'busy' : status.running ? 'on' : 'off';
+  const headline = status.streaming ? 'Streaming now' : status.running ? 'Waiting for a Deck' : 'Host stopped';
+  const subline = status.streaming
+    ? 'A Deck is playing from this PC right now.'
+    : status.running
+      ? 'The host engine is running; any Deck on this network can find and pair with this PC.'
+      : 'Start the host so a Deck on the network can find this PC.';
+  const webUiCard = status.webUi
+    ? { value: 'Ready', small: status.webUi.url }
+    : { value: 'Not set up', small: 'Create the account first' };
+
   return `
-    <div class="hoststate ${status.streaming ? 'busy' : status.running ? 'on' : 'off'}">
-      <div class="big">${status.streaming ? 'Streaming now' : status.running ? 'Waiting for a Deck' : 'Host stopped'}</div>
-      <div class="small">${status.running
-        ? 'The host engine is running and the PC can be reached.'
-        : 'Start the host so a Deck can find this PC.'}</div>
-      <div class="actions">
+    <div class="hosthead">
+      <div class="hosttitle">
+        <span class="hostmark"></span>
+        <div>
+          <div class="hosttitle-big">This PC is a host</div>
+          <div class="hosttitle-small">Engine ${escapeHtml(status.version || 'installed')}${status.webUi?.address
+            ? ` · this PC is ${escapeHtml(status.webUi.address)}`
+            : ''}</div>
+        </div>
+      </div>
+      <div class="hosthead-actions">
         <button class="primary" data-action="${status.running ? 'host-stop' : 'host-start'}">
           ${status.running ? 'Stop host' : 'Start host'}
         </button>
         <button data-action="host-web-ui">Web UI</button>
         ${status.firewall ? '' : '<button data-action="host-firewall">Allow through firewall</button>'}
         ${status.updateAvailable ? '<button data-action="host-install">Update engine</button>' : ''}
+      </div>
+    </div>
+
+    <div class="hoststate ${state}">
+      <div class="big">${headline}</div>
+      <div class="small">${subline}</div>
+      <div class="overviewgrid">
+        <div class="overviewcard">
+          <div class="overviewlabel">Stream</div>
+          <div class="overviewvalue">${status.streaming ? 'Running' : 'Idle'}</div>
+        </div>
+        <div class="overviewcard">
+          <div class="overviewlabel">Devices</div>
+          <div class="overviewvalue">${status.clients.length}</div>
+          <div class="overviewsmall">${status.clients.length === 1 ? 'paired' : 'paired'}${status.trusted.length
+            ? ` · ${status.trusted.length} trusted`
+            : ''}</div>
+        </div>
+        <div class="overviewcard">
+          <div class="overviewlabel">Games</div>
+          <div class="overviewvalue">${status.apps.length}</div>
+          <div class="overviewsmall">on offer</div>
+        </div>
+        <div class="overviewcard">
+          <div class="overviewlabel">Web UI</div>
+          <div class="overviewvalue">${webUiCard.value}</div>
+          <div class="overviewsmall">${escapeHtml(webUiCard.small)}</div>
+        </div>
       </div>
     </div>
 
@@ -536,12 +680,13 @@ function presetsSection() {
     <div class="presets">
       ${card('handheld', 'Handheld', '1280x800 at 60 FPS, sized for the Deck screen.')}
       ${card('docked', 'Docked', 'A higher resolution for a TV, with more room for the bitrate.')}
+      ${card('custom', 'Custom', 'Your own resolution, frame rate, bitrate, codec and HDR.')}
     </div>
     <div class="actions">
       <button data-action="use-preset" data-mode="auto" ${presetMode === 'auto' ? 'disabled' : ''}>
         ${presetMode === 'auto' ? 'Automatic in use' : 'Use automatic'}
       </button>
-      <span class="hint">Automatic passes nothing to the engine, so its own saved stream settings apply (${presets.handheld.resolution} handheld, ${presets.docked.resolution} docked are kept for the other two).</span>
+      <span class="hint">Automatic passes nothing to the engine, so its own saved stream settings apply (${presets.handheld.resolution} handheld, ${presets.docked.resolution} docked and ${presets.custom.resolution} custom are kept for the other presets).</span>
     </div>`;
 }
 
@@ -555,7 +700,8 @@ function settings() {
       </div>
       <span class="spacer"></span>
       ${entry.id === host?.id
-        ? `<button data-action="pair">Pair</button>`
+        ? `<button data-action="test-connection" ${view.busy ? 'disabled' : ''}>Test connection</button>
+           <button data-action="pair">Pair</button>`
         : `<button data-action="select-host" data-id="${entry.id}">Use</button>`}
       <button data-action="edit-host" data-id="${entry.id}">Edit</button>
       <button class="danger" data-action="remove-host" data-id="${entry.id}">Remove</button>
@@ -564,6 +710,7 @@ function settings() {
   return `
     <div class="section-title">Your PCs</div>
     ${rows || '<p class="hint">No PC added yet.</p>'}
+    ${connectionResult()}
     <div class="actions roomy">
       <button class="primary" data-action="add-host">Add PC</button>
     </div>
@@ -578,6 +725,13 @@ function settings() {
     <p class="hint">With this on, each stream starts with the engine's --performance-overlay flag and the stats card opens over it. The card can also be opened at any time from the session overlay (${escapeHtml(view.data.overlayShortcut || 'Ctrl+Shift+S')} opens the session overlay)${view.data.statsShortcut
       ? ` or with ${escapeHtml(view.data.statsShortcut)} while a stream runs${view.data.statsShortcutReady ? '' : ' (this system did not accept the stats hotkey; use the session overlay instead)'}`
       : ''}.</p>
+    <div class="section-title">Session</div>
+    <div class="actions roomy">
+      <button data-action="confirm-quit">${view.data.confirmQuit !== false
+        ? 'Confirm before ending or quitting: On'
+        : 'Confirm before ending or quitting: Off'}</button>
+    </div>
+    <p class="hint">When on, ending a stream or quitting the game on the PC asks first, because the game may not have saved.</p>
     <div class="section-title">Streaming engine</div>
     <p class="hint">${engine.available
       ? `Using ${escapeHtml(engine.label)}. The app starts sessions itself; the engine's own window is only needed to pair a new PC.`
@@ -590,6 +744,12 @@ function settings() {
     ${view.data.hostStatus
       ? `<div class="actions"><button data-action="role">This PC should host instead</button></div>`
       : ''}
+    <div class="section-title">Backup</div>
+    <p class="hint">Save your PCs, quality presets, each game's preset and input choices, pins and recently played games to a file, and load it on another Deck.</p>
+    <div class="actions roomy">
+      <button data-action="backup-save" ${view.busy ? 'disabled' : ''}>Save backup</button>
+      <button data-action="backup-load" ${view.busy ? 'disabled' : ''}>Load backup</button>
+    </div>
     <div class="section-title">Diagnostics</div>
     <p class="hint">The engine in use, whether your PC answers and the last errors kept, in one place.</p>
     <div class="actions roomy">
@@ -751,6 +911,133 @@ function diagnosticsScreen() {
   return `${header}${engineCard}${pcCard}${logCard}`;
 }
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December'];
+
+// When a game was last streamed from this app, in words: the app's own record,
+// so it needs nothing from the PC.
+function playedLabel(at) {
+  if (typeof at !== 'number' || !(at > 0)) {
+    return 'Never streamed from this app';
+  }
+  const then = new Date(at);
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, '0');
+  const time = `${pad(then.getHours())}:${pad(then.getMinutes())}`;
+  if (then.toDateString() === now.toDateString()) {
+    return `Today at ${time}`;
+  }
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (then.toDateString() === yesterday.toDateString()) {
+    return `Yesterday at ${time}`;
+  }
+  return `${then.getDate()} ${MONTHS[then.getMonth()]} ${then.getFullYear()}`;
+}
+
+function gamepadLabel(value) {
+  const found = GAMEPAD_OPTIONS.find(([option]) => option === value);
+  return found ? found[1] : 'Automatic';
+}
+
+// One game's full details: everything about it in one place, with the actions
+// that used to be spread over its tile. Back returns to the library.
+function gameDetailsScreen() {
+  const app = view.detailsApp;
+  const host = view.data.host;
+  if (!app || !host || !view.data.games.includes(app)) {
+    return library();
+  }
+
+  const own = ownGamePreset(app);
+  const quality = own
+    ? `${presetModeName(own)} at ${view.data.presets[own].resolution}`
+    : `Automatic, following the global preset (${presetLabel(app)})`;
+  const ownInput = ownGameInput(app);
+  const input = ownInput || host.input || {};
+  const inputSource = ownInput
+    ? `This game's own choices, saved for ${host.name}.`
+    : `Following ${host.name}'s Input settings.`;
+  const ownCommand = ownGameCommand(app);
+  const commandSource = ownCommand
+    ? `Sent to the streaming engine instead of the game's name, saved for ${host.name}.`
+    : `Sent to the streaming engine as the game's name on ${host.name}.`;
+  const pinned = isPinned(app);
+  const played = playedLabel(view.data.playedAt?.[app]);
+
+  return `
+    <div class="diaghead">
+      <div class="diagtitle">
+        <button data-action="library">← Library</button>
+        <h2>${escapeHtml(app)}</h2>
+      </div>
+    </div>
+
+    <div class="detailcols">
+      <div class="detailart">
+        <div class="detailart-inner">
+          <div class="detailart-name">${escapeHtml(app)}</div>
+          <div class="detailart-host">from ${escapeHtml(host.name)}</div>
+        </div>
+      </div>
+
+      <div class="detailcards">
+        <div class="diagcard">
+          <div class="diaglabel">Stream quality</div>
+          <div class="diagname">${escapeHtml(quality)}</div>
+          <div class="diaghint">${own
+            ? `Saved for ${escapeHtml(app)} on ${escapeHtml(host.name)}.`
+            : 'This game follows the global preset; choose Handheld, Docked or Custom to pin it here.'} <span class="detailquiet">Edit steps through Handheld, Docked, Custom and Automatic.</span></div>
+          <div class="actions detailactions">
+            <button data-action="details-preset" data-app="${escapeHtml(app)}">Edit</button>
+            <button data-action="details-preset-reset" data-app="${escapeHtml(app)}" ${own ? '' : 'disabled'}>Reset</button>
+          </div>
+        </div>
+
+        <div class="diagcard">
+          <div class="diaglabel">Input</div>
+          <div class="detailrows">
+            <div class="detailrow"><span>Gamepad</span><span>${escapeHtml(gamepadLabel(input.gamepad))}</span></div>
+            <div class="detailrow"><span>Swap A/B and X/Y</span><span>${input.swapButtons ? 'On' : 'Off'}</span></div>
+            <div class="detailrow"><span>Capture system keys</span><span>${escapeHtml(input.captureSystemKeys === 'always'
+              ? 'Always'
+              : input.captureSystemKeys === 'never' ? 'Never' : 'Fullscreen')}</span></div>
+            <div class="detailrow"><span>Absolute mouse</span><span>${input.absoluteMouse ? 'On' : 'Off'}</span></div>
+          </div>
+          <div class="diaghint">${escapeHtml(inputSource)}</div>
+          <div class="actions detailactions">
+            <button data-action="edit-game-input" data-app="${escapeHtml(app)}">Edit</button>
+            <button data-action="clear-game-input" data-app="${escapeHtml(app)}" ${ownInput ? '' : 'disabled'}>Reset</button>
+          </div>
+        </div>
+
+        <div class="diagcard">
+          <div class="diaglabel">Launch command</div>
+          <div class="diagname">${ownCommand ? 'Own launch command' : 'Uses the game\'s name'}</div>
+          <div class="diagmono">${escapeHtml(ownCommand || app)}</div>
+          <div class="diaghint">${escapeHtml(commandSource)}</div>
+          <div class="actions detailactions">
+            <button data-action="edit-game-command" data-app="${escapeHtml(app)}">Edit</button>
+            <button data-action="clear-game-command" data-app="${escapeHtml(app)}" ${ownCommand ? '' : 'disabled'}>Reset</button>
+          </div>
+        </div>
+
+        <div class="diagcard">
+          <div class="diaglabel">Last played</div>
+          <div class="diagname">${escapeHtml(played)}</div>
+          <div class="diaghint">${pinned
+            ? 'Pinned: this game sits in the Pinned row above Recently played.'
+            : 'Not pinned. Pin it to reach it from the top of the library.'}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="detailfoot">
+      <button class="primary detailstream" data-action="details-stream" data-app="${escapeHtml(app)}">Stream ${escapeHtml(app)}</button>
+      <button data-action="pin" data-app="${escapeHtml(app)}" ${view.busy ? 'disabled' : ''}>${pinned ? 'Unpin' : 'Pin'}</button>
+      <button data-action="add-steam" data-app="${escapeHtml(app)}" ${view.busy ? 'disabled' : ''}>Add to Steam</button>
+    </div>`;
+}
+
 function pairingDialog() {
   if (!view.pairing) {
     return '';
@@ -803,9 +1090,60 @@ function gameInputDialog() {
     </div>`;
 }
 
+// One game's own launch command override: what the app sends to the streaming
+// engine in place of the game's name. Leaving it empty, or using Reset, puts
+// the game's own name back.
+function gameCommandDialog() {
+  const app = view.gameCommand?.app;
+  if (!app) {
+    return '';
+  }
+  const host = view.data.host;
+  const own = ownGameCommand(app);
+  return `
+    <div class="scrim" data-action="close-game-command">
+      <div class="dialog" role="dialog" aria-modal="true">
+        <h2>Launch command for ${escapeHtml(app)}</h2>
+        <p class="hint">What the app sends to the streaming engine when starting ${escapeHtml(app)} on ${escapeHtml(host?.name || 'your PC')}. Use the name your PC's app list has for this game; leave it empty to stream under ${escapeHtml(app)}. Saved for this game and PC.</p>
+        <div class="field">
+          <label for="game-command">Launch command</label>
+          <input id="game-command" data-field="game-command" value="${escapeHtml(view.gameCommand.value || '')}"
+            placeholder="${escapeHtml(app)}" />
+        </div>
+        <div class="actions">
+          ${own ? `<button data-action="clear-game-command" data-app="${escapeHtml(app)}">Use game's name</button>` : ''}
+          <button data-action="close-game-command">Cancel</button>
+          <button class="primary" data-action="save-game-command">Save</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+// A short confirmation before ending the stream or quitting the game on the
+// PC, since the game may not have saved. It can be turned off in Settings.
+function confirmSessionDialog() {
+  const end = view.confirmSession === 'stop';
+  return `
+    <div class="scrim" data-action="cancel-session-action">
+      <div class="dialog" role="dialog" aria-modal="true">
+        <h2>${end ? 'End the stream?' : 'Quit the game on the PC?'}</h2>
+        <p class="hint">${end
+          ? 'End the stream and go back to the library? The game on the PC may not have saved.'
+          : 'Close the running game on the PC? The game may not have saved, and unsaved progress will be lost.'}</p>
+        <div class="actions">
+          <button data-action="cancel-session-action">Cancel</button>
+          <button class="primary" data-action="confirm-session-action">${end ? 'End stream' : 'Quit game'}</button>
+        </div>
+      </div>
+    </div>`;
+}
+
 function dialog() {
   if (view.pairing) {
     return pairingDialog();
+  }
+  if (view.confirmSession) {
+    return confirmSessionDialog();
   }
   if (view.wakeOffer) {
     const host = view.data.host;
@@ -823,6 +1161,9 @@ function dialog() {
   }
   if (view.gameInput) {
     return gameInputDialog();
+  }
+  if (view.gameCommand) {
+    return gameCommandDialog();
   }
   if (!view.editing) {
     return '';
@@ -860,6 +1201,9 @@ function body() {
   }
   if (view.screen === 'diagnostics') {
     return diagnosticsScreen();
+  }
+  if (view.screen === 'details') {
+    return gameDetailsScreen();
   }
   return view.screen === 'library' ? library() : settings();
 }
@@ -955,6 +1299,7 @@ async function load() {
         // library as it is now rather than a stale "streaming" bar.
         view.data = await window.solstice.getState();
         view.busy = false;
+        view.confirmSession = null;
         say(null);
       } else {
         render();
@@ -1005,8 +1350,87 @@ function say(text, kind = 'info') {
   render();
 }
 
+// The two session actions that need no element or further question: the stream
+// bar and the confirmation dialog both end up here once the user agrees.
+async function runSessionAction(action) {
+  if (action === 'stop') {
+    view.data = await window.solstice.stopStream();
+    say('Stream ended.');
+    return;
+  }
+  if (action === 'quit-game') {
+    view.busy = true;
+    render();
+    const result = await window.solstice.quitGame();
+    view.busy = false;
+    if (result.state) {
+      view.data = result.state;
+    }
+    say(result.ok ? 'The game was closed on the PC.' : result.message, result.ok ? 'ok' : 'error');
+  }
+}
+
 async function act(action, element) {
   switch (action) {
+    case 'test-connection': {
+      view.busy = true;
+      render();
+      const tested = await window.solstice.testConnection();
+      view.busy = false;
+      view.connectionTest = tested;
+      if (tested.online === true) {
+        view.online = true;
+      } else if (tested.online === false && tested.address) {
+        view.online = false;
+      }
+      render();
+      return;
+    }
+
+    // The PC chip opens and closes the list of saved PCs; opening it checks
+    // every PC so each row shows whether it answers.
+    case 'pc-menu': {
+      view.pcMenu = !view.pcMenu;
+      render();
+      if (!view.pcMenu) {
+        return;
+      }
+      const hosts = Array.isArray(view.data.hosts) ? view.data.hosts : [];
+      const statuses = await Promise.all(hosts.map((entry) => window.solstice.probe(entry.address)));
+      if (!view.pcMenu) {
+        return;
+      }
+      view.pcStatuses = {};
+      hosts.forEach((entry, index) => {
+        view.pcStatuses[entry.id] = statuses[index] === true;
+      });
+      if (view.data.host) {
+        view.online = view.pcStatuses[view.data.host.id] ?? view.online;
+      }
+      render();
+      return;
+    }
+
+    // Choosing a PC makes it current, switches the library to it and checks
+    // whether it answers.
+    case 'pc-select': {
+      const id = element.dataset.id;
+      if (!id) {
+        return;
+      }
+      view.pcMenu = false;
+      view.data = await window.solstice.selectHost(id);
+      view.selected = null;
+      view.online = null;
+      view.connectionTest = null;
+      view.search = '';
+      view.detailsApp = null;
+      view.screen = 'library';
+      say(null);
+      await checkOnline();
+      return;
+    }
+
     case 'probe':
       view.busy = true;
       render();
@@ -1038,6 +1462,58 @@ async function act(action, element) {
       view.message = null;
       render();
       return;
+
+    // Everything about one game, on a screen of its own.
+    case 'details': {
+      const app = element.dataset.app;
+      if (!app) {
+        return;
+      }
+      view.detailsApp = app;
+      view.screen = 'details';
+      view.message = null;
+      render();
+      return;
+    }
+
+    // The details screen's Edit button steps the game's stream quality choice
+    // the same way the tile's preset button does: Automatic, Handheld, Docked,
+    // Custom.
+    case 'details-preset': {
+      const app = view.detailsApp || element.dataset.app;
+      if (!app) {
+        return;
+      }
+      const current = ownGamePreset(app);
+      const next = nextGamePreset(current);
+      view.data = await window.solstice.setGamePreset(app, next);
+      say(next === 'auto'
+        ? `${app} now follows the global stream quality.`
+        : `${app} will stream at ${presetLabel(app)}.`, 'ok');
+      return;
+    }
+
+    case 'details-preset-reset': {
+      const app = view.detailsApp || element.dataset.app;
+      if (!app) {
+        return;
+      }
+      view.data = await window.solstice.setGamePreset(app, 'auto');
+      say(`${app} now follows the global stream quality.`, 'ok');
+      return;
+    }
+
+    // Stream from the details screen: the same path as the library's Stream
+    // button, with this game selected.
+    case 'details-stream': {
+      const app = element.dataset.app || view.detailsApp;
+      if (!app) {
+        return;
+      }
+      view.selected = app;
+      await act('stream', element);
+      return;
+    }
 
     case 'diagnostics': {
       view.screen = 'diagnostics';
@@ -1122,16 +1598,68 @@ async function act(action, element) {
       view.editing = null;
       view.data = saved.state;
       view.online = null;
+      view.connectionTest = null;
       view.selected = null;
       say(null);
       await checkOnline();
       return;
     }
 
+    case 'backup-save': {
+      view.busy = true;
+      render();
+      const saved = await window.solstice.saveBackup();
+      view.busy = false;
+      if (saved.canceled) {
+        render();
+        return;
+      }
+      say(saved.ok ? `Backup saved to ${saved.path}.` : saved.message, saved.ok ? 'ok' : 'error');
+      return;
+    }
+
+    case 'backup-load': {
+      view.busy = true;
+      render();
+      const loaded = await window.solstice.loadBackup();
+      view.busy = false;
+      if (loaded.canceled) {
+        render();
+        return;
+      }
+      if (!loaded.ok) {
+        say(loaded.message, 'error');
+        return;
+      }
+      if (loaded.state) {
+        view.data = loaded.state;
+      }
+      view.selected = null;
+      view.online = null;
+      view.connectionTest = null;
+      view.search = '';
+      view.detailsApp = null;
+      view.screen = 'settings';
+      say('Backup loaded. Your PCs, presets, game choices, pins and recent games are restored.', 'ok');
+      await checkOnline();
+      return;
+    }
+
+    case 'clear-search':
+      view.search = '';
+      render();
+      document.querySelector('[data-field="search"]')?.focus();
+      return;
+
     case 'select-host':
       view.data = await window.solstice.selectHost(element.dataset.id);
       view.selected = null;
       view.online = null;
+      view.connectionTest = null;
+      view.search = '';
+      view.detailsApp = null;
+      view.pcMenu = false;
+      view.screen = 'library';
       await checkOnline();
       return;
 
@@ -1139,6 +1667,11 @@ async function act(action, element) {
       view.data = await window.solstice.removeHost(element.dataset.id);
       view.selected = null;
       view.online = null;
+      view.connectionTest = null;
+      view.search = '';
+      view.detailsApp = null;
+      view.pcMenu = false;
+      view.screen = 'library';
       render();
       return;
 
@@ -1189,14 +1722,15 @@ async function act(action, element) {
     }
 
     // Each tile's preset button cycles that game's own stream quality
-    // choice: Automatic (follows the global preset and dock), Handheld, Docked.
+    // choice: Automatic (follows the global preset and dock), Handheld, Docked,
+    // Custom.
     case 'game-preset': {
       const app = element.dataset.app;
       if (!app) {
         return;
       }
       const current = ownGamePreset(app);
-      const next = current === 'handheld' ? 'docked' : current === 'docked' ? 'auto' : 'handheld';
+      const next = nextGamePreset(current);
       view.data = await window.solstice.setGamePreset(app, next);
       say(next === 'auto'
         ? `${app} now follows the global stream quality.`
@@ -1253,6 +1787,48 @@ async function act(action, element) {
       view.data = await window.solstice.setGameInput(app, null);
       view.gameInput = null;
       say(`${app} now follows the PC's input settings.`, 'ok');
+      return;
+    }
+
+    // A game's own launch command override, chosen from its Details screen.
+    case 'edit-game-command': {
+      const app = element.dataset.app || view.detailsApp;
+      if (!app) {
+        return;
+      }
+      view.gameCommand = { app, value: ownGameCommand(app) || app };
+      render();
+      document.getElementById('game-command')?.focus();
+      return;
+    }
+
+    case 'close-game-command':
+      view.gameCommand = null;
+      render();
+      return;
+
+    case 'save-game-command': {
+      const editing = view.gameCommand;
+      if (!editing) {
+        return;
+      }
+      view.data = await window.solstice.setGameCommand(editing.app, editing.value);
+      view.gameCommand = null;
+      const command = ownGameCommand(editing.app);
+      say(command
+        ? `${editing.app} will launch with "${command}".`
+        : `${editing.app} now streams under its own name.`, 'ok');
+      return;
+    }
+
+    case 'clear-game-command': {
+      const app = view.gameCommand?.app || element.dataset.app;
+      if (!app) {
+        return;
+      }
+      view.data = await window.solstice.setGameCommand(app, null);
+      view.gameCommand = null;
+      say(`${app} now streams under its own name.`, 'ok');
       return;
     }
 
@@ -1554,23 +2130,36 @@ async function act(action, element) {
     }
 
     case 'stop':
-      view.data = await window.solstice.stopStream();
-      say('Stream ended.');
+    case 'quit-game': {
+      if (view.data.confirmQuit !== false) {
+        view.confirmSession = action;
+        render();
+        return;
+      }
+      await runSessionAction(action);
+      return;
+    }
+
+    case 'confirm-session-action': {
+      const action = view.confirmSession;
+      view.confirmSession = null;
+      if (action) {
+        await runSessionAction(action);
+      }
+      return;
+    }
+
+    case 'cancel-session-action':
+      view.confirmSession = null;
+      render();
+      return;
+
+    case 'confirm-quit':
+      view.data = await window.solstice.setConfirmQuit(view.data.confirmQuit === false);
+      render();
       return;
 
     // ---- controlling a running session ----
-
-    case 'quit-game': {
-      view.busy = true;
-      render();
-      const result = await window.solstice.quitGame();
-      view.busy = false;
-      if (result.state) {
-        view.data = result.state;
-      }
-      say(result.ok ? 'The game was closed on the PC.' : result.message, result.ok ? 'ok' : 'error');
-      return;
-    }
 
     case 'session-preset': {
       const mode = element.dataset.mode;
@@ -1638,10 +2227,30 @@ function onInput(event) {
   if (!field) {
     return;
   }
+  if (field === 'search') {
+    if (view.search === event.target.value) {
+      return;
+    }
+    const caret = event.target.selectionStart;
+    view.search = event.target.value;
+    render();
+    const input = document.querySelector('[data-field="search"]');
+    if (input) {
+      input.focus();
+      input.setSelectionRange(caret, caret);
+    }
+    return;
+  }
   if (field === 'host-name' || field === 'host-address' || field === 'host-mac') {
     if (view.editing) {
       const key = field === 'host-name' ? 'name' : field === 'host-address' ? 'address' : 'mac';
       view.editing[key] = event.target.value;
+    }
+    return;
+  }
+  if (field === 'game-command') {
+    if (view.gameCommand) {
+      view.gameCommand.value = event.target.value;
     }
     return;
   }
@@ -1659,7 +2268,7 @@ function onInput(event) {
   }
 
   const mode = event.target.dataset.mode;
-  if ((mode !== 'handheld' && mode !== 'docked') || !view.data.presets) {
+  if (!PRESET_MODES.includes(mode) || !view.data.presets) {
     return;
   }
   const presets = {
@@ -1677,6 +2286,15 @@ function onInput(event) {
 
 document.addEventListener('click', (event) => {
   const target = event.target.closest('[data-action]');
+  // A tap anywhere outside the PC list closes it, and the tap still does
+  // whatever it was aimed at.
+  if (view.pcMenu && !event.target.closest('.chipwrap')) {
+    view.pcMenu = false;
+    if (!target) {
+      render();
+      return;
+    }
+  }
   if (!target) {
     return;
   }
@@ -1694,6 +2312,16 @@ document.addEventListener('change', onInput);
 // Arrow keys walk the tiles, so a controller's d-pad works the way it does in
 // the Deck's own library.
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && view.confirmSession) {
+    view.confirmSession = null;
+    render();
+    return;
+  }
+  if (event.key === 'Escape' && view.gameCommand) {
+    view.gameCommand = null;
+    render();
+    return;
+  }
   if (event.key === 'Escape' && view.gameInput) {
     view.gameInput = null;
     render();

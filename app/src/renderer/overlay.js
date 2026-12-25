@@ -4,7 +4,7 @@
 // the two things that end it, and the preset the stream is using right now.
 
 const root = document.getElementById('overlay');
-const view = { data: null, busy: false, notice: null };
+const view = { data: null, busy: false, notice: null, confirm: null };
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (char) => ({
@@ -13,7 +13,7 @@ function escapeHtml(value) {
 }
 
 function presetName(mode) {
-  return mode === 'docked' ? 'Docked' : mode === 'handheld' ? 'Handheld' : 'Automatic';
+  return mode === 'docked' ? 'Docked' : mode === 'custom' ? 'Custom' : mode === 'handheld' ? 'Handheld' : 'Automatic';
 }
 
 function render() {
@@ -48,18 +48,34 @@ function render() {
         <button class="op ${mode === 'docked' ? 'on' : ''}" data-action="preset" data-mode="docked" ${view.busy ? 'disabled' : ''}>
           Docked <span>${escapeHtml(view.data.presets.docked.resolution)}</span>
         </button>
+        ${mode === 'custom'
+          ? `<button class="op on" data-action="preset" data-mode="custom" ${view.busy ? 'disabled' : ''}>
+               Custom <span>${escapeHtml(view.data.presets.custom.resolution)}</span>
+             </button>`
+          : ''}
       </div>
       <div class="ohint">${mode === 'auto'
         ? 'Automatic: the engine\'s own stream settings apply.'
         : `${preset.resolution} · ${preset.fps} FPS · ${Math.round(preset.bitrate / 1000)} Mbps · ${preset.videoCodec}`}
         ${view.data.docked ? ' · the Deck is docked' : ''}</div>
 
-      <div class="oa">
-        <button class="statsbtn" data-action="stats">Stats</button>
-        <button class="danger" data-action="quit-game" ${view.busy ? 'disabled' : ''}>Quit game on PC</button>
-        <span class="ospacer"></span>
-        <button class="primary" data-action="end" ${view.busy ? 'disabled' : ''}>End stream</button>
-      </div>
+      ${view.confirm ? `
+        <div class="oconfirm">
+          <div class="oconfirm-text">${view.confirm === 'end'
+            ? 'End the stream? The game on the PC may not have saved.'
+            : 'Quit the game on the PC? The game may not have saved.'}</div>
+          <div class="oa">
+            <span class="ospacer"></span>
+            <button data-action="cancel-confirm">Cancel</button>
+            <button class="${view.confirm === 'end' ? 'primary' : 'danger'}" data-action="confirm" ${view.busy ? 'disabled' : ''}>${view.confirm === 'end' ? 'End stream' : 'Quit game on PC'}</button>
+          </div>
+        </div>` : `
+        <div class="oa">
+          <button class="statsbtn" data-action="stats">Stats</button>
+          <button class="danger" data-action="quit-game" ${view.busy ? 'disabled' : ''}>Quit game on PC</button>
+          <span class="ospacer"></span>
+          <button class="primary" data-action="end" ${view.busy ? 'disabled' : ''}>End stream</button>
+        </div>`}
       <div class="okeys">Overlay: ${escapeHtml(view.data.overlayShortcut || '')}
         ${view.data.overlayShortcutReady ? '' : ' (not available on this system — use the app window)'}</div>
     </div>`;
@@ -81,6 +97,7 @@ async function load() {
     window.solstice.onSessionChanged(async (session) => {
       view.data = await window.solstice.getState();
       view.data.session = session;
+      view.confirm = null;
       render();
     });
   }
@@ -98,6 +115,26 @@ async function load() {
       render();
     });
   }
+}
+
+async function runOverlayAction(action) {
+  if (action === 'end') {
+    view.busy = true;
+    render();
+    await window.solstice.endSession();
+    view.busy = false;
+    return;
+  }
+  view.busy = true;
+  view.notice = 'Asking the PC to close the game…';
+  render();
+  const result = await window.solstice.quitGame();
+  view.busy = false;
+  if (result.state) {
+    view.data = result.state;
+  }
+  view.notice = result.ok ? null : result.message;
+  render();
 }
 
 async function act(action, element) {
@@ -119,27 +156,30 @@ async function act(action, element) {
       return;
     }
 
-    case 'end': {
-      view.busy = true;
-      render();
-      await window.solstice.endSession();
-      view.busy = false;
+    case 'end':
+    case 'quit-game': {
+      if (view.data.confirmQuit !== false) {
+        view.confirm = action;
+        render();
+        return;
+      }
+      await runOverlayAction(action);
       return;
     }
 
-    case 'quit-game': {
-      view.busy = true;
-      view.notice = 'Asking the PC to close the game…';
-      render();
-      const result = await window.solstice.quitGame();
-      view.busy = false;
-      if (result.state) {
-        view.data = result.state;
+    case 'confirm': {
+      const action = view.confirm;
+      view.confirm = null;
+      if (action) {
+        await runOverlayAction(action);
       }
-      view.notice = result.ok ? null : result.message;
-      render();
       return;
     }
+
+    case 'cancel-confirm':
+      view.confirm = null;
+      render();
+      return;
 
     case 'preset': {
       view.busy = true;
