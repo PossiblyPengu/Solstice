@@ -55,6 +55,7 @@ function state() {
     recent: selected ? config.recentGames(selected.id) : [],
     pins: selected ? config.pinnedGames(selected.id) : [],
     gamePresets: selected ? config.gamePresetsFor(selected.id) : {},
+    gameInputs: selected ? config.gameInputsFor(selected.id) : {},
     session: engine.session(),
     role: role(),
     hostStatus: host.isSupported() ? host.status() : null,
@@ -641,6 +642,16 @@ ipcMain.handle('games:pin', (_event, appName, pinned) => {
   return state();
 });
 
+// One game's own controller and input choices, or null to go back to the
+// PC's Input settings.
+ipcMain.handle('games:input', (_event, appName, input) => {
+  const selected = config.selectedHost();
+  if (selected && appName) {
+    config.setGameInput(selected.id, appName, input ?? null);
+  }
+  return state();
+});
+
 // The same start path for a game picked in the library and for a Steam
 // shortcut that launched the app with the PC and game on its command line.
 function startStream(selected, appName) {
@@ -663,7 +674,7 @@ function startStream(selected, appName) {
   );
   const started = engine.start(selected.address, appName, config.streamingPresetFor(selected.id, appName), {
     performanceOverlay: config.get().statsOnStart,
-    input: selected.input,
+    input: config.streamingInput(selected.input, config.gameInput(selected.id, appName)),
     presetMode,
   });
   if (started.ok) {

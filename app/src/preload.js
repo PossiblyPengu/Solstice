@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('solstice', {
   setPresets: (mode, presets) => ipcRenderer.invoke('presets:set', mode, presets),
   setPresetMode: (mode) => ipcRenderer.invoke('presets:mode', mode),
   setGamePreset: (appName, mode) => ipcRenderer.invoke('games:preset', appName, mode),
+  setGameInput: (appName, input) => ipcRenderer.invoke('games:input', appName, input),
   setPinned: (appName, pinned) => ipcRenderer.invoke('games:pin', appName, pinned),
   startStream: (appName) => ipcRenderer.invoke('stream:start', appName),
   stopStream: () => ipcRenderer.invoke('stream:stop'),

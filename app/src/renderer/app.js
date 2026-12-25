@@ -24,6 +24,9 @@ const view = {
   // The Diagnostics screen's snapshot: the engine, the PC and the last
   // errors the app kept.
   diagnostics: null,
+  // The game whose own controller and input choices are being edited: the
+  // game's name and the values chosen for it.
+  gameInput: null,
 };
 
 const root = document.getElementById('app');
@@ -59,6 +62,13 @@ function presetLabel(appName) {
 
 function isPinned(appName) {
   return Array.isArray(view.data.pins) && view.data.pins.includes(appName);
+}
+
+// A game's own controller and input choices, when it has them: null means the
+// game follows the PC's Input settings.
+function ownGameInput(appName) {
+  const own = view.data.gameInputs?.[appName];
+  return own && typeof own === 'object' ? own : null;
 }
 
 function sessionActive() {
@@ -163,6 +173,10 @@ function library() {
     const presetTitle = own
       ? `Stream quality for ${name}: ${presetLabel(name)}. Click to change.`
       : `Stream quality for ${name}: Automatic, following the global preset (${presetLabel(name)}). Click to change.`;
+    const ownInput = ownGameInput(name);
+    const inputTitle = ownInput
+      ? `Input for ${name}: uses this game's own choices. Click to change.`
+      : `Input for ${name}: follows ${host.name}'s Input settings. Click to change.`;
     return `
     <div class="tilecell">
       <button class="tile ${name === view.selected ? 'active' : ''}" data-action="select" data-app="${escapeHtml(name)}" data-index="${index}">
@@ -173,6 +187,8 @@ function library() {
       </button>
       <button class="tilepreset ${own ? 'set' : ''}" data-action="game-preset" data-app="${escapeHtml(name)}"
         data-index="${index}" title="${escapeHtml(presetTitle)}">${presetName}</button>
+      <button class="tileinput ${ownInput ? 'set' : ''}" data-action="edit-game-input" data-app="${escapeHtml(name)}"
+        data-index="${index}" title="${escapeHtml(inputTitle)}">Input</button>
       <button class="tileadd" data-action="add-steam" data-app="${escapeHtml(name)}" ${view.busy ? 'disabled' : ''}>Add to Steam</button>
     </div>`;
   }).join('');
@@ -447,48 +463,59 @@ function presetFields(mode) {
     </div>`;
 }
 
-function inputSection() {
-  const host = view.data.host;
-  if (!host) {
-    return '';
-  }
-  const input = host.input || {};
+const GAMEPAD_OPTIONS = [
+  ['auto', 'Automatic'], ['x360', 'Xbox 360'], ['ds4', 'DualShock 4'], ['ds5', 'DualSense'],
+  ['switch', 'Switch Pro'], ['xone', 'Xbox One'], ['xseries', 'Xbox Series'], ['generic', 'Generic'],
+];
+const SYSTEM_KEY_OPTIONS = [['never', 'Never'], ['fullscreen', 'Fullscreen'], ['always', 'Always']];
+
+// The four input choices, shared by the PC's Input section and a game's own
+// input dialog. The attribute names the data property the change handler
+// reads, so the two never overwrite each other.
+function inputFields(input, attribute) {
   const option = (value, label, current) =>
     `<option value="${escapeHtml(value)}" ${current === value ? 'selected' : ''}>${escapeHtml(label)}</option>`;
-
   return `
-    <div class="section-title">Input</div>
-    <p class="hint">How this Deck's controls are sent to ${escapeHtml(host.name)}. Each PC keeps its own choice, passed with every stream, so a controller that behaves wrongly in a game can be fixed here.</p>
-    <div class="preset">
       <div class="field">
         <label>Gamepad type</label>
-        <select data-input="gamepad">
-          ${[['auto', 'Automatic'], ['x360', 'Xbox 360'], ['ds4', 'DualShock 4'], ['ds5', 'DualSense'],
-            ['switch', 'Switch Pro'], ['xone', 'Xbox One'], ['xseries', 'Xbox Series'], ['generic', 'Generic']]
-            .map(([value, label]) => option(value, label, input.gamepad || 'auto')).join('')}
+        <select ${attribute}="gamepad">
+          ${GAMEPAD_OPTIONS.map(([value, label]) => option(value, label, input.gamepad || 'auto')).join('')}
         </select>
       </div>
       <div class="field">
         <label>Swap A/B and X/Y</label>
-        <select data-input="swapButtons">
+        <select ${attribute}="swapButtons">
           ${option('off', 'Off', input.swapButtons ? 'on' : 'off')}
           ${option('on', 'On', input.swapButtons ? 'on' : 'off')}
         </select>
       </div>
       <div class="field">
         <label>Capture system keys</label>
-        <select data-input="captureSystemKeys">
-          ${[['never', 'Never'], ['fullscreen', 'Fullscreen'], ['always', 'Always']]
-            .map(([value, label]) => option(value, label, input.captureSystemKeys || 'fullscreen')).join('')}
+        <select ${attribute}="captureSystemKeys">
+          ${SYSTEM_KEY_OPTIONS.map(([value, label]) => option(value, label, input.captureSystemKeys || 'fullscreen')).join('')}
         </select>
       </div>
       <div class="field">
         <label>Absolute mouse</label>
-        <select data-input="absoluteMouse">
+        <select ${attribute}="absoluteMouse">
           ${option('off', 'Off', input.absoluteMouse ? 'on' : 'off')}
           ${option('on', 'On', input.absoluteMouse ? 'on' : 'off')}
         </select>
-      </div>
+      </div>`;
+}
+
+function inputSection() {
+  const host = view.data.host;
+  if (!host) {
+    return '';
+  }
+  const input = host.input || {};
+
+  return `
+    <div class="section-title">Input</div>
+    <p class="hint">How this Deck's controls are sent to ${escapeHtml(host.name)}. Each PC keeps its own choice, passed with every stream, so a controller that behaves wrongly in a game can be fixed here. Each game can also keep its own choices, chosen from its tile, instead of these.</p>
+    <div class="preset">
+      ${inputFields(input, 'data-input')}
     </div>`;
 }
 
@@ -748,6 +775,34 @@ function pairingDialog() {
     </div>`;
 }
 
+// One game's own controller and input choices: the same four choices as the
+// PC's Input section, saved for this game and PC. A game with no choices of
+// its own keeps following the PC's Input settings.
+function gameInputDialog() {
+  const app = view.gameInput?.app;
+  if (!app) {
+    return '';
+  }
+  const host = view.data.host;
+  const values = view.gameInput.values || {};
+  const own = ownGameInput(app);
+  return `
+    <div class="scrim" data-action="close-game-input">
+      <div class="dialog" role="dialog" aria-modal="true">
+        <h2>Input for ${escapeHtml(app)}</h2>
+        <p class="hint">How this Deck's controls are sent when ${escapeHtml(app)} starts on ${escapeHtml(host?.name || 'your PC')}. Saved for this game and PC, and passed on every stream of ${escapeHtml(app)}.</p>
+        <div class="preset">
+          ${inputFields(values, 'data-game-input')}
+        </div>
+        <div class="actions">
+          ${own ? `<button data-action="clear-game-input" data-app="${escapeHtml(app)}">Use PC's input</button>` : ''}
+          <button data-action="close-game-input">Cancel</button>
+          <button class="primary" data-action="save-game-input">Save</button>
+        </div>
+      </div>
+    </div>`;
+}
+
 function dialog() {
   if (view.pairing) {
     return pairingDialog();
@@ -765,6 +820,9 @@ function dialog() {
           </div>
         </div>
       </div>`;
+  }
+  if (view.gameInput) {
+    return gameInputDialog();
   }
   if (!view.editing) {
     return '';
@@ -1149,6 +1207,55 @@ async function act(action, element) {
       return;
     }
 
+    // Each tile's Input button opens the game's own controller and input
+    // choices, starting from what the game already has or from the PC's
+    // Input settings.
+    case 'edit-game-input': {
+      const app = element.dataset.app;
+      if (!app) {
+        return;
+      }
+      const base = ownGameInput(app) || view.data.host?.input || {};
+      view.gameInput = {
+        app,
+        values: {
+          gamepad: base.gamepad || 'auto',
+          swapButtons: base.swapButtons === true,
+          captureSystemKeys: base.captureSystemKeys || 'fullscreen',
+          absoluteMouse: base.absoluteMouse === true,
+        },
+      };
+      render();
+      return;
+    }
+
+    case 'close-game-input':
+      view.gameInput = null;
+      render();
+      return;
+
+    case 'save-game-input': {
+      const editing = view.gameInput;
+      if (!editing) {
+        return;
+      }
+      view.data = await window.solstice.setGameInput(editing.app, editing.values);
+      view.gameInput = null;
+      say(`${editing.app} will use its own input choices.`, 'ok');
+      return;
+    }
+
+    case 'clear-game-input': {
+      const app = view.gameInput?.app || element.dataset.app;
+      if (!app) {
+        return;
+      }
+      view.data = await window.solstice.setGameInput(app, null);
+      view.gameInput = null;
+      say(`${app} now follows the PC's input settings.`, 'ok');
+      return;
+    }
+
     case 'stats-on-start': {
       view.data = await window.solstice.setStatsOnStart(!view.data.statsOnStart);
       render();
@@ -1490,6 +1597,21 @@ async function act(action, element) {
 }
 
 function onInput(event) {
+  const gameInputField = event.target.dataset.gameInput;
+  if (gameInputField) {
+    if (!view.gameInput) {
+      return;
+    }
+    const value = event.target.value;
+    view.gameInput.values = {
+      ...view.gameInput.values,
+      [gameInputField]: gameInputField === 'gamepad' || gameInputField === 'captureSystemKeys'
+        ? value
+        : value === 'on',
+    };
+    return;
+  }
+
   const inputField = event.target.dataset.input;
   if (inputField) {
     const host = view.data.host;
@@ -1572,6 +1694,11 @@ document.addEventListener('change', onInput);
 // Arrow keys walk the tiles, so a controller's d-pad works the way it does in
 // the Deck's own library.
 document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && view.gameInput) {
+    view.gameInput = null;
+    render();
+    return;
+  }
   if (event.key === 'Escape' && view.editing) {
     view.editing = null;
     render();

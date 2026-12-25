@@ -172,6 +172,32 @@ input:focus-visible {
   border-color: var(--accent);
 }
 
+/* The game's own controller and input choices, on its tile: highlighted when
+   the game has choices of its own instead of the PC's Input settings. */
+.tileinput {
+  position: absolute;
+  top: 36px;
+  right: 8px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(11, 16, 22, 0.75);
+  color: #e6ecf2;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.tileinput.set {
+  border-color: var(--accent);
+  background: rgba(26, 159, 255, 0.24);
+}
+
+.tileinput:hover,
+.tileinput:focus-visible {
+  border-color: var(--accent);
+}
+
 /* The game's own stream quality choice, on its tile: Automatic follows the
    global preset and the dock, Handheld and Docked are remembered per game. */
 .tilepreset {

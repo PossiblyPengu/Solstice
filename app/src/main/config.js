@@ -89,6 +89,30 @@ function normalizeGamePresets(values) {
   return clean;
 }
 
+// Each game can keep its own controller and input choices, per PC. A game
+// with no entry follows the PC's Input settings.
+function normalizeGameInputs(values) {
+  const clean = {};
+  if (!values || typeof values !== 'object') {
+    return clean;
+  }
+  for (const [hostId, entries] of Object.entries(values)) {
+    if (!entries || typeof entries !== 'object') {
+      continue;
+    }
+    const games = {};
+    for (const [appName, input] of Object.entries(entries)) {
+      if (appName && input && typeof input === 'object' && !Array.isArray(input)) {
+        games[appName] = normalizeInput(input);
+      }
+    }
+    if (Object.keys(games).length) {
+      clean[hostId] = games;
+    }
+  }
+  return clean;
+}
+
 // The mode a game streams at: its own choice when it has one, otherwise the
 // global mode, which may be automatic (nothing is passed to the engine).
 function gameModeFor(globalMode, ownMode) {
@@ -176,6 +200,9 @@ const state = {
   // Games pinned to the top of the library, per PC. A pinned game sits in the
   // Pinned row and sorts before the rest of the grid.
   pins: {},
+  // Each game's own controller and input choices, per PC. A game with no
+  // entry follows the PC's Input settings.
+  gameInputs: {},
 };
 
 let loaded = false;
@@ -233,6 +260,7 @@ function get() {
       state.recent = normalizeRecent(stored.recent);
       state.gamePresets = normalizeGamePresets(stored.gamePresets);
       state.pins = normalizePins(stored.pins);
+      state.gameInputs = normalizeGameInputs(stored.gameInputs);
     } catch {
       // First run, or a file that is not readable: start clean rather than
       // refuse to open.
@@ -323,6 +351,7 @@ function removeHost(id) {
   delete stored.recent[id];
   delete stored.gamePresets[id];
   delete stored.pins[id];
+  delete stored.gameInputs[id];
   if (stored.hostId === id) {
     stored.hostId = stored.hosts.length ? stored.hosts[0].id : null;
   }
@@ -479,6 +508,51 @@ function streamingPresetFor(id, appName) {
   return streamingPreset();
 }
 
+// One game's own controller and input choices, per PC: a game with no entry
+// follows the PC's Input settings.
+function gameInputsFor(id) {
+  const entries = get().gameInputs[id];
+  return entries && typeof entries === 'object' ? { ...entries } : {};
+}
+
+function gameInput(id, appName) {
+  const entry = get().gameInputs[id]?.[appName];
+  return entry && typeof entry === 'object' ? normalizeInput(entry) : null;
+}
+
+// Save this game's own input choices, or clear them with null so the game
+// follows the PC's Input settings again.
+function setGameInput(id, appName, values) {
+  if (!hostById(id) || !appName) {
+    return null;
+  }
+  const stored = get();
+  if (values === null || values === undefined) {
+    if (stored.gameInputs[id]) {
+      delete stored.gameInputs[id][appName];
+      if (!Object.keys(stored.gameInputs[id]).length) {
+        delete stored.gameInputs[id];
+      }
+    }
+    save();
+    return null;
+  }
+  if (!stored.gameInputs[id] || typeof stored.gameInputs[id] !== 'object') {
+    stored.gameInputs[id] = {};
+  }
+  stored.gameInputs[id][appName] = normalizeInput(values);
+  save();
+  return stored.gameInputs[id][appName];
+}
+
+// The input choices a game streams with: its own when it has one, otherwise
+// the PC's Input settings.
+function streamingInput(hostInput, ownInput) {
+  return ownInput && typeof ownInput === 'object'
+    ? normalizeInput(ownInput)
+    : normalizeInput(hostInput);
+}
+
 module.exports = {
   get,
   save,
@@ -505,9 +579,14 @@ module.exports = {
   setPresets,
   streamingPreset,
   normalizeGamePresets,
+  normalizeGameInputs,
   gameModeFor,
   gamePresetsFor,
   gamePreset,
   setGamePreset,
   streamingPresetFor,
+  gameInputsFor,
+  gameInput,
+  setGameInput,
+  streamingInput,
 };

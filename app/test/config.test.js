@@ -160,6 +160,36 @@ assert.strictEqual(config.gameModeFor('docked', 'handheld'), 'handheld');
 assert.strictEqual(config.gameModeFor('handheld', 'docked'), 'docked');
 assert.strictEqual(config.gameModeFor('auto', 'bogus'), 'auto');
 
+// A game can keep its own controller and input choices, per PC: a game with
+// no entry follows the PC's Input settings, and bad values fall back to the
+// defaults rather than reaching the engine.
+assert.deepStrictEqual(config.normalizeGameInputs(null), {});
+assert.deepStrictEqual(
+  config.normalizeGameInputs({
+    pc: {
+      Hades: { gamepad: 'ds5', swapButtons: true, captureSystemKeys: 'always', absoluteMouse: true },
+      Portal: { gamepad: 'bogus' },
+      Broken: null,
+      Bad: 'x360',
+    },
+    empty: { Gone: null },
+    broken: null,
+  }),
+  {
+    pc: {
+      Hades: { gamepad: 'ds5', swapButtons: true, captureSystemKeys: 'always', absoluteMouse: true },
+      Portal: { gamepad: 'auto', swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false },
+    },
+  },
+);
+// Starting a game with its own choices passes those; a game without choices
+// keeps using the PC's Input settings.
+const pcInput = { gamepad: 'x360', swapButtons: false, captureSystemKeys: 'fullscreen', absoluteMouse: false };
+const gameInput = { gamepad: 'ds5', swapButtons: true, captureSystemKeys: 'never', absoluteMouse: true };
+assert.deepStrictEqual(config.streamingInput(pcInput, gameInput), gameInput);
+assert.deepStrictEqual(config.streamingInput(pcInput, null), pcInput);
+assert.deepStrictEqual(config.streamingInput(pcInput, undefined), pcInput);
+
 // Pinned games come before the rest of the grid, each group keeping the
 // recent-first order; pins the PC no longer offers are ignored, and a pin
 // list is cleaned per PC like the other remembered data.
