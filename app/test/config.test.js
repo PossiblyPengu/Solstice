@@ -310,6 +310,8 @@ assert.deepStrictEqual(config.streamingPreset(), {
   resolution: '1600x900', fps: 45, bitrate: 18000, videoCodec: 'H.264', hdr: false,
 });
 assert.deepStrictEqual(config.gameInput('pc-2', 'Portal').gamepad, 'switch');
+// The pins are kept in the backup; they show once the PC's game list is known.
+config.get().games = { 'pc-2': ['Portal'] };
 assert.deepStrictEqual(config.pinnedGames('pc-2'), ['Portal']);
 
 // A file that is not a Solstice backup leaves the settings alone and says so.
