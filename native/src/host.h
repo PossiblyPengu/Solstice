@@ -52,12 +52,12 @@ public:
   bool installed() const;
   bool updateAvailable() const;
   bool upgradeAvailable() const;
-  QString serviceState();
+  QString serviceState() const;
   bool running();
   bool operationBusy() const { return busy_; }
   bool streaming();
   bool needsRestart();
-  QString controllerDriver();
+  QString controllerDriver() const;
   QString localAddress() const;
   QString webUiUrl() const;
   QString webUiAddress() const;

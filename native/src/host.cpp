@@ -109,7 +109,7 @@ QString HostManager::installedVersion() const {
   return text.isEmpty() ? QString() : text;
 }
 
-QString HostManager::serviceState() {
+QString HostManager::serviceState() const {
   const qint64 now = QDateTime::currentMSecsSinceEpoch();
   if (!cachedState_.isEmpty() && now - cachedStateAt_ < 1000) return cachedState_;
   QProcess process;
@@ -162,7 +162,7 @@ bool HostManager::streaming() {
   return connected > ended;
 }
 
-QString HostManager::controllerDriver() {
+QString HostManager::controllerDriver() const {
   if (!supported()) return QString();
   QProcess reg;
   reg.start(QStringLiteral("reg"), {QStringLiteral("query"), QStringLiteral("HKLM\\SYSTEM\\CurrentControlSet\\Enum\\ROOT\\LIBVIRTUALHID")});
