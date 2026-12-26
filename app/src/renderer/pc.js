@@ -60,37 +60,82 @@ function overviewScreen() {
     : status.streaming
       ? ['high', 'Streaming now', 'A Deck is playing on this PC.']
       : status.running
-        ? ['up', 'Ready for your Deck', 'Solstice can stay in the tray: closing this window keeps the PC ready.']
-        : ['down', 'Not hosting', 'A Deck cannot reach this PC until you start.'];
+        ? ['up', 'Waiting for a Deck', 'The host engine is running; any Deck on this network can find this PC.']
+        : ['down', 'Host stopped', 'Start hosting so a Deck on this network can find and pair with this PC.'];
+  const clients = status.clients.length;
+  const trusted = status.trusted.length;
+  const facts = [
+    ['Stream', status.streaming ? 'Running' : 'Idle', status.streaming ? 'A Deck is connected' : 'Nothing streaming'],
+    ['Devices', String(clients), clients
+      ? `${clients === 1 ? 'Deck' : 'Decks'} paired${trusted ? ` · ${trusted} trusted` : ''}`
+      : 'No Deck paired yet'],
+    ['Games', String(status.apps.length), 'on offer'],
+    ['Web UI', status.webUi ? 'Ready' : 'Not set up', status.webUi ? status.webUi.url : 'Created at setup'],
+  ];
   const needs = [
     status.needsRestart && !starting ? row('Restart hosting', `Settings or drivers changed since it started.${status.streaming ? ' This ends the running stream.' : ''}`, button('Restart', 'host-restart')) : '',
     status.driver ? '' : row('Controllers do not work in games yet', 'The Deck\'s buttons reach Windows games through a free driver, ViGEmBus. Run its setup, then come back here.', button('Get the driver', 'driver-page', { kind: 'primary' })),
     status.firewall ? '' : row('Windows Firewall blocks the Deck', 'Windows asks once for permission to open the ports.', button('Allow', 'host-firewall', { kind: 'primary', off: view.busy === 'firewall' })),
     status.updateAvailable ? row('A newer host engine came with Solstice', 'Windows asks for permission. Updating stops a running stream.', button('Update', 'host-install', { off: view.busy === 'install' })) : '',
     status.apps.filter((game) => game.id).length ? '' : row('No games added yet', 'Find the games installed on this PC and offer them to your Deck.', button('Find games', 'scan-games', { kind: 'primary' })),
-    status.clients.length ? '' : row('No Deck paired yet', 'On the Deck, open Solstice and add this PC. Its request appears here.'),
+    status.credentials ? '' : row('No Web UI account yet', 'The host engine needs an account before its web page can be opened.', button('Create account', 'host-install', { kind: 'primary', off: view.busy === 'install' })),
+    clients ? '' : row('No Deck paired yet', 'On the Deck, open Solstice and add this PC. Its request appears here.'),
   ].join('');
   return `
     <div class="overview">
-      <section class="stage">
-        ${sky(state)}
-        <div class="stagetext">
-          <h1>${title}</h1>
-          <p>${text}</p>
-          <div class="actions">
-            ${status.running && !starting
-              ? button(view.busy === 'stop' ? 'Stopping…' : 'Stop hosting', 'host-stop', { off: view.busy === 'stop' })
-              : button(starting ? 'Starting…' : 'Start hosting', 'host-start', { kind: 'primary big', first: true, off: starting })}
+      <header class="hosthead">
+        <div class="hosttitle">
+          <span class="hostmark" aria-hidden="true"></span>
+          <div>
+            <h1>This PC is a host</h1>
+            <p class="quiet">Engine ${escapeHtml(status.version || 'installed')}${status.webUi?.address
+              ? ` · this PC is ${escapeHtml(status.webUi.address)}`
+              : ''}</p>
           </div>
         </div>
+        <div class="hostcontrols">
+          ${status.running && !starting
+            ? button(view.busy === 'stop' ? 'Stopping…' : 'Stop hosting', 'host-stop', { off: view.busy === 'stop' })
+            : button(starting ? 'Starting…' : 'Start hosting', 'host-start', { kind: 'primary', first: true, off: starting })}
+          ${button('Web UI', 'host-web-ui', { off: !status.webUi, title: 'Open the host engine\'s web page' })}
+        </div>
+      </header>
+
+      <section class="hostbanner" aria-label="Host status">
+        ${sky(state)}
+        <div class="hostbannertext">
+          <h2>${title}</h2>
+          <p>${text}</p>
+        </div>
       </section>
-      <section class="scroller page">
+
+      <div class="facts" aria-label="At a glance">
+        ${facts.map(([label, value, note]) => `
+          <div class="fact">
+            <div class="factlabel">${escapeHtml(label)}</div>
+            <div class="factvalue">${escapeHtml(value)}</div>
+            <div class="factnote">${escapeHtml(note)}</div>
+          </div>`).join('')}
+      </div>
+
+      ${view.pending.length ? `<section class="overviewsection">
+        <h2>Pairing requests</h2>
         ${view.pending.map(pairRequest).join('')}
-        ${needs ? `<h2>To do</h2>${needs}` : ''}
+      </section>` : ''}
+      ${needs ? `<section class="overviewsection">
+        <h2>To do</h2>
+        ${needs}
+      </section>` : ''}
+      <section class="overviewsection">
         <h2>This PC</h2>
         ${row('Address', 'A Deck on the same network finds this PC by itself.', `<span class="value">${escapeHtml(status.webUi?.address || 'No network')}</span>`)}
         ${row('Games on offer', '', button(String(status.apps.length), 'screen', { kind: 'value', data: { screen: 'games' }, title: 'Show the games' }))}
         ${row('Paired devices', '', button(String(status.clients.length), 'screen', { kind: 'value', data: { screen: 'devices' }, title: 'Show the devices' }))}
+        ${row('Start with Windows', 'The PC is ready for a Deck as soon as you log in.', toggle(status.startAtLogin, 'host-login', 'Start with Windows'))}
+        ${row('Web UI account', status.credentials ? 'For what Solstice does not cover, such as adding a program by hand.' : 'It needs an account before its web page can be opened.',
+          status.credentials
+            ? `<span class="value">${escapeHtml(status.credentials.username)} · ${escapeHtml(status.credentials.password)}</span>`
+            : button('Create account', 'host-install', { kind: 'primary', off: view.busy === 'install' }))}
       </section>
     </div>`;
 }

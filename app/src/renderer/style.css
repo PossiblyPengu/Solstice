@@ -963,41 +963,152 @@ progress {
 .overview {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 5fr 6fr;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.35rem;
+  padding: 0.75rem 2.25rem 2.75rem;
+  scroll-padding: 1.5rem;
 }
 
-.stage {
+.overview h2 {
+  font-size: 1.4rem;
+  margin: 0 0 0.35rem;
+}
+
+/* The overview's header: what this window is, and the host's controls. */
+.hosthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.hosttitle {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.hostmark {
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  border: 0.12rem solid var(--line);
+  background: linear-gradient(180deg, #232c56 0%, #b45a5f 58%, var(--sun) 60%, var(--sun) 100%);
+}
+
+.hosttitle h1 {
+  font-size: 1.75rem;
+}
+
+.hosttitle p {
+  margin-top: 0.15rem;
+  font-size: 0.95rem;
+}
+
+.hostcontrols {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+/* The hero banner: the sky tells the same story as the headline. */
+.hostbanner {
   position: relative;
-  margin: 0.25rem 0 2.25rem 2.25rem;
+  min-height: 12rem;
+  display: flex;
+  align-items: flex-end;
   border-radius: 1.25rem;
   overflow: hidden;
+  background: var(--dusk);
 }
 
-.stage .sky {
-  --horizon: 66%;
+.hostbanner .sky {
+  --horizon: 68%;
   position: absolute;
   inset: 0;
 }
 
-.stagetext {
-  position: absolute;
-  inset: auto 0 0;
-  height: 34%;
-  padding: 1.4rem 1.75rem;
+.hostbanner .sky .sun {
+  width: 7rem;
+  height: 7rem;
+  margin-left: -3.5rem;
 }
 
-.stagetext h1 {
-  font-size: 1.9rem;
+.hostbanner .sky.rising .sun { top: calc(var(--horizon) - 2.4rem); }
+.hostbanner .sky.up .sun { top: calc(var(--horizon) - 4.6rem); }
+.hostbanner .sky.high .sun { top: calc(var(--horizon) - 7.5rem); }
+
+.hostbannertext {
+  position: relative;
+  width: 100%;
+  padding: 1.3rem 1.75rem 1.4rem;
+  background: linear-gradient(180deg, transparent, rgba(14, 18, 32, 0.88) 55%);
 }
 
-.stagetext p {
+.hostbannertext h2 {
+  margin: 0;
+  font-size: 2rem;
+}
+
+.hostbannertext p {
+  margin-top: 0.25rem;
+  max-width: 44rem;
+  color: #d3d7e4;
+}
+
+/* The four facts of the overview, at a glance. */
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 1rem;
+}
+
+.fact {
+  min-width: 0;
+  padding: 0.95rem 1.1rem;
+  border-radius: 1rem;
+  background: var(--dusk);
+  box-shadow: inset 0 0 0 0.06rem var(--raise);
+}
+
+.factlabel {
   color: var(--quiet);
-  margin-top: 0.3rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
-.overview .page {
-  padding-top: 0.25rem;
+.factvalue {
+  margin-top: 0.35rem;
+  font-family: var(--display);
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.factnote {
+  margin-top: 0.3rem;
+  color: var(--quiet);
+  font-size: 0.86rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overviewsection .row:last-child {
+  border-bottom: 0;
+}
+
+.overview .request {
+  margin-top: 0.6rem;
 }
 
 .page h1 {
