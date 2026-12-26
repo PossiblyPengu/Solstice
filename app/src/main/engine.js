@@ -7,9 +7,10 @@
 //
 // Resolution order for the engine:
 //   1. SOLSTICE_ENGINE_BIN (a path, for development)
-//   2. bin/moonlight next to the app (the bundled engine of a packaged build)
-//   3. moonlight on PATH
-//   4. the Moonlight Flatpak, for a Deck that already has it
+//   2. resources/bin/moonlight, shipped inside the packaged app
+//   3. the engine Solstice downloaded into its data directory
+//   4. moonlight on PATH
+//   5. the Moonlight Flatpak, for a Deck that already has it
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const https = require('node:https');
@@ -332,15 +333,15 @@ function resolveEngine() {
   if (override && fs.existsSync(override)) {
     return { kind: 'binary', command: override };
   }
-  // The engine Solstice downloaded is the one sessions use; the bundled
-  // binary, PATH lookup and Flatpak stay as fallbacks.
-  const downloaded = downloadedPath();
-  if (fs.existsSync(downloaded)) {
-    return { kind: 'binary', command: downloaded };
-  }
+  // The engine shipped in this build is the default. A copy downloaded into
+  // the data directory stays as a fallback for builds that do not carry one.
   const bundled = bundledPath();
   if (bundled) {
     return { kind: 'binary', command: bundled };
+  }
+  const downloaded = downloadedPath();
+  if (fs.existsSync(downloaded)) {
+    return { kind: 'binary', command: downloaded };
   }
   const fromPath = onPath('moonlight');
   if (fromPath) {
@@ -377,9 +378,11 @@ function describe() {
   }
   const label = found.kind === 'flatpak'
     ? 'Moonlight Flatpak'
-    : found.command === downloadedPath()
-      ? 'Downloaded engine'
-      : 'Bundled engine';
+    : found.command === bundledPath()
+      ? 'Bundled Moonlight'
+      : found.command === downloadedPath()
+        ? 'Downloaded Moonlight'
+        : 'Moonlight on PATH';
   return {
     available: true,
     kind: found.kind,

@@ -26,6 +26,14 @@ jobs:
         with:
           node-version: 22
 
+      # Moonlight is the client engine; every packaged build carries the
+      # official release, so a Deck never needs to find or download Moonlight.
+      - name: Fetch the bundled engine
+        working-directory: app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/fetch-engines.js linux
+
       - name: Install dependencies
         working-directory: app
         run: npm install --no-audit --no-fund
@@ -64,6 +72,13 @@ jobs:
         working-directory: app
         run: npm run dist:linux
 
+      - name: Check the bundled Moonlight engine
+        working-directory: app
+        run: |
+          engine="dist/linux-unpacked/resources/bin/moonlight"
+          test -x "$engine"
+          APPIMAGE_EXTRACT_AND_RUN=1 "$engine" --version
+
       - uses: actions/upload-artifact@v4
         with:
           name: solstice-app-linux
@@ -84,26 +99,15 @@ jobs:
         with:
           node-version: 22
 
-      # The host engine ships inside the installer, so installing Solstice is
-      # the only download a PC needs. The portable build is used rather than the
-      # .msi of its own: Solstice owns the engine's folder, config and updates.
-      - name: Fetch the host engine
-        shell: pwsh
-        run: |
-          $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/LizardByte/Sunshine/releases/latest' -Headers @{ 'User-Agent' = 'solstice-build' }
-          $asset = $release.assets | Where-Object { $_.name -eq 'Sunshine-Windows-AMD64-lite.zip' } | Select-Object -First 1
-          if (-not $asset) { throw 'The host engine asset was not in the latest release.' }
-          $tmp = Join-Path $env:RUNNER_TEMP 'engine'
-          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-          $zip = Join-Path $tmp 'engine.zip'
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing
-          Expand-Archive -Path $zip -DestinationPath (Join-Path $tmp 'unpacked') -Force
-          $exe = Get-ChildItem -Path (Join-Path $tmp 'unpacked') -Filter 'sunshine.exe' -Recurse | Select-Object -First 1
-          if (-not $exe) { throw 'sunshine.exe was not in the engine archive.' }
-          New-Item -ItemType Directory -Force -Path 'app\host-engine' | Out-Null
-          Copy-Item -Path (Join-Path $exe.DirectoryName '*') -Destination 'app\host-engine' -Recurse -Force
-          Set-Content -Path 'app\host-engine\version.txt' -Value $release.tag_name -NoNewline
-          Write-Host "Bundled the host engine $($release.tag_name)"
+      # Both engines ship inside the installer: Moonlight is the client and
+      # Sunshine is the Windows host. Installing Solstice is the only download
+      # a PC needs; the portable Sunshine build is used so Solstice owns its
+      # folder, config and updates.
+      - name: Fetch the bundled engines
+        working-directory: app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/fetch-engines.js win32
 
       - name: Install dependencies
         working-directory: app
@@ -139,6 +143,18 @@ jobs:
       - name: Build installer
         working-directory: app
         run: npm run dist:win
+
+      - name: Check the bundled Moonlight and Sunshine engines
+        shell: pwsh
+        run: |
+          $root = 'app\dist\win-unpacked\resources'
+          foreach ($name in @('bin\moonlight.exe', 'host-engine\sunshine.exe')) {
+            $file = Join-Path $root $name
+            if (-not (Test-Path $file)) { throw "The installer is missing its bundled engine: $name" }
+          }
+          & (Join-Path $root 'bin\moonlight.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw 'The bundled Moonlight engine does not run.' }
+          Write-Host 'Bundled Moonlight and Sunshine are in the installer.'
 
       # The host engine is a service with administrator rights, outside the
       # app's folder: an update must keep it, removing Solstice must not.

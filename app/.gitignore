@@ -2,6 +2,8 @@ node_modules/
 dist/
 *.AppImage
 
-# Filled by the Windows build: the engine the installer bundles, fetched from
-# Sunshine's releases rather than committed.
+# Filled by the release build: the engines fetched from Moonlight's and
+# Sunshine's official releases rather than committed. bin/ holds Moonlight
+# (the client), host-engine/ holds Sunshine (the Windows host).
+bin/
 host-engine/

@@ -451,7 +451,7 @@ function streamPane() {
     <h2>Streaming engine</h2>
     ${engine.available
       ? row(engine.label, 'Solstice runs it for you.')
-      : row('Not installed', 'Solstice streams with Moonlight and can fetch the official build.',
+      : row('Not installed', 'This build has no bundled Moonlight; it can fetch the official build.',
         button(view.busy === 'engine' ? 'Downloading…' : 'Download', 'download-engine', { kind: 'primary', off: view.busy === 'engine' }))}`;
 }
 
