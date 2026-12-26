@@ -6,8 +6,8 @@ Unicode True
 
 !include "MUI2.nsh"
 
-!define MUI_ICON "app\build\icon.ico"
-!define MUI_UNICON "app\build\icon.ico"
+!define MUI_ICON "..\app\build\icon.ico"
+!define MUI_UNICON "..\app\build\icon.ico"
 !define MUI_ABORTWARNING
 
 Name "Solstice"
@@ -24,7 +24,7 @@ BrandingText "Solstice"
 
 Section "Solstice" SecMain
   SetOutPath "$INSTDIR"
-  File /r "native\dist\windows\*"
+  File /r "dist\windows\*"
 
   CreateShortcut "$DESKTOP\Solstice.lnk" "$INSTDIR\solstice.exe"
   CreateDirectory "$SMPROGRAMS\Solstice"
