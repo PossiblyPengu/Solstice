@@ -1613,7 +1613,7 @@ void MainWindow::checkForUpdates(bool quiet) {
   if (updateBusy_) return;
   updateBusy_ = true;
   if (updateStatus_) updateStatus_->setText(QStringLiteral("Checking for a new version…"));
-  QNetworkRequest request(QUrl(QStringLiteral("https://api.github.com/repos/PossiblyPengu/Solstice/releases/latest")));
+  QNetworkRequest request{QUrl(QStringLiteral("https://api.github.com/repos/PossiblyPengu/Solstice/releases/latest"))};
   request.setRawHeader("User-Agent", "solstice-native");
   request.setRawHeader("Accept", "application/vnd.github+json");
   QNetworkReply *reply = network_->get(request);
@@ -1657,7 +1657,7 @@ void MainWindow::downloadUpdate() {
   }
   updateBusy_ = true;
   if (updateStatus_) updateStatus_->setText(QStringLiteral("Downloading version %1…").arg(latestVersion_));
-  QNetworkRequest request(QUrl(latestAsset_));
+  QNetworkRequest request{QUrl(latestAsset_)};
   request.setRawHeader("User-Agent", "solstice-native");
   QNetworkReply *reply = network_->get(request);
   connect(reply, &QNetworkReply::finished, this, [this, reply, appImage]() {

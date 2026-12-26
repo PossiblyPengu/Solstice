@@ -827,7 +827,7 @@ void Engine::discover() {
 }
 
 void Engine::downloadEngine() {
-  QNetworkRequest request(QUrl(QStringLiteral("https://api.github.com/repos/moonlight-stream/moonlight-qt/releases/latest")));
+  QNetworkRequest request{QUrl(QStringLiteral("https://api.github.com/repos/moonlight-stream/moonlight-qt/releases/latest"))};
   request.setRawHeader("User-Agent", "solstice-native");
   request.setRawHeader("Accept", "application/vnd.github+json");
   QNetworkReply *reply = network_->get(request);
@@ -857,7 +857,7 @@ void Engine::downloadEngine() {
     }
     QDir().mkpath(engineDir());
     const QString temporary = QDir(engineDir()).filePath(QStringLiteral("moonlight.download"));
-    QNetworkRequest download(QUrl(url));
+    QNetworkRequest download{QUrl(url)};
     download.setRawHeader("User-Agent", "solstice-native");
     QNetworkReply *fileReply = network_->get(download);
     connect(fileReply, &QNetworkReply::finished, this, [this, fileReply, temporary]() {
