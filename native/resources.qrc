@@ -1,0 +1,6 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <qresource prefix="/solstice">
+    <file>resources/solstice.png</file>
+  </qresource>
+</RCC>

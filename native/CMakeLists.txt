@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.21)
+
+project(Solstice LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" SOLSTICE_VERSION)
+string(STRIP "${SOLSTICE_VERSION}" SOLSTICE_VERSION)
+configure_file(src/version.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h" @ONLY)
+
+find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
+
+qt_add_executable(solstice
+  src/main.cpp
+  src/config.cpp src/config.h
+  src/engine.cpp src/engine.h
+  src/mainwindow.cpp src/mainwindow.h
+  src/overlay.cpp src/overlay.h
+  src/hotkeys.cpp src/hotkeys.h
+  src/steam.cpp src/steam.h
+  resources.qrc
+)
+
+target_include_directories(solstice PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(solstice PRIVATE SOLSTICE_VERSION="${SOLSTICE_VERSION}")
+target_link_libraries(solstice PRIVATE Qt6::Widgets Qt6::Network)
+
+if(UNIX AND NOT APPLE)
+  find_package(X11 REQUIRED)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+  target_link_libraries(solstice PRIVATE X11::X11 PkgConfig::SDL2)
+endif()
+
+if(WIN32)
+  set_target_properties(solstice PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
+
+install(TARGETS solstice RUNTIME DESTINATION bin)
+
+enable_testing()
+add_test(NAME self-test COMMAND solstice --self-test)

@@ -1,0 +1,2 @@
+#pragma once
+#define SOLSTICE_VERSION "@SOLSTICE_VERSION@"

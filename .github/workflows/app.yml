@@ -61,24 +61,76 @@ jobs:
           command -v xvfb-run || { sudo apt-get update -q && sudo apt-get install -qy xvfb; }
           xvfb-run -a -s '-screen 0 1280x800x24' npm run test:library
 
+      - name: Install Qt build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins \
+            libsdl2-dev libx11-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            libegl1 libgl1 libopengl0 xvfb
+
       - name: Set release version
         id: version
-        working-directory: app
-        env:
-          RUN_NUMBER: ${{ github.run_number }}
-        run: node scripts/set-release-version.js
+        run: |
+          VERSION="0.1.${{ github.run_number }}"
+          printf '%s\n' "$VERSION" > native/VERSION
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Build AppImage
-        working-directory: app
-        run: npm run dist:linux
+      - name: Build native Deck client
+        run: |
+          cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build native/build
+          xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --self-test
+
+      - name: Package AppImage
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          APPDIR="$GITHUB_WORKSPACE/native/AppDir"
+          rm -rf "$APPDIR"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/solstice" \
+            "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/512x512/apps"
+          cp native/build/solstice "$APPDIR/usr/bin/solstice"
+          cp app/bin/moonlight "$APPDIR/usr/share/solstice/moonlight"
+          cp app/build/icon.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/solstice.png"
+          chmod +x "$APPDIR/usr/bin/solstice" "$APPDIR/usr/share/solstice/moonlight"
+          cat > "$APPDIR/usr/share/applications/solstice.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Solstice
+          Comment=Stream your PC games on Steam Deck
+          Exec=solstice
+          Icon=solstice
+          Categories=Game;
+          Terminal=false
+          EOF
+          TOOLS="$RUNNER_TEMP/linuxdeploy-tools"
+          mkdir -p "$TOOLS"
+          curl -fsSL -o "$TOOLS/linuxdeploy" https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fsSL -o "$TOOLS/linuxdeploy-plugin-qt" https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x "$TOOLS/linuxdeploy" "$TOOLS/linuxdeploy-plugin-qt"
+          export PATH="$TOOLS:$PATH"
+          export QMAKE="$(command -v qmake6 || command -v qmake || echo /usr/lib/qt6/bin/qmake6)"
+          cd "$TOOLS"
+          APPIMAGE_EXTRACT_AND_RUN=1 linuxdeploy --appdir "$APPDIR" --plugin qt \
+            --desktop-file "$APPDIR/usr/share/applications/solstice.desktop" \
+            --icon-file "$APPDIR/usr/share/icons/hicolor/512x512/apps/solstice.png" --output appimage
+          built="$(find "$TOOLS" -maxdepth 1 -type f -name '*.AppImage' ! -name 'linuxdeploy*' | head -n 1)"
+          if [ -z "$built" ]; then
+            echo "linuxdeploy did not produce an AppImage."
+            ls -la "$TOOLS"
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/app/dist"
+          cp "$built" "$GITHUB_WORKSPACE/app/dist/Solstice-$VERSION.AppImage"
+          node "$GITHUB_WORKSPACE/native/scripts/make-update-yml.js" "$VERSION" \
+            "$GITHUB_WORKSPACE/app/dist/Solstice-$VERSION.AppImage" "$GITHUB_WORKSPACE/app/dist/latest-linux.yml"
 
       - name: Check the bundled Moonlight engine
-        working-directory: app
         run: |
-          engine="dist/linux-unpacked/resources/bin/moonlight"
+          engine="$GITHUB_WORKSPACE/native/AppDir/usr/share/solstice/moonlight"
           test -x "$engine"
-          sudo apt-get update -q
-          sudo apt-get install -qy libegl1 libgl1 libopengl0 xvfb
           xvfb-run -a -s '-screen 0 1280x800x24' env APPIMAGE_EXTRACT_AND_RUN=1 "$engine" --version
 
       - uses: actions/upload-artifact@v4
@@ -87,7 +139,6 @@ jobs:
           path: |
             app/dist/*.AppImage
             app/dist/latest-linux.yml
-            app/dist/*.blockmap
           if-no-files-found: error
 
   windows:
