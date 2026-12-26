@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('solstice', {
   setPinned: (appName, pinned) => ipcRenderer.invoke('games:pin', appName, pinned),
   startStream: (appName) => ipcRenderer.invoke('stream:start', appName),
   stopStream: () => ipcRenderer.invoke('stream:stop'),
+  reconnect: () => ipcRenderer.invoke('reconnect:start'),
   addToSteam: (appName) => ipcRenderer.invoke('stream:add-steam', appName),
   probe: (address) => ipcRenderer.invoke('host:probe', address),
   testConnection: () => ipcRenderer.invoke('host:test'),
@@ -139,5 +140,10 @@ contextBridge.exposeInMainWorld('solstice', {
     const handler = (_event, session) => callback(session);
     ipcRenderer.on('session:changed', handler);
     return () => ipcRenderer.removeListener('session:changed', handler);
+  },
+  onReconnectChanged: (callback) => {
+    const handler = (_event, info) => callback(info);
+    ipcRenderer.on('reconnect:changed', handler);
+    return () => ipcRenderer.removeListener('reconnect:changed', handler);
   },
 });

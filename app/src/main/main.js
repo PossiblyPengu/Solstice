@@ -67,6 +67,7 @@ function state() {
     gameInputs: selected ? config.gameInputsFor(selected.id) : {},
     gameCommands: selected ? config.gameCommandsFor(selected.id) : {},
     session: engine.session(),
+    reconnect: reconnectState(),
     role: role(),
     hostStatus: host.isSupported() ? host.status() : null,
     docked: docked.isDocked(),
@@ -472,6 +473,7 @@ app.whenReady().then(() => {
       if (!session.onScreen) {
         statsReader.reset();
       } else {
+        cancelReconnect();
         if (config.get().statsOnStart) {
           showStats();
         }
@@ -480,6 +482,11 @@ app.whenReady().then(() => {
         }
       }
     } else {
+      // A reconnect engine that ended cleanly before its stream was on screen
+      // has nothing left to pick up.
+      if (reconnect && reconnect.state === 'connecting' && reconnect.started) {
+        cancelReconnect();
+      }
       hideOverlay();
       hideStats();
       statsReader.reset();
@@ -494,6 +501,10 @@ app.whenReady().then(() => {
 
   // What the engine would have said in a dialog.
   engine.setTroubleListener((text) => send('session:notice', { text, kind: 'error' }));
+
+  // A stream the engine ended with an error is picked up again while the
+  // game is still open on the PC.
+  engine.setEndedListener((info) => reconnectDropped(info));
 
   // The overlay and the stats card are reached with hotkeys while a stream
   // covers the screen.
@@ -545,6 +556,7 @@ app.on('will-quit', () => {
 });
 
 app.on('window-all-closed', () => {
+  cancelReconnect();
   engine.stop();
   // On a PC the host keeps serving from the tray; on the Deck closing the
   // window quits.
@@ -555,6 +567,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  cancelReconnect();
   engine.stop();
   // A pairing left running would leave the engine waiting for a PIN nobody
   // will send.
@@ -570,6 +583,7 @@ app.on('before-quit', () => {
 ipcMain.handle('state:get', () => state());
 
 ipcMain.handle('hosts:select', (_event, id) => {
+  cancelReconnect();
   config.selectHost(id);
   return state();
 });
@@ -617,6 +631,9 @@ ipcMain.handle('hosts:remove', (_event, id) => {
   config.removeHost(id);
   if (id) {
     fs.rmSync(artFolder(id), { recursive: true, force: true });
+  }
+  if (reconnectPlan && !config.hosts().some((entry) => entry.address === reconnectPlan.address)) {
+    cancelReconnect();
   }
   return state();
 });
@@ -700,6 +717,153 @@ ipcMain.handle('games:command', (_event, appName, command) => {
   return state();
 });
 
+// ---- Reconnecting after a dropped stream --------------------------------
+
+// The engine ended with an error while its game is still open on the PC: try
+// the same game, preset and input choices again, up to twice. The stream
+// stopped by hand goes through startStream and stream:stop, never this.
+const RECONNECT_TRIES = 2;
+const RECONNECT_DELAY_MS = 1200;
+let reconnect = null;
+let reconnectPlan = null;
+let reconnectTimer = null;
+let reconnectRun = 0;
+
+function reconnectState() {
+  if (!reconnect) {
+    return null;
+  }
+  const info = {
+    app: reconnect.app,
+    attempt: reconnect.attempt,
+    max: reconnect.max,
+    state: reconnect.state,
+  };
+  if (reconnect.reason) {
+    info.reason = reconnect.reason;
+  }
+  return info;
+}
+
+function sendReconnect() {
+  send('reconnect:changed', reconnectState());
+}
+
+// Ending the stream by hand, switching PC or closing the app cancels any
+// reconnect that is waiting or on its way.
+function cancelReconnect() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  reconnectRun += 1;
+  reconnectPlan = null;
+  if (reconnect) {
+    reconnect = null;
+    sendReconnect();
+  }
+}
+
+// Whether the PC still has that game open. A PC that cannot be asked is given
+// the benefit of the doubt: the try itself will say what is wrong.
+async function gameStillOpen(host, app) {
+  if (!host) {
+    return false;
+  }
+  const info = await discover.identify(host.address, { timeoutMs: 5000 });
+  if (!info) {
+    return true;
+  }
+  if (!info.game) {
+    return false;
+  }
+  const open = config.gameNumbered(host.id, info.game);
+  return !open || open === app;
+}
+
+function failReconnect(plan, attempt, reason) {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  reconnectRun += 1;
+  reconnect = {
+    app: plan.app,
+    attempt,
+    max: RECONNECT_TRIES,
+    state: 'failed',
+    reason: reason || 'The stream could not be started again.',
+  };
+  sendReconnect();
+}
+
+function scheduleReconnect(plan, attempt, delay) {
+  clearTimeout(reconnectTimer);
+  const run = ++reconnectRun;
+  reconnect = { app: plan.app, attempt, max: RECONNECT_TRIES, state: 'connecting' };
+  sendReconnect();
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null;
+    if (run !== reconnectRun || !reconnectPlan) {
+      return;
+    }
+    const host = config.selectedHost();
+    if (!host || host.address !== plan.address || !(await gameStillOpen(host, plan.app))) {
+      if (run === reconnectRun) {
+        cancelReconnect();
+      }
+      return;
+    }
+    if (run !== reconnectRun) {
+      return;
+    }
+    const started = engine.start(plan.address, plan.app, plan.preset, {
+      performanceOverlay: plan.performanceOverlay,
+      input: plan.input,
+      presetMode: plan.presetMode,
+      launchName: plan.launchName,
+    });
+    if (started.ok) {
+      if (reconnect && reconnect.state === 'connecting' && reconnect.attempt === attempt) {
+        reconnect.started = true;
+      }
+      return;
+    }
+    diagnostics.record('engine', `Reconnecting to ${plan.app} failed: ${started.message}`);
+    if (attempt < RECONNECT_TRIES) {
+      scheduleReconnect(plan, attempt + 1, RECONNECT_DELAY_MS);
+    } else {
+      failReconnect(plan, attempt, started.message);
+    }
+  }, delay);
+}
+
+// The engine's own report of an error exit, with what it was streaming.
+function reconnectDropped(info) {
+  if (!info || !info.app) {
+    return;
+  }
+  const host = config.hosts().find((entry) => entry.address === info.address);
+  if (!host) {
+    return;
+  }
+  const plan = {
+    app: info.app,
+    address: info.address,
+    preset: info.preset || null,
+    presetMode: info.presetMode || 'auto',
+    input: info.input || null,
+    launchName: info.launchName || info.app,
+    performanceOverlay: Boolean(info.performanceOverlay),
+  };
+  // A failure while a try was connecting moves on to the next one.
+  const retrying = reconnect && reconnect.state === 'connecting'
+    && reconnectPlan && reconnectPlan.app === plan.app && reconnectPlan.address === plan.address;
+  const attempt = retrying ? reconnect.attempt + 1 : 1;
+  if (attempt > RECONNECT_TRIES) {
+    failReconnect(reconnectPlan || plan, reconnect ? reconnect.attempt : RECONNECT_TRIES, info.reason);
+    return;
+  }
+  reconnectPlan = plan;
+  scheduleReconnect(plan, attempt, RECONNECT_DELAY_MS);
+}
+
 // The same start path for a game picked in the library and for a Steam
 // shortcut that launched the app with the PC and game on its command line.
 function startStream(selected, appName) {
@@ -713,6 +877,7 @@ function startStream(selected, appName) {
   if (running) {
     return { ok: false, message: `Already streaming ${running.app}.`, state: state() };
   }
+  cancelReconnect();
   config.rememberApp(selected.id, appName);
   // A game with a choice of its own streams at that preset instead of the
   // global one; games without a choice keep following the global preset.
@@ -786,8 +951,19 @@ ipcMain.handle('stream:add-steam', (_event, appName) => {
 });
 
 ipcMain.handle('stream:stop', () => {
+  cancelReconnect();
   engine.stop();
   return state();
+});
+
+// Try a dropped stream again from its failed line: two fresh tries with the
+// same game, preset and input choices.
+ipcMain.handle('reconnect:start', () => {
+  if (!reconnectPlan || !reconnect || reconnect.state !== 'failed') {
+    return { ok: false, message: 'There is no dropped stream to reconnect.', state: state() };
+  }
+  scheduleReconnect(reconnectPlan, 1, 0);
+  return { ok: true, state: state() };
 });
 
 // ---- Controlling a running session -------------------------------------
@@ -795,6 +971,7 @@ ipcMain.handle('stream:stop', () => {
 // End the stream here; the game on the PC keeps running, which is what makes a
 // quick "back to the library" different from quitting the game.
 ipcMain.handle('session:end', () => {
+  cancelReconnect();
   engine.stop();
   return state();
 });
@@ -814,6 +991,7 @@ ipcMain.handle('session:quit-game', async () => {
   if (!selected) {
     return { ok: false, message: 'Add your PC first.', state: state() };
   }
+  cancelReconnect();
   const result = await engine.quitApp(selected.address);
   if (!result.ok) {
     return { ...result, state: state() };
@@ -831,6 +1009,7 @@ async function switchPreset(mode, note) {
     return { ok: false, message: 'No stream is running.', state: state() };
   }
   config.setPresets(mode, config.get().presets);
+  cancelReconnect();
   const started = await engine.switchPreset(selected.address, session.app, config.streamingPreset(), mode);
   if (started.ok) {
     const label = mode === 'docked' ? 'Docked' : mode === 'custom' ? 'Custom' : 'Handheld';
@@ -1061,6 +1240,7 @@ ipcMain.handle('trust:remove', (_event, address) => {
 ipcMain.handle('host:status', () => (host.isSupported() ? host.status() : null));
 
 ipcMain.handle('role:set', (_event, chosen) => {
+  cancelReconnect();
   const next = chosen === 'host' || chosen === 'client' ? chosen : null;
   config.get().role = next;
   config.save();

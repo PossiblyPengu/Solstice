@@ -660,6 +660,10 @@ span.backdrop {
   gap: 0.6rem;
 }
 
+.reconnectline span {
+  min-width: 0;
+}
+
 /* ---- the sky ---- */
 
 .sky {

@@ -40,6 +40,9 @@ const view = {
   search: '',
   // Whether the PC list under the top bar's PC chip is open.
   pcMenu: false,
+  // A dropped stream being reconnected, or why it could not be: { app, attempt,
+  // max, state, reason? }, or null.
+  reconnect: null,
 };
 
 const ICONS = {

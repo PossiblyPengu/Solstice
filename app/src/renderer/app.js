@@ -493,6 +493,14 @@ const ACTIONS = {
     render();
   }),
 
+  reconnect: () => during('reconnect', async () => {
+    const result = await window.solstice.reconnect();
+    take(result.state);
+    if (!result.ok) {
+      say(result.message, 'error');
+    }
+  }),
+
   'replace-game': ({ app }) => during('stream', async () => {
     closeSheet();
     await replaceGame(app);
@@ -1249,6 +1257,12 @@ async function load() {
     }
   });
   window.solstice.onHostChanged(reload);
+  window.solstice.onReconnectChanged((info) => {
+    if (view.data) {
+      view.data.reconnect = info || null;
+    }
+    render();
+  });
   window.solstice.onNotice(async (notice) => {
     take(await window.solstice.getState());
     say(notice?.text || null, notice?.kind);

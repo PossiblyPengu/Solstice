@@ -35,6 +35,7 @@ let current = null;
 let listener = null;
 let logListener = null;
 let troubleListener = null;
+let endedListener = null;
 
 // The stream engine's log (its stderr) carries the stats block the stats
 // card shows. Kept separate from the session listener: stats want every
@@ -53,6 +54,12 @@ function setListener(fn) {
 // dialog of its own.
 function setTroubleListener(fn) {
   troubleListener = fn;
+}
+
+// Told when the engine ends with an error rather than a normal end or a stop
+// the app asked for. The caller gets what the stream was, to try it again.
+function setEndedListener(fn) {
+  endedListener = fn;
 }
 
 function notify() {
@@ -788,6 +795,7 @@ function start(address, appName, preset, options = {}) {
         return;
       }
       if (text && !current.quitting) {
+        current.error = String(text).replace(/\s+/g, ' ').trim().slice(0, 400);
         diagnostics.record('engine', `The stream of ${appName} ended: ${text}`);
         troubleListener?.(text);
       }
@@ -814,11 +822,32 @@ function start(address, appName, preset, options = {}) {
   // report a session ended halfway through the switch.
   const onExit = (code) => {
     if (current && current.child === child) {
-      if (!current.stopping && typeof code === 'number' && code !== 0) {
-        const detail = tail.trim().replace(/\s+/g, ' ').slice(-400);
+      const ended = current;
+      const detail = tail.trim().replace(/\s+/g, ' ').slice(-400);
+      const crashed = !ended.stopping && !ended.quitting && typeof code === 'number' && code !== 0;
+      if (crashed) {
         diagnostics.record('engine', `The streaming engine exited with code ${code}${detail ? `: ${detail}` : ''}`);
       }
+      const failed = Boolean(ended.error) || crashed;
+      let reason = ended.error || null;
+      if (crashed && !reason) {
+        const line = tail.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean).pop() || '';
+        reason = `The streaming engine exited with code ${code}${line ? `: ${line.slice(0, 240)}` : ''}.`;
+      }
       current = null;
+      if (failed && endedListener) {
+        endedListener({
+          app: ended.app,
+          address: ended.address,
+          preset: ended.preset,
+          presetMode: ended.presetMode,
+          input: ended.input,
+          launchName: ended.launchName,
+          performanceOverlay: ended.performanceOverlay,
+          reason: reason || 'The streaming engine stopped with an error.',
+          code: typeof code === 'number' ? code : null,
+        });
+      }
       notify();
     }
   };
@@ -833,6 +862,8 @@ function start(address, appName, preset, options = {}) {
     input: options.input || null,
     performanceOverlay: Boolean(options.performanceOverlay),
     onScreen: false,
+    error: null,
+    quitting: false,
     onExit,
   };
   child.on('exit', onExit);
@@ -1200,5 +1231,5 @@ function probe(address, timeoutMs = 1500) {
   });
 }
 
-module.exports = { describe, version, listApps, listArt, parseArt, start, stop, session, probe, streamArgs, followLog, setListener, setLogListener, setTroubleListener, pairArgs, startPairing, cancelPairing, pairingState, setPairingListener, quitArgs, quitApp, switchPreset, pickAsset, downloadEngine };
+module.exports = { describe, version, listApps, listArt, parseArt, start, stop, session, probe, streamArgs, followLog, setListener, setLogListener, setTroubleListener, setEndedListener, pairArgs, startPairing, cancelPairing, pairingState, setPairingListener, quitArgs, quitApp, switchPreset, pickAsset, downloadEngine };
 

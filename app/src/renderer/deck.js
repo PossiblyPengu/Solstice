@@ -91,6 +91,26 @@ function hostLine(more = '', test = false) {
     </div>`;
 }
 
+// The quiet line while a dropped stream is picked up again, and the reason and
+// Reconnect button once its tries are used up.
+function reconnectLine() {
+  const info = view.data.reconnect;
+  if (!info) {
+    return '';
+  }
+  if (info.state === 'failed') {
+    return `
+      <div class="hostline reconnectline">
+        ${sunMark(false)}<span>${escapeHtml(info.app)} stopped. ${escapeHtml(info.reason || 'It could not be reconnected.')}</span>
+        ${button(view.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect', 'reconnect', { kind: 'small', off: view.busy === 'reconnect' })}
+      </div>`;
+  }
+  return `
+    <div class="hostline reconnectline quiet">
+      ${sunMark(null)}<span>Reconnecting to ${escapeHtml(info.app)}… (${info.attempt} of ${info.max})</span>
+    </div>`;
+}
+
 // Above the list: the game that is running, if there is one, else the PC.
 function listLine() {
   const { host, session, games } = view.data;
@@ -128,7 +148,9 @@ function gamePage(name) {
     const mode = session.presetMode || presetMode;
     const other = mode === 'handheld' ? 'docked' : 'handheld';
     eyebrow = `${session.onScreen ? 'Streaming' : 'Starting'} from ${host?.name || session.address}${view.data.docked ? ', docked' : ''}`;
-    line = `<div class="hostline"><span>${escapeHtml(presetName(mode))}: ${escapeHtml(qualityText(mode))}</span></div>`;
+    line = view.data.reconnect?.app === name
+      ? reconnectLine()
+      : `<div class="hostline"><span>${escapeHtml(presetName(mode))}: ${escapeHtml(qualityText(mode))}</span></div>`;
     // Not what a controller is on while the stream still starts: one press too
     // many would end it.
     main = button('End stream', 'stop', { kind: 'primary big', first: session.onScreen, data: { key: 'stop' } });
@@ -141,7 +163,9 @@ function gamePage(name) {
     const open = name === view.openGame && !session;
     const pinned = isPinned(name);
     eyebrow = open ? `Still open on ${host.name}` : lastPlayed(name);
-    line = session ? `<div class="hostline">${sunMark(true)}<span>${escapeHtml(session.app)} is being streamed</span></div>` : hostLine();
+    line = view.data.reconnect?.app === name
+      ? reconnectLine()
+      : session ? `<div class="hostline">${sunMark(true)}<span>${escapeHtml(session.app)} is being streamed</span></div>` : hostLine();
     main = session
       ? button(`Go to ${session.app}`, 'open-page', { kind: 'primary big', first: true, data: { key: 'running', app: session.app } })
       : button(view.busy === 'stream' ? 'Starting…' : open ? 'Resume' : 'Stream', 'stream', { kind: 'primary big', first: true, data: { key: 'stream' } });
@@ -242,7 +266,7 @@ function gamesScreen() {
   return `
     <div class="library">
       <div class="scroller shelves">
-        ${listLine()}
+        ${view.data.reconnect ? reconnectLine() : listLine()}
         ${searchRow()}
         ${shelf('Pinned', pinned)}${shelf('Recently played', played)}${shelf(restTitle, restShown)}
         ${anything ? '' : `<p class="quiet searchempty">No game matches "${escapeHtml(view.search.trim())}".</p>`}
