@@ -81,6 +81,7 @@ jobs:
           cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
           cmake --build native/build
           xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --self-test
+          xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --smoke-test
 
       - name: Package AppImage
         env:

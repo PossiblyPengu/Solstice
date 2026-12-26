@@ -6,6 +6,7 @@
 
 #include <QApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QKeyEvent>
 #include <QTimer>
 #include <QWidget>
@@ -73,6 +74,12 @@ int main(int argc, char **argv) {
     qInfo().noquote() << QStringLiteral("Solstice %1").arg(QString::fromLatin1(SOLSTICE_VERSION));
     return 0;
   }
+  const bool smoke = arguments.contains(QStringLiteral("--smoke-test"));
+  if (smoke) {
+    const QString root = QDir::tempPath() + QStringLiteral("/solstice-smoke-config");
+    QDir(root).removeRecursively();
+    qputenv("XDG_CONFIG_HOME", root.toUtf8());
+  }
 
   Config config;
   Engine engine;
@@ -81,7 +88,11 @@ int main(int argc, char **argv) {
   hotkeys.bind(QStringLiteral("overlay"), [&window]() { window.toggleOverlay(); });
   hotkeys.bind(QStringLiteral("stats"), [&window]() { window.toggleStats(); });
   window.show();
-  window.handleStartupArgs(arguments);
+  if (smoke) {
+    QTimer::singleShot(600, &app, &QCoreApplication::quit);
+  } else {
+    window.handleStartupArgs(arguments);
+  }
 
 #ifdef Q_OS_LINUX
   if (SDL_Init(SDL_INIT_GAMECONTROLLER) == 0) {
