@@ -37,10 +37,10 @@ struct HostOptions {
   QStringList gamepads;
 };
 
-class Host : public QObject {
+class HostManager : public QObject {
   Q_OBJECT
 public:
-  explicit Host(QObject *parent = nullptr);
+  explicit HostManager(QObject *parent = nullptr);
 
   bool supported() const;
   QString engineDir() const;

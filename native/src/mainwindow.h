@@ -36,7 +36,7 @@ class StatsCard;
 class MainWindow : public QMainWindow {
   Q_OBJECT
 public:
-  MainWindow(Config *config, Engine *engine, Host *host, GlobalHotkeys *hotkeys, QWidget *parent = nullptr);
+  MainWindow(Config *config, Engine *engine, HostManager *host, GlobalHotkeys *hotkeys, QWidget *parent = nullptr);
   ~MainWindow() override;
   void handleStartupArgs(const QStringList &args);
   void toggleOverlay();
@@ -96,7 +96,7 @@ private:
 
   Config *config_;
   Engine *engine_;
-  Host *host_;
+  HostManager *host_;
   GlobalHotkeys *hotkeys_;
 
   QStackedWidget *stack_ = nullptr;

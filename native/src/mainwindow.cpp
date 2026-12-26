@@ -222,7 +222,7 @@ bool versionNewer(const QString &candidate, const QString &current) {
 }
 } // namespace
 
-MainWindow::MainWindow(Config *config, Engine *engine, Host *host, GlobalHotkeys *hotkeys, QWidget *parent)
+MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, GlobalHotkeys *hotkeys, QWidget *parent)
   : QMainWindow(parent), config_(config), engine_(engine), host_(host), hotkeys_(hotkeys) {
   qApp->setStyleSheet(QString::fromLatin1(kStyle));
   setWindowTitle(QStringLiteral("Solstice"));
@@ -438,7 +438,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, Host *host, GlobalHotkeys
     rebuildAll();
   });
 
-  connect(host_, &Host::changed, this, [this]() {
+  connect(host_, &HostManager::changed, this, [this]() {
     if (stack_->currentIndex() == hostIndex_) {
       QWidget *focus = QApplication::focusWidget();
       if (!focus || (!qobject_cast<QLineEdit *>(focus) && !qobject_cast<QComboBox *>(focus)
@@ -447,7 +447,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, Host *host, GlobalHotkeys
       }
     }
   });
-  connect(host_, &Host::operationFinished, this, [this](bool ok, const QString &message) {
+  connect(host_, &HostManager::operationFinished, this, [this](bool ok, const QString &message) {
     if (!ok && !message.isEmpty()) {
       errors_.append(QStringLiteral("Host: %1").arg(message));
       QMessageBox::warning(this, QStringLiteral("Solstice Host"), message);
@@ -455,7 +455,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, Host *host, GlobalHotkeys
     refreshDiagnostics();
     if (stack_->currentIndex() == hostIndex_) rebuildHost();
   });
-  connect(host_, &Host::installFinished, this, [this](bool ok, const QString &message) {
+  connect(host_, &HostManager::installFinished, this, [this](bool ok, const QString &message) {
     if (!ok) errors_.append(QStringLiteral("Host setup: %1").arg(message));
     QMessageBox::information(this, QStringLiteral("Solstice Host"), message);
     refreshDiagnostics();

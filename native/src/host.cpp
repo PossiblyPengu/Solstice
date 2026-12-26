@@ -48,9 +48,9 @@ QString plainValue(QString value) {
 }
 } // namespace
 
-Host::Host(QObject *parent) : QObject(parent), network_(new QNetworkAccessManager(this)) {}
+HostManager::HostManager(QObject *parent) : QObject(parent), network_(new QNetworkAccessManager(this)) {}
 
-bool Host::supported() const {
+bool HostManager::supported() const {
 #ifdef Q_OS_WIN
   return true;
 #else
@@ -58,18 +58,18 @@ bool Host::supported() const {
 #endif
 }
 
-QString Host::engineDir() const {
+QString HostManager::engineDir() const {
   const QString programFiles = qEnvironmentVariable("ProgramFiles", QStringLiteral("C:/Program Files"));
   return QDir(programFiles).filePath(kEngineFolder);
 }
 
-QString Host::baseDir() const {
+QString HostManager::baseDir() const {
   QString local = qEnvironmentVariable("LOCALAPPDATA");
   if (local.isEmpty()) local = QDir::homePath() + QStringLiteral("/AppData/Local");
   return QDir(local).filePath(QStringLiteral("Solstice"));
 }
 
-QString Host::settingsPath() const {
+QString HostManager::settingsPath() const {
 #ifdef Q_OS_WIN
   QString base = qEnvironmentVariable("APPDATA");
   if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/AppData/Roaming");
@@ -81,7 +81,7 @@ QString Host::settingsPath() const {
 #endif
 }
 
-QString Host::bundledRoot() const {
+QString HostManager::bundledRoot() const {
   const QStringList candidates{
     QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("host-engine")),
     QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../host-engine")),
@@ -93,7 +93,7 @@ QString Host::bundledRoot() const {
   return QString();
 }
 
-QString Host::bundledVersion() const {
+QString HostManager::bundledVersion() const {
   const QString root = bundledRoot();
   if (root.isEmpty()) return QString();
   QFile file(QDir(root).filePath(QStringLiteral("version.txt")));
@@ -102,14 +102,14 @@ QString Host::bundledVersion() const {
   return text.isEmpty() ? QStringLiteral("bundled") : text;
 }
 
-QString Host::installedVersion() const {
+QString HostManager::installedVersion() const {
   QFile file(QDir(engineDir()).filePath(QStringLiteral("version.txt")));
   if (!file.open(QIODevice::ReadOnly)) return QString();
   const QString text = QString::fromUtf8(file.readAll()).trimmed();
   return text.isEmpty() ? QString() : text;
 }
 
-QString Host::serviceState() {
+QString HostManager::serviceState() {
   const qint64 now = QDateTime::currentMSecsSinceEpoch();
   if (!cachedState_.isEmpty() && now - cachedStateAt_ < 1000) return cachedState_;
   QProcess process;
@@ -130,26 +130,26 @@ QString Host::serviceState() {
   return cachedState_;
 }
 
-bool Host::installed() const {
+bool HostManager::installed() const {
   return !installedVersion().isEmpty() && QFileInfo::exists(QDir(engineDir()).filePath(QStringLiteral("sunshine.exe")))
     && serviceState() != QLatin1String("missing");
 }
 
-bool Host::updateAvailable() const {
+bool HostManager::updateAvailable() const {
   const QString bundled = bundledVersion();
   return supported() && !bundled.isEmpty() && bundled != installedVersion();
 }
 
-bool Host::upgradeAvailable() const {
+bool HostManager::upgradeAvailable() const {
   return supported() && installedVersion().isEmpty()
     && QFileInfo::exists(QDir(baseDir()).filePath(QStringLiteral("engine/sunshine.exe")));
 }
 
-bool Host::running() {
+bool HostManager::running() {
   return serviceState() == QLatin1String("running");
 }
 
-bool Host::streaming() {
+bool HostManager::streaming() {
   const QString log = QDir(engineDir()).filePath(QStringLiteral("config/sunshine.log"));
   QFile file(log);
   if (!file.open(QIODevice::ReadOnly)) return false;
@@ -162,7 +162,7 @@ bool Host::streaming() {
   return connected > ended;
 }
 
-QString Host::controllerDriver() {
+QString HostManager::controllerDriver() {
   if (!supported()) return QString();
   QProcess reg;
   reg.start(QStringLiteral("reg"), {QStringLiteral("query"), QStringLiteral("HKLM\\SYSTEM\\CurrentControlSet\\Enum\\ROOT\\LIBVIRTUALHID")});
@@ -172,7 +172,7 @@ QString Host::controllerDriver() {
   return QString();
 }
 
-QString Host::localAddress() const {
+QString HostManager::localAddress() const {
   for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
     if (!(iface.flags() & QNetworkInterface::IsUp) || (iface.flags() & QNetworkInterface::IsLoopBack)) continue;
     for (const QNetworkAddressEntry &entry : iface.addressEntries()) {
@@ -182,29 +182,29 @@ QString Host::localAddress() const {
   return QString();
 }
 
-QString Host::webUiUrl() const {
+QString HostManager::webUiUrl() const {
   return QStringLiteral("https://localhost:%1").arg(kWebUiPort);
 }
 
-QString Host::webUiAddress() const {
+QString HostManager::webUiAddress() const {
   const QString address = localAddress();
   return address.isEmpty() ? QStringLiteral("https://localhost:%1").arg(kWebUiPort)
                            : QStringLiteral("https://%1:%2").arg(address).arg(kWebUiPort);
 }
 
-QString Host::closeCommand(const QString &folder) {
+QString HostManager::closeCommand(const QString &folder) {
   Q_UNUSED(folder);
   return QString();
 }
 
-QJsonObject Host::settings() const {
+QJsonObject HostManager::settings() const {
   QFile file(settingsPath());
   if (!file.open(QIODevice::ReadOnly)) return {};
   const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
   return document.isObject() ? document.object() : QJsonObject();
 }
 
-void Host::saveSettings(const QJsonObject &object) const {
+void HostManager::saveSettings(const QJsonObject &object) const {
   const QString path = settingsPath();
   QDir().mkpath(QFileInfo(path).absolutePath());
   QFile file(path);
@@ -212,12 +212,12 @@ void Host::saveSettings(const QJsonObject &object) const {
   file.write(QJsonDocument(object).toJson(QJsonDocument::Indented));
 }
 
-Host::Credentials Host::credentials() const {
+HostManager::Credentials HostManager::credentials() const {
   const QJsonObject account = settings().value(QStringLiteral("credentials")).toObject();
   return Credentials{account.value(QStringLiteral("username")).toString(), account.value(QStringLiteral("password")).toString()};
 }
 
-Host::Credentials Host::ensureCredentials() {
+HostManager::Credentials HostManager::ensureCredentials() {
   Credentials account = credentials();
   if (account.valid()) return account;
   account.username = QStringLiteral("solstice");
@@ -231,7 +231,7 @@ Host::Credentials Host::ensureCredentials() {
   return account;
 }
 
-Host::Answer Host::ask(const QString &path, const QString &method, const QJsonObject &body, int timeoutMs) {
+HostManager::Answer HostManager::ask(const QString &path, const QString &method, const QJsonObject &body, int timeoutMs) {
   Answer answer;
   if (!running()) {
     answer.message = QStringLiteral("Start hosting first.");
@@ -300,7 +300,7 @@ Host::Answer Host::ask(const QString &path, const QString &method, const QJsonOb
   return answer;
 }
 
-bool Host::changeConfig(const QJsonObject &values, QString *message) {
+bool HostManager::changeConfig(const QJsonObject &values, QString *message) {
   const Answer now = ask(QStringLiteral("/api/config"), QStringLiteral("GET"));
   if (!now.ok) {
     if (message) *message = now.message;
@@ -316,7 +316,7 @@ bool Host::changeConfig(const QJsonObject &values, QString *message) {
   return saved.ok;
 }
 
-QString Host::configValue(const QString &key) const {
+QString HostManager::configValue(const QString &key) const {
   QFile file(QDir(engineDir()).filePath(QStringLiteral("config/sunshine.conf")));
   if (!file.open(QIODevice::ReadOnly)) return QString();
   for (const QString &line : QString::fromUtf8(file.readAll()).split(QRegularExpression(QStringLiteral("[\\r\\n]+")))) {
@@ -326,18 +326,18 @@ QString Host::configValue(const QString &key) const {
   return QString();
 }
 
-QString Host::setupHash() const {
+QString HostManager::setupHash() const {
   QFile file(QDir(engineDir()).filePath(QStringLiteral("config/sunshine.conf")));
   const QByteArray text = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
   return QString::fromLatin1(QCryptographicHash::hash(controllerDriver().toUtf8() + "\n" + text, QCryptographicHash::Sha256).toHex());
 }
 
-bool Host::needsRestart() {
+bool HostManager::needsRestart() {
   const QString started = settings().value(QStringLiteral("startedWith")).toString();
   return running() && !busy_ && !started.isEmpty() && started != setupHash();
 }
 
-void Host::removeOldEngine() {
+void HostManager::removeOldEngine() {
   const QString old = QDir(baseDir()).filePath(QStringLiteral("engine"));
   QDir dir(old);
   if (!dir.exists()) return;
@@ -349,7 +349,7 @@ void Host::removeOldEngine() {
   }
 }
 
-void Host::runElevated(const QString &script, std::function<void(int)> done) {
+void HostManager::runElevated(const QString &script, std::function<void(int)> done) {
   if (!supported()) {
     if (done) done(1);
     return;
@@ -382,7 +382,7 @@ void Host::runElevated(const QString &script, std::function<void(int)> done) {
   });
 }
 
-QString Host::firewallScript() const {
+QString HostManager::firewallScript() const {
   QStringList lines;
   const QString tcpName = quotePs(kFirewallRule + QStringLiteral(" (TCP)"));
   lines << QStringLiteral("Remove-NetFirewallRule -DisplayName %1 -ErrorAction SilentlyContinue").arg(tcpName);
@@ -393,7 +393,7 @@ QString Host::firewallScript() const {
   return lines.join(QLatin1Char('\n'));
 }
 
-QString Host::installScript(const QString &source, const QString &before, const QString &username, const QString &password) const {
+QString HostManager::installScript(const QString &source, const QString &before, const QString &username, const QString &password) const {
   QString script = QStringLiteral(R"(# Written by Solstice, and run once with administrator rights to set up hosting.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -476,7 +476,7 @@ try {
   return script;
 }
 
-void Host::install() {
+void HostManager::install() {
   if (!supported()) {
     emit installFinished(false, QStringLiteral("The host runs on Windows."));
     return;
@@ -512,7 +512,7 @@ void Host::install() {
   });
 }
 
-void Host::runSc(const QStringList &args, std::function<void(int)> done) {
+void HostManager::runSc(const QStringList &args, std::function<void(int)> done) {
   auto *process = new QProcess(this);
   connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [process, done](int code, QProcess::ExitStatus) {
     process->deleteLater();
@@ -521,7 +521,7 @@ void Host::runSc(const QStringList &args, std::function<void(int)> done) {
   process->start(QStringLiteral("sc.exe"), args);
 }
 
-void Host::finishOperation(bool ok, const QString &message) {
+void HostManager::finishOperation(bool ok, const QString &message) {
   busy_ = false;
   cachedStateAt_ = 0;
   if (!ok) errors_.append(message);
@@ -529,7 +529,7 @@ void Host::finishOperation(bool ok, const QString &message) {
   emit operationFinished(ok, message);
 }
 
-void Host::start() {
+void HostManager::start() {
   if (!supported()) return;
   if (!installed()) {
     emit operationFinished(false, QStringLiteral("This PC has to be set up first."));
@@ -545,7 +545,7 @@ void Host::start() {
   launchServiceStart();
 }
 
-void Host::launchServiceStart() {
+void HostManager::launchServiceStart() {
   runSc({QStringLiteral("start"), kServiceName}, [this](int code) {
     cachedStateAt_ = 0;
     if (code != 0 && code != 1056) {
@@ -556,7 +556,7 @@ void Host::launchServiceStart() {
   });
 }
 
-void Host::pollStart(qint64 startedAt) {
+void HostManager::pollStart(qint64 startedAt) {
   const Answer answer = ask(QStringLiteral("/api/config"), QStringLiteral("GET"), {}, 1000);
   if (answer.ok || answer.unauthorized) {
     QJsonObject stored = settings();
@@ -572,7 +572,7 @@ void Host::pollStart(qint64 startedAt) {
   QTimer::singleShot(500, this, [this, startedAt]() { pollStart(startedAt); });
 }
 
-void Host::stop() {
+void HostManager::stop() {
   if (!supported()) return;
   if (busy_) return;
   busy_ = true;
@@ -580,14 +580,14 @@ void Host::stop() {
   launchServiceStop(false);
 }
 
-void Host::restart() {
+void HostManager::restart() {
   if (!supported() || busy_) return;
   busy_ = true;
   emit changed();
   launchServiceStop(true);
 }
 
-void Host::launchServiceStop(bool thenStart) {
+void HostManager::launchServiceStop(bool thenStart) {
   runSc({QStringLiteral("stop"), kServiceName}, [this, thenStart](int code) {
     cachedStateAt_ = 0;
     if (code != 0 && code != 1062 && code != 1060) {
@@ -598,7 +598,7 @@ void Host::launchServiceStop(bool thenStart) {
   });
 }
 
-void Host::pollStop(qint64 startedAt, bool thenStart) {
+void HostManager::pollStop(qint64 startedAt, bool thenStart) {
   cachedStateAt_ = 0;
   if (serviceState() != QLatin1String("running")) {
     if (thenStart) launchServiceStart();
@@ -612,7 +612,7 @@ void Host::pollStop(qint64 startedAt, bool thenStart) {
   QTimer::singleShot(250, this, [this, startedAt, thenStart]() { pollStop(startedAt, thenStart); });
 }
 
-bool Host::firewallOpen() {
+bool HostManager::firewallOpen() {
   if (!supported()) return false;
   QProcess process;
   process.start(QStringLiteral("netsh"), {QStringLiteral("advfirewall"), QStringLiteral("firewall"), QStringLiteral("show"),
@@ -621,7 +621,7 @@ bool Host::firewallOpen() {
     && QString::fromUtf8(process.readAllStandardOutput()).contains(QStringLiteral("%1 (TCP)").arg(kFirewallRule));
 }
 
-void Host::openFirewall() {
+void HostManager::openFirewall() {
   if (!supported()) return;
   const QString script = QStringLiteral("$ErrorActionPreference = 'Stop'\ntry {\n  %1\n  exit 0\n} catch {\n  exit 19\n}\n").arg(firewallScript());
   runElevated(script, [this](int code) {
@@ -631,12 +631,12 @@ void Host::openFirewall() {
   });
 }
 
-bool Host::startAtLogin() const {
+bool HostManager::startAtLogin() const {
   const QJsonObject stored = settings();
   return stored.contains(QStringLiteral("startAtLogin")) ? stored.value(QStringLiteral("startAtLogin")).toBool(true) : true;
 }
 
-void Host::setStartAtLogin(bool enabled) {
+void HostManager::setStartAtLogin(bool enabled) {
   QJsonObject stored = settings();
   stored.insert(QStringLiteral("startAtLogin"), enabled);
   saveSettings(stored);
@@ -648,7 +648,7 @@ void Host::setStartAtLogin(bool enabled) {
   emit changed();
 }
 
-HostOptions Host::options() {
+HostOptions HostManager::options() {
   HostOptions out;
   const QString stored = configValue(QStringLiteral("gamepad"));
   const QString driver = controllerDriver();
@@ -661,7 +661,7 @@ HostOptions Host::options() {
   return out;
 }
 
-bool Host::setOptions(bool matchScreen, const QString &gamepad, QString *message) {
+bool HostManager::setOptions(bool matchScreen, const QString &gamepad, QString *message) {
   QJsonObject lines;
   lines.insert(QStringLiteral("dd_configuration_option"), matchScreen ? QStringLiteral("verify_only") : QStringLiteral("disabled"));
   lines.insert(QStringLiteral("dd_config_revert_on_disconnect"), QStringLiteral("enabled"));
@@ -671,12 +671,12 @@ bool Host::setOptions(bool matchScreen, const QString &gamepad, QString *message
   return true;
 }
 
-bool Host::engineCanChangeGames(bool streamingNow) {
+bool HostManager::engineCanChangeGames(bool streamingNow) {
   if (running() && streamingNow) return false;
   return true;
 }
 
-QList<HostDevice> Host::pairedClients() {
+QList<HostDevice> HostManager::pairedClients() {
   QList<HostDevice> out;
   QFile file(QDir(engineDir()).filePath(QStringLiteral("config/sunshine_state.json")));
   if (!file.open(QIODevice::ReadOnly)) return out;
@@ -693,7 +693,7 @@ QList<HostDevice> Host::pairedClients() {
   return out;
 }
 
-QList<HostPending> Host::pendingPairings(QString *message) {
+QList<HostPending> HostManager::pendingPairings(QString *message) {
   QList<HostPending> out;
   if (!supported() || !installed()) {
     if (message) *message = QStringLiteral("The host is not running.");
@@ -718,7 +718,7 @@ QList<HostPending> Host::pendingPairings(QString *message) {
   return out;
 }
 
-bool Host::approvePairing(const QString &id, const QString &pin, const QString &name, bool trust, QString *message) {
+bool HostManager::approvePairing(const QString &id, const QString &pin, const QString &name, bool trust, QString *message) {
   QString pairMessage;
   QList<HostPending> pending = pendingPairings(&pairMessage);
   QString address;
@@ -744,13 +744,13 @@ bool Host::approvePairing(const QString &id, const QString &pin, const QString &
   return true;
 }
 
-bool Host::cancelPairing(const QString &id, QString *message) {
+bool HostManager::cancelPairing(const QString &id, QString *message) {
   const Answer answer = ask(QStringLiteral("/api/pin"), QStringLiteral("DELETE"), QJsonObject{{QStringLiteral("pairing_id"), id}});
   if (!answer.ok && message) *message = answer.message;
   return answer.ok;
 }
 
-bool Host::unpairClient(const QString &uuid, QString *message) {
+bool HostManager::unpairClient(const QString &uuid, QString *message) {
   if (!supported()) {
     if (message) *message = QStringLiteral("The host runs on Windows.");
     return false;
@@ -764,7 +764,7 @@ bool Host::unpairClient(const QString &uuid, QString *message) {
   return answer.ok;
 }
 
-QList<HostDevice> Host::trustedDevices() const {
+QList<HostDevice> HostManager::trustedDevices() const {
   QList<HostDevice> out;
   for (const QJsonValue &value : settings().value(QStringLiteral("trusted")).toArray()) {
     const QJsonObject entry = value.toObject();
@@ -775,7 +775,7 @@ QList<HostDevice> Host::trustedDevices() const {
   return out;
 }
 
-void Host::trustDevice(const QString &name, const QString &address) {
+void HostManager::trustDevice(const QString &name, const QString &address) {
   if (address.isEmpty()) return;
   QJsonArray kept;
   for (const QJsonValue &value : settings().value(QStringLiteral("trusted")).toArray()) {
@@ -788,7 +788,7 @@ void Host::trustDevice(const QString &name, const QString &address) {
   saveSettings(stored);
 }
 
-void Host::untrustDevice(const QString &address) {
+void HostManager::untrustDevice(const QString &address) {
   QJsonArray kept;
   for (const QJsonValue &value : settings().value(QStringLiteral("trusted")).toArray()) {
     const QJsonObject entry = value.toObject();
@@ -799,7 +799,7 @@ void Host::untrustDevice(const QString &address) {
   saveSettings(stored);
 }
 
-QList<HostApp> Host::offers() {
+QList<HostApp> HostManager::offers() {
   QList<HostApp> out;
   QFile file(QDir(engineDir()).filePath(QStringLiteral("config/apps.json")));
   if (!file.open(QIODevice::ReadOnly)) return out;
@@ -822,7 +822,7 @@ QList<HostApp> Host::offers() {
   return out;
 }
 
-bool Host::removeGame(const QString &id, QString *message) {
+bool HostManager::removeGame(const QString &id, QString *message) {
   if (id.isEmpty()) {
     if (message) *message = QStringLiteral("Only games Solstice added can be removed here.");
     return false;
@@ -848,7 +848,7 @@ bool Host::removeGame(const QString &id, QString *message) {
   return answer.ok;
 }
 
-bool Host::addProgram(const QString &file, QString *message) {
+bool HostManager::addProgram(const QString &file, QString *message) {
   const QFileInfo info(file);
   if (!info.exists()) {
     if (message) *message = QStringLiteral("That program could not be read.");

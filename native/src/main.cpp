@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
 
   Config config;
   Engine engine;
-  Host host;
+  HostManager host;
   GlobalHotkeys hotkeys;
   MainWindow window(&config, &engine, &host, &hotkeys);
   hotkeys.bind(QStringLiteral("overlay"), [&window]() { window.toggleOverlay(); });
