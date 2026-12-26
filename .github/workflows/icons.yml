@@ -10,6 +10,8 @@ on:
       - assets/solstice.svg
       - app/build/icon-small.svg
       - app/scripts/make-icons.js
+      - app/package.json
+      - .github/workflows/icons.yml
   workflow_dispatch:
 
 permissions:
