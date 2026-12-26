@@ -30,6 +30,14 @@ jobs:
         working-directory: app
         run: npm install --no-audit --no-fund
 
+      # The SVG drawings are the source; the .ico and .png are drawn from
+      # them here so a changed drawing always reaches the build.
+      - name: Draw the app icons
+        working-directory: app
+        run: |
+          command -v xvfb-run || { sudo apt-get update -q && sudo apt-get install -qy xvfb; }
+          xvfb-run -a -s '-screen 0 1280x800x24' npm run icons
+
       - name: Check syntax
         working-directory: app
         run: npm run check
@@ -100,6 +108,12 @@ jobs:
       - name: Install dependencies
         working-directory: app
         run: npm install --no-audit --no-fund
+
+      # The SVG drawings are the source; the .ico and .png are drawn from
+      # them here so a changed drawing always reaches the installer.
+      - name: Draw the app icons
+        working-directory: app
+        run: npm run icons
 
       - name: Check syntax
         working-directory: app

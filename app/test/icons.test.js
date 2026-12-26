@@ -2,15 +2,13 @@
 
 // Tests for the icon files: without build/icon.ico and build/icon.png the app
 // ships with Electron's own icon and nothing fails, so this does. It reads the
-// files the way Windows does and looks for the ring's two colours.
+// files the way Windows does and looks for the sun, the moon and the dark sky.
 //   node app/test/icons.test.js
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const app = path.join(__dirname, '..');
-const SUN = [0xf6, 0xb7, 0x3c];
-const MOON = [0xc9, 0xd6, 0xff];
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
 const ico = fs.readFileSync(path.join(app, 'build', 'icon.ico'));
@@ -37,20 +35,28 @@ function pixel(size, x, y) {
   return [data[at + 2], data[at + 1], data[at], data[at + 3]];
 }
 
-function near(actual, wanted, what) {
-  wanted.forEach((value, i) => assert.ok(Math.abs(actual[i] - value) < 24, `${what}: ${actual} is not ${wanted}`));
+// The drawings live in a 512-unit square; a test looks at the same place on
+// each size, in the middle of a whole pixel.
+function sample(size, x, y) {
+  return pixel(size, Math.floor((size * x) / 512), Math.floor((size * y) / 512));
 }
 
-for (const size of [16, 20, 24, 32]) { // (the bolder ring: 40 to 128 and 384 to 472 of 512)
-  const middle = Math.floor(size / 2);
-  near(pixel(size, Math.floor(size * 0.16), middle), [...SUN, 255], `the sun at ${size}`);
-  near(pixel(size, Math.floor(size * 0.83), middle), [...MOON, 255], `the moon at ${size}`);
-  near(pixel(size, middle, middle), [0x12, 0x15, 0x1d, 255], `the middle at ${size}`);
+const isSun = ([r, g, b, a]) => a === 255 && r > 200 && g > 120 && g < 235 && b < 170;
+const isMoon = ([r, g, b, a]) => a === 255 && r > 130 && g > 140 && b > 170 && b > r;
+const isNight = ([r, g, b, a]) => a === 255 && r < 80 && g < 90 && b < 130;
+
+// At 32 pixels and less the bolder sun and crescent moon carry the icon.
+for (const size of [16, 20, 24, 32]) {
+  assert.ok(isSun(sample(size, 192, 300)), `the sun at ${size}: ${sample(size, 192, 300)}`);
+  assert.ok(isMoon(sample(size, 430, 250)), `the moon at ${size}: ${sample(size, 430, 250)}`);
+  assert.ok(isNight(sample(size, 256, 84)), `the sky at ${size}: ${sample(size, 256, 84)}`);
   assert.ok(pixel(size, 0, 0)[3] < 200, `the corner at ${size} is not rounded`);
 }
-for (const size of [40, 48, 64, 128]) { // (the mark itself: 88 to 122 and 378 to 420 of 512)
-  near(pixel(size, Math.floor(size * 0.21), Math.floor(size / 2)), [...SUN, 255], `the sun at ${size}`);
-  near(pixel(size, Math.floor(size * 0.77), Math.floor(size / 2)), [...MOON, 255], `the moon at ${size}`);
+// Bigger sizes carry the full drawing: the sun, the crescent and the night sky.
+for (const size of [40, 48, 64, 128]) {
+  assert.ok(isSun(sample(size, 192, 316)), `the sun at ${size}: ${sample(size, 192, 316)}`);
+  assert.ok(isMoon(sample(size, 410, 250)), `the moon at ${size}: ${sample(size, 410, 250)}`);
+  assert.ok(isNight(sample(size, 256, 60)), `the sky at ${size}: ${sample(size, 256, 60)}`);
 }
 assert.ok(pictures.get(256).subarray(0, 8).equals(PNG));
 
