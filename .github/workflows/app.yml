@@ -78,8 +78,8 @@ jobs:
           engine="dist/linux-unpacked/resources/bin/moonlight"
           test -x "$engine"
           sudo apt-get update -q
-          sudo apt-get install -qy libegl1 libgl1 libopengl0
-          APPIMAGE_EXTRACT_AND_RUN=1 "$engine" --version
+          sudo apt-get install -qy libegl1 libgl1 libopengl0 xvfb
+          xvfb-run -a -s '-screen 0 1280x800x24' env APPIMAGE_EXTRACT_AND_RUN=1 "$engine" --version
 
       - uses: actions/upload-artifact@v4
         with:
