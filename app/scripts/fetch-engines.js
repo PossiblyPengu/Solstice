@@ -147,8 +147,14 @@ function verifyDigest(file, asset) {
 function extractZip(file, destination) {
   fs.rmSync(destination, { recursive: true, force: true });
   fs.mkdirSync(destination, { recursive: true });
-  let result;
-  if (process.platform === 'win32') {
+  // bsdtar (tar.exe) ships with Windows and Linux, streams the archive rather
+  // than loading it into PowerShell's memory, and keeps every folder intact.
+  let result = spawnSync('tar', ['-xf', file, '-C', destination], {
+    encoding: 'utf8',
+    timeout: 180000,
+    windowsHide: true,
+  });
+  if (result.status !== 0 && process.platform === 'win32') {
     const quote = (value) => String(value).replace(/'/g, "''");
     const script = `Expand-Archive -LiteralPath '${quote(file)}' -DestinationPath '${quote(destination)}' -Force`;
     result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
@@ -156,15 +162,34 @@ function extractZip(file, destination) {
       timeout: 180000,
       windowsHide: true,
     });
-  } else {
-    result = spawnSync('unzip', ['-q', '-o', file, '-d', destination], {
-      encoding: 'utf8',
-      timeout: 180000,
-    });
   }
   if (result.status !== 0) {
     throw new Error(`Could not unpack ${path.basename(file)}: ${(result.stderr || result.stdout || '').trim()}`);
   }
+}
+
+function listFiles(directory, found = [], depth = 0) {
+  if (depth > 4 || found.length >= 30) {
+    return found;
+  }
+  let entries;
+  try {
+    entries = fs.readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return found;
+  }
+  for (const entry of entries) {
+    if (found.length >= 30) {
+      break;
+    }
+    if (entry.isDirectory()) {
+      found.push(`${entry.name}/`);
+      listFiles(path.join(directory, entry.name), found, depth + 1);
+    } else {
+      found.push(entry.name);
+    }
+  }
+  return found;
 }
 
 function findFile(directory, name) {
@@ -238,7 +263,7 @@ async function stageMoonlight(platform) {
       extractZip(file, unpacked);
       const exe = findFile(unpacked, 'Moonlight.exe');
       if (!exe) {
-        throw new Error(`${asset.name} did not contain Moonlight.exe`);
+        throw new Error(`${asset.name} did not contain Moonlight.exe; archive had: ${listFiles(unpacked).join(', ')}`);
       }
       copyDirectory(path.dirname(exe), target);
     }
@@ -261,7 +286,7 @@ async function stageSunshine(platform) {
     extractZip(file, unpacked);
     const exe = findFile(unpacked, 'sunshine.exe');
     if (!exe) {
-      throw new Error(`${asset.name} did not contain sunshine.exe`);
+      throw new Error(`${asset.name} did not contain sunshine.exe; archive had: ${listFiles(unpacked).join(', ')}`);
     }
     copyDirectory(path.dirname(exe), target);
     fs.writeFileSync(path.join(target, 'version.txt'), release.tag_name || asset.name, 'utf8');
