@@ -139,7 +139,7 @@ private:
     return y + lineHeight - rect.y() + bottom;
   }
   int smartSpacing(QStyle::PixelMetric metric) const {
-    if (QLayout *parent = qobject_cast<QLayout *>(parent())) return parent->spacing();
+    if (QLayout *layout = qobject_cast<QLayout *>(this->parent())) return layout->spacing();
     if (QWidget *widget = parentWidget()) return widget->style()->pixelMetric(metric, nullptr, widget);
     return 6;
   }
