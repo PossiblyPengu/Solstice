@@ -131,6 +131,7 @@ private:
   QTextEdit *diagnosticsText_ = nullptr;
   QLabel *updateStatus_ = nullptr;
   QPushButton *updateDownload_ = nullptr;
+  QPushButton *engineDownload_ = nullptr;
   QLabel *engineInfo_ = nullptr;
   QStringList errors_;
 

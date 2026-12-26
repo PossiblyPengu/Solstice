@@ -715,13 +715,23 @@ QWidget *MainWindow::buildSettingsPage() {
   diagnosticsText_ = new QTextEdit(diagnostics);
   diagnosticsText_->setReadOnly(true);
   auto *copyReport = new QPushButton(QStringLiteral("Copy report"), diagnostics);
+  engineDownload_ = new QPushButton(QStringLiteral("Download engine"), diagnostics);
   connect(copyReport, &QPushButton::clicked, this, [this]() {
     QApplication::clipboard()->setText(diagnosticsText_->toPlainText());
     QMessageBox::information(this, QStringLiteral("Diagnostics"), QStringLiteral("Report copied."));
   });
+  connect(engineDownload_, &QPushButton::clicked, this, [this]() {
+    statusLabel_->setText(QStringLiteral("Downloading the streaming engine…"));
+    engineDownload_->setEnabled(false);
+    engine_->downloadEngine();
+  });
   diagnosticsLayout->addWidget(engineInfo_);
   diagnosticsLayout->addWidget(diagnosticsText_, 1);
-  diagnosticsLayout->addWidget(copyReport, 0, Qt::AlignRight);
+  auto *diagnosticsButtons = new QHBoxLayout();
+  diagnosticsButtons->addWidget(engineDownload_);
+  diagnosticsButtons->addStretch();
+  diagnosticsButtons->addWidget(copyReport);
+  diagnosticsLayout->addLayout(diagnosticsButtons);
   tabs->addTab(diagnostics, QStringLiteral("Diagnostics"));
 
   // Updates
@@ -844,6 +854,9 @@ void MainWindow::refreshDiagnostics() {
     engineInfo_->setText(QStringLiteral("Streaming engine: %1\nPath: %2\nVersion: %3")
       .arg(engine_->label(), engine_->path().isEmpty() ? QStringLiteral("none") : engine_->path(),
            engine_->version().isEmpty() ? QStringLiteral("not reported") : engine_->version()));
+  }
+  if (engineDownload_) {
+    engineDownload_->setEnabled(!engine_->available());
   }
   if (diagnosticsText_) {
     QStringList lines;
