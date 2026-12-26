@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <!-- Solstice: the sun and moon as one ring. A gold sun half with tapered
-       rays meets a silver crescent moon half over a midnight tile. -->
+       rays meets a silver crescent moon, on a midnight tile. -->
   <defs>
     <clipPath id="tile">
       <rect width="512" height="512" rx="112"/>
@@ -40,10 +40,18 @@
       <stop offset="0.45" stop-color="#ffffff" stop-opacity="0.5"/>
       <stop offset="1" stop-color="#ffffff" stop-opacity="0.2"/>
     </linearGradient>
-    <mask id="ringMask">
+    <!-- the sun's left half ring -->
+    <mask id="sunMask">
       <rect width="512" height="512" fill="#000000"/>
       <circle cx="256" cy="256" r="172" fill="#ffffff"/>
       <circle cx="256" cy="256" r="126" fill="#000000"/>
+      <rect x="256" y="0" width="256" height="512" fill="#000000"/>
+    </mask>
+    <!-- the crescent moon: the outer circle with a larger circle cut from the left -->
+    <mask id="moonMask">
+      <rect width="512" height="512" fill="#000000"/>
+      <circle cx="256" cy="256" r="172" fill="#ffffff"/>
+      <circle cx="66" cy="256" r="256.29" fill="#000000"/>
     </mask>
   </defs>
 
@@ -75,19 +83,23 @@
       <path transform="translate(256 256) rotate(264)" d="M188 -7.5 Q205 -6.5 216 0 Q205 6.5 188 7.5 Z"/>
     </g>
 
-    <!-- the ring: sun on the left, crescent moon on the right -->
-    <g mask="url(#ringMask)">
-      <rect x="0" y="0" width="256" height="512" fill="url(#sunBand)"/>
-      <rect x="256" y="0" width="256" height="512" fill="url(#moonBand)"/>
+    <!-- the sun half -->
+    <g mask="url(#sunMask)">
+      <rect x="0" y="0" width="512" height="512" fill="url(#sunBand)"/>
+      <path d="M 118 190 A 172 172 0 0 1 232 96" fill="none" stroke="#ffffff" stroke-opacity="0.2" stroke-width="10" stroke-linecap="round"/>
+    </g>
+    <!-- the crescent moon -->
+    <g mask="url(#moonMask)">
+      <rect x="0" y="0" width="512" height="512" fill="url(#moonBand)"/>
       <g fill="#5f77b8" opacity="0.14">
         <circle cx="386" cy="208" r="13"/>
         <circle cx="410" cy="286" r="9"/>
         <circle cx="372" cy="340" r="10"/>
       </g>
-      <path d="M 118 190 A 172 172 0 0 1 232 96" fill="none" stroke="#ffffff" stroke-opacity="0.2" stroke-width="10" stroke-linecap="round"/>
     </g>
     <circle cx="256" cy="256" r="172" fill="none" stroke="url(#rim)" stroke-width="7"/>
-    <circle cx="256" cy="256" r="126" fill="none" stroke="#050810" stroke-opacity="0.45" stroke-width="6"/>
+    <path d="M 256 130 A 126 126 0 0 0 256 382" fill="none" stroke="#050810" stroke-opacity="0.45" stroke-width="6"/>
+    <path d="M 256 84 A 256.29 256.29 0 0 1 256 428" fill="none" stroke="#050810" stroke-opacity="0.45" stroke-width="6"/>
 
     <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="5"/>
   </g>

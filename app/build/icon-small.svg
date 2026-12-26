@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- assets/solstice.svg for 32 pixels and less: the sun and moon ring,
-       larger and bolder, without the rays, stars and fine outlines that blur. -->
+  <!-- assets/solstice.svg for 32 pixels and less: the bold sun half and
+       crescent moon of the ring, without rays, stars and fine outlines. -->
   <defs>
     <clipPath id="tile">
       <rect width="512" height="512" rx="112"/>
@@ -21,19 +21,24 @@
       <stop offset="0.8" stop-color="#b7c8ee"/>
       <stop offset="1" stop-color="#93a7dc"/>
     </linearGradient>
-    <mask id="ringMask">
+    <mask id="sunMask">
       <rect width="512" height="512" fill="#000000"/>
       <circle cx="256" cy="256" r="194" fill="#ffffff"/>
       <circle cx="256" cy="256" r="116" fill="#000000"/>
+      <rect x="256" y="0" width="256" height="512" fill="#000000"/>
+    </mask>
+    <mask id="moonMask">
+      <rect width="512" height="512" fill="#000000"/>
+      <circle cx="256" cy="256" r="194" fill="#ffffff"/>
+      <circle cx="41.6" cy="256" r="289.14" fill="#000000"/>
     </mask>
   </defs>
   <g clip-path="url(#tile)">
     <rect width="512" height="512" fill="url(#bg)"/>
-    <g mask="url(#ringMask)">
-      <rect x="0" y="0" width="256" height="512" fill="url(#sunBand)"/>
-      <rect x="256" y="0" width="256" height="512" fill="url(#moonBand)"/>
-    </g>
+    <rect x="0" y="0" width="512" height="512" fill="url(#sunBand)" mask="url(#sunMask)"/>
+    <rect x="0" y="0" width="512" height="512" fill="url(#moonBand)" mask="url(#moonMask)"/>
     <circle cx="256" cy="256" r="194" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="8"/>
-    <circle cx="256" cy="256" r="116" fill="none" stroke="#050810" stroke-opacity="0.4" stroke-width="6"/>
+    <path d="M 256 140 A 116 116 0 0 0 256 372" fill="none" stroke="#050810" stroke-opacity="0.4" stroke-width="6"/>
+    <path d="M 256 62 A 289.14 289.14 0 0 1 256 450" fill="none" stroke="#050810" stroke-opacity="0.4" stroke-width="6"/>
   </g>
 </svg>
