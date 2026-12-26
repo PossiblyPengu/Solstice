@@ -201,16 +201,20 @@ jobs:
           arch: win64_msvc2022_64
           cache: true
 
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Build native Windows app
         shell: pwsh
         run: |
           Copy-Item app\build\icon.ico native\resources\solstice.ico -Force
-          cmake -S native -B native/build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release
-          cmake --build native/build --config Release
+          cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/build
           $dist = 'native\dist\windows'
           Remove-Item -Recurse -Force $dist -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $dist | Out-Null
-          Copy-Item native\build\Release\solstice.exe $dist
+          Copy-Item native\build\solstice.exe $dist
           Copy-Item app\bin\* $dist -Recurse -Force
           Copy-Item app\host-engine $dist\host-engine -Recurse -Force
           $windeployqt = Join-Path $env:QT_ROOT_DIR 'bin\windeployqt.exe'
