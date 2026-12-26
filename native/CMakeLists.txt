@@ -17,6 +17,7 @@ qt_add_executable(solstice
   src/main.cpp
   src/config.cpp src/config.h
   src/engine.cpp src/engine.h
+  src/host.cpp src/host.h
   src/mainwindow.cpp src/mainwindow.h
   src/overlay.cpp src/overlay.h
   src/hotkeys.cpp src/hotkeys.h
@@ -36,7 +37,11 @@ if(UNIX AND NOT APPLE)
 endif()
 
 if(WIN32)
+  file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/solstice.ico" SOLSTICE_ICON_PATH)
+  configure_file(resources/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
+  target_sources(solstice PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
   set_target_properties(solstice PROPERTIES WIN32_EXECUTABLE TRUE)
+  target_compile_options(solstice PRIVATE /utf-8)
 endif()
 
 install(TARGETS solstice RUNTIME DESTINATION bin)

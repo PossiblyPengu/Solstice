@@ -5,6 +5,7 @@
 #include "steam.h"
 #include "version.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -48,6 +49,8 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QSystemTrayIcon>
+#include <QMenu>
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QTimer>
@@ -219,8 +222,8 @@ bool versionNewer(const QString &candidate, const QString &current) {
 }
 } // namespace
 
-MainWindow::MainWindow(Config *config, Engine *engine, GlobalHotkeys *hotkeys, QWidget *parent)
-  : QMainWindow(parent), config_(config), engine_(engine), hotkeys_(hotkeys) {
+MainWindow::MainWindow(Config *config, Engine *engine, Host *host, GlobalHotkeys *hotkeys, QWidget *parent)
+  : QMainWindow(parent), config_(config), engine_(engine), host_(host), hotkeys_(hotkeys) {
   qApp->setStyleSheet(QString::fromLatin1(kStyle));
   setWindowTitle(QStringLiteral("Solstice"));
   setWindowIcon(QIcon(QStringLiteral(":/solstice/resources/solstice.png")));
@@ -238,6 +241,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, GlobalHotkeys *hotkeys, Q
   stack_->addWidget(buildDetailPage());
   stack_->addWidget(buildPcsPage());
   stack_->addWidget(buildSettingsPage());
+  stack_->addWidget(buildHostPage());
   rootLayout->addWidget(stack_, 1);
   setCentralWidget(root);
 
@@ -434,8 +438,45 @@ MainWindow::MainWindow(Config *config, Engine *engine, GlobalHotkeys *hotkeys, Q
     rebuildAll();
   });
 
+  connect(host_, &Host::changed, this, [this]() {
+    if (stack_->currentIndex() == hostIndex_) {
+      QWidget *focus = QApplication::focusWidget();
+      if (!focus || (!qobject_cast<QLineEdit *>(focus) && !qobject_cast<QComboBox *>(focus)
+                     && !qobject_cast<QSpinBox *>(focus) && !qobject_cast<QCheckBox *>(focus))) {
+        rebuildHost();
+      }
+    }
+  });
+  connect(host_, &Host::operationFinished, this, [this](bool ok, const QString &message) {
+    if (!ok && !message.isEmpty()) {
+      errors_.append(QStringLiteral("Host: %1").arg(message));
+      QMessageBox::warning(this, QStringLiteral("Solstice Host"), message);
+    }
+    refreshDiagnostics();
+    if (stack_->currentIndex() == hostIndex_) rebuildHost();
+  });
+  connect(host_, &Host::installFinished, this, [this](bool ok, const QString &message) {
+    if (!ok) errors_.append(QStringLiteral("Host setup: %1").arg(message));
+    QMessageBox::information(this, QStringLiteral("Solstice Host"), message);
+    refreshDiagnostics();
+    if (stack_->currentIndex() == hostIndex_) rebuildHost();
+  });
+  hostTimer_ = new QTimer(this);
+  hostTimer_->setInterval(4000);
+  connect(hostTimer_, &QTimer::timeout, this, [this]() {
+    if (!host_->supported() || stack_->currentIndex() != hostIndex_) return;
+    QWidget *focus = QApplication::focusWidget();
+    if (focus && (qobject_cast<QLineEdit *>(focus) || qobject_cast<QComboBox *>(focus)
+                  || qobject_cast<QSpinBox *>(focus) || qobject_cast<QCheckBox *>(focus))) return;
+    rebuildHost();
+  });
+  hostTimer_->start();
+  if (host_->supported()) setupTray();
+
   network_ = new QNetworkAccessManager(this);
   rebuildAll();
+  if (host_->supported() && config_->role != QLatin1String("client")) showHost();
+  else showLibrary();
   QTimer::singleShot(1500, this, [this]() { checkForUpdates(true); });
 }
 
@@ -464,6 +505,13 @@ QWidget *MainWindow::buildTopBar() {
     tab->setObjectName(QStringLiteral("tab"));
     tab->setCursor(Qt::PointingHandCursor);
     layout->addWidget(tab);
+  }
+  if (host_->supported()) {
+    tabHost_ = new QPushButton(QStringLiteral("This PC"), bar);
+    tabHost_->setObjectName(QStringLiteral("tab"));
+    tabHost_->setCursor(Qt::PointingHandCursor);
+    layout->addWidget(tabHost_);
+    connect(tabHost_, &QPushButton::clicked, this, &MainWindow::showHost);
   }
   connect(tabGames_, &QPushButton::clicked, this, &MainWindow::showLibrary);
   connect(tabPcs_, &QPushButton::clicked, this, &MainWindow::showPcs);
@@ -981,9 +1029,11 @@ void MainWindow::openGame(const QString &name) {
     tabGames_->setProperty("on", true);
     tabPcs_->setProperty("on", false);
     tabSettings_->setProperty("on", false);
-    style()->unpolish(tabGames_); style()->polish(tabGames_);
-    style()->unpolish(tabPcs_); style()->polish(tabPcs_);
-    style()->unpolish(tabSettings_); style()->polish(tabSettings_);
+    if (tabHost_) tabHost_->setProperty("on", false);
+    for (QPushButton *tab : {tabGames_, tabPcs_, tabSettings_, tabHost_}) {
+      if (!tab) continue;
+      style()->unpolish(tab); style()->polish(tab);
+    }
   }
 }
 
@@ -1354,7 +1404,11 @@ void MainWindow::showLibrary() {
     tabGames_->setProperty("on", true);
     tabPcs_->setProperty("on", false);
     tabSettings_->setProperty("on", false);
-    for (QPushButton *tab : {tabGames_, tabPcs_, tabSettings_}) { style()->unpolish(tab); style()->polish(tab); }
+    if (tabHost_) tabHost_->setProperty("on", false);
+    for (QPushButton *tab : {tabGames_, tabPcs_, tabSettings_, tabHost_}) {
+      if (!tab) continue;
+      style()->unpolish(tab); style()->polish(tab);
+    }
   }
   rebuildLibrary();
 }
@@ -1365,7 +1419,11 @@ void MainWindow::showPcs() {
     tabGames_->setProperty("on", false);
     tabPcs_->setProperty("on", true);
     tabSettings_->setProperty("on", false);
-    for (QPushButton *tab : {tabGames_, tabPcs_, tabSettings_}) { style()->unpolish(tab); style()->polish(tab); }
+    if (tabHost_) tabHost_->setProperty("on", false);
+    for (QPushButton *tab : {tabGames_, tabPcs_, tabSettings_, tabHost_}) {
+      if (!tab) continue;
+      style()->unpolish(tab); style()->polish(tab);
+    }
   }
   rebuildPcs();
 }
@@ -1376,9 +1434,32 @@ void MainWindow::showSettings() {
     tabGames_->setProperty("on", false);
     tabPcs_->setProperty("on", false);
     tabSettings_->setProperty("on", true);
-    for (QPushButton *tab : {tabGames_, tabPcs_, tabSettings_}) { style()->unpolish(tab); style()->polish(tab); }
+    if (tabHost_) tabHost_->setProperty("on", false);
+    for (QPushButton *tab : {tabGames_, tabPcs_, tabSettings_, tabHost_}) {
+      if (!tab) continue;
+      style()->unpolish(tab); style()->polish(tab);
+    }
   }
   refreshSettings();
+}
+
+void MainWindow::showHost() {
+  if (!host_->supported()) {
+    showLibrary();
+    return;
+  }
+  stack_->setCurrentIndex(hostIndex_);
+  if (tabHost_) {
+    tabGames_->setProperty("on", false);
+    tabPcs_->setProperty("on", false);
+    tabSettings_->setProperty("on", false);
+    tabHost_->setProperty("on", true);
+    for (QPushButton *tab : {tabGames_, tabPcs_, tabSettings_, tabHost_}) {
+      if (!tab) continue;
+      style()->unpolish(tab); style()->polish(tab);
+    }
+  }
+  rebuildHost();
 }
 
 QPixmap MainWindow::coverFor(const QString &name, const QSize &size) const {
@@ -1592,7 +1673,358 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
   QMainWindow::keyPressEvent(event);
 }
 
+QWidget *MainWindow::buildHostPage() {
+  hostPage_ = new QWidget(this);
+  auto *layout = new QVBoxLayout(hostPage_);
+  layout->setContentsMargins(26, 10, 26, 22);
+  auto *scroll = new QScrollArea(hostPage_);
+  scroll->setWidgetResizable(true);
+  hostContent_ = new QWidget(scroll);
+  hostLayout_ = new QVBoxLayout(hostContent_);
+  hostLayout_->setContentsMargins(0, 0, 0, 0);
+  hostLayout_->setSpacing(14);
+  hostLayout_->setAlignment(Qt::AlignTop);
+  scroll->setWidget(hostContent_);
+  layout->addWidget(scroll, 1);
+  return hostPage_;
+}
+
+void MainWindow::rebuildHost() {
+  if (!hostLayout_ || !hostPage_) return;
+  if (!host_->supported()) return;
+  clearLayout(hostLayout_);
+  const bool installed = host_->installed();
+  const bool running = host_->running();
+  const bool busy = host_->operationBusy();
+  const bool streaming = running && host_->streaming();
+  const QString installedVersion = host_->installedVersion();
+  const QString bundledVersion = host_->bundledVersion();
+
+  auto *header = new QHBoxLayout();
+  auto *title = new QLabel(QStringLiteral("This PC is a host"), hostContent_);
+  title->setObjectName(QStringLiteral("title"));
+  auto *subtitle = new QLabel(installed
+      ? QStringLiteral("Solstice Host %1").arg(installedVersion)
+      : (host_->upgradeAvailable() ? QStringLiteral("Old hosting files found") : QStringLiteral("Not set up yet")), hostContent_);
+  subtitle->setObjectName(QStringLiteral("muted"));
+  header->addWidget(title);
+  header->addWidget(subtitle);
+  header->addStretch();
+  if (installed) {
+    auto *startStop = new QPushButton(busy ? QStringLiteral("Working…")
+      : (running ? QStringLiteral("Stop hosting") : QStringLiteral("Start hosting")), hostContent_);
+    startStop->setObjectName(running ? QStringLiteral("danger") : QStringLiteral("primary"));
+    startStop->setEnabled(!busy);
+    connect(startStop, &QPushButton::clicked, this, [this, running]() {
+      if (running) host_->stop();
+      else host_->start();
+    });
+    header->addWidget(startStop);
+    auto *web = new QPushButton(QStringLiteral("Web UI"), hostContent_);
+    connect(web, &QPushButton::clicked, this, [this]() { QDesktopServices::openUrl(QUrl(host_->webUiUrl())); });
+    header->addWidget(web);
+    if (host_->needsRestart() && !streaming) {
+      auto *restart = new QPushButton(QStringLiteral("Restart engine"), hostContent_);
+      connect(restart, &QPushButton::clicked, this, [this]() { host_->restart(); });
+      header->addWidget(restart);
+    }
+  } else {
+    auto *setup = new QPushButton(busy ? QStringLiteral("Setting up…") : QStringLiteral("Set up this PC"), hostContent_);
+    setup->setObjectName(QStringLiteral("primary"));
+    setup->setEnabled(!busy);
+    connect(setup, &QPushButton::clicked, this, [this]() { host_->install(); });
+    header->addWidget(setup);
+  }
+  auto *refresh = new QPushButton(QStringLiteral("Refresh"), hostContent_);
+  connect(refresh, &QPushButton::clicked, this, [this]() { rebuildHost(); });
+  header->addWidget(refresh);
+  hostLayout_->addLayout(header);
+
+  auto *hero = new QFrame(hostContent_);
+  hero->setObjectName(QStringLiteral("card"));
+  auto *heroLayout = new QVBoxLayout(hero);
+  heroLayout->setContentsMargins(22, 18, 22, 18);
+  QString stateText;
+  QString stateHint;
+  if (busy) { stateText = QStringLiteral("Getting ready"); stateHint = QStringLiteral("The host engine is starting or stopping."); }
+  else if (streaming) { stateText = QStringLiteral("Streaming now"); stateHint = QStringLiteral("A Deck is playing from this PC."); }
+  else if (running) { stateText = QStringLiteral("Waiting for a Deck"); stateHint = QStringLiteral("The host engine is running on this network."); }
+  else if (installed) { stateText = QStringLiteral("Host stopped"); stateHint = QStringLiteral("Start hosting when a Deck is ready to connect."); }
+  else { stateText = QStringLiteral("Not set up"); stateHint = QStringLiteral("Set up this PC to install the bundled Sunshine host engine."); }
+  auto *stateLabel = new QLabel(stateText, hero);
+  stateLabel->setStyleSheet(QStringLiteral("font-size: 26px; font-weight: 700;"));
+  auto *stateSub = new QLabel(stateHint, hero);
+  stateSub->setObjectName(QStringLiteral("muted"));
+  heroLayout->addWidget(stateLabel);
+  heroLayout->addWidget(stateSub);
+  hostLayout_->addWidget(hero);
+
+  auto *facts = new QHBoxLayout();
+  auto addFact = [this, &facts](const QString &label, const QString &value) {
+    auto *card = new QFrame(hostContent_);
+    card->setObjectName(QStringLiteral("card"));
+    auto *box = new QVBoxLayout(card);
+    box->setContentsMargins(18, 14, 18, 14);
+    auto *caption = new QLabel(label, card);
+    caption->setObjectName(QStringLiteral("muted"));
+    auto *text = new QLabel(value, card);
+    text->setStyleSheet(QStringLiteral("font-size: 18px; font-weight: 700;"));
+    box->addWidget(caption);
+    box->addWidget(text);
+    facts->addWidget(card, 1);
+  };
+  addFact(QStringLiteral("Stream"), streaming ? QStringLiteral("Streaming") : (running ? QStringLiteral("Ready") : QStringLiteral("Stopped")));
+  addFact(QStringLiteral("Paired Decks"), QString::number(host_->pairedClients().size()));
+  addFact(QStringLiteral("Games on offer"), QString::number(host_->offers().size()));
+  addFact(QStringLiteral("Address"), host_->localAddress().isEmpty() ? QStringLiteral("—") : host_->localAddress());
+  hostLayout_->addLayout(facts);
+
+  if (installed) {
+    if (host_->updateAvailable() && bundledVersion != installedVersion) {
+      auto *updateCard = new QFrame(hostContent_);
+      updateCard->setObjectName(QStringLiteral("card"));
+      auto *row = new QHBoxLayout(updateCard);
+      row->setContentsMargins(18, 12, 18, 12);
+      row->addWidget(new QLabel(QStringLiteral("Bundled host engine %1 is newer than %2.").arg(bundledVersion, installedVersion), updateCard), 1);
+      auto *update = new QPushButton(QStringLiteral("Update engine"), updateCard);
+      update->setObjectName(QStringLiteral("primary"));
+      connect(update, &QPushButton::clicked, this, [this]() { host_->install(); });
+      row->addWidget(update);
+      hostLayout_->addWidget(updateCard);
+    }
+    if (!host_->firewallOpen() || !host_->startAtLogin()) {
+      auto *warnCard = new QFrame(hostContent_);
+      warnCard->setObjectName(QStringLiteral("card"));
+      auto *row = new QHBoxLayout(warnCard);
+      row->setContentsMargins(18, 12, 18, 12);
+      if (!host_->firewallOpen()) {
+        row->addWidget(new QLabel(QStringLiteral("The firewall rules for the Deck are not in place."), warnCard), 1);
+        auto *open = new QPushButton(QStringLiteral("Open firewall"), warnCard);
+        connect(open, &QPushButton::clicked, this, [this]() { host_->openFirewall(); });
+        row->addWidget(open);
+      }
+      if (!host_->startAtLogin()) {
+        auto *autoStart = new QPushButton(QStringLiteral("Start with Windows"), warnCard);
+        connect(autoStart, &QPushButton::clicked, this, [this]() { host_->setStartAtLogin(true); });
+        row->addWidget(autoStart);
+      }
+      hostLayout_->addWidget(warnCard);
+    }
+
+    // Pairing requests
+    auto *pairHeader = new QLabel(QStringLiteral("Pairing requests"), hostContent_);
+    pairHeader->setObjectName(QStringLiteral("section"));
+    hostLayout_->addWidget(pairHeader);
+    QString pendingMessage;
+    const QList<HostPending> pending = host_->pendingPairings(&pendingMessage);
+    if (!pendingMessage.isEmpty() && !pendingMessage.contains(QStringLiteral("Start hosting"))) {
+      auto *message = new QLabel(pendingMessage, hostContent_);
+      message->setObjectName(QStringLiteral("muted"));
+      hostLayout_->addWidget(message);
+    }
+    if (pending.isEmpty()) {
+      auto *none = new QLabel(QStringLiteral("No Deck is asking to pair right now."), hostContent_);
+      none->setObjectName(QStringLiteral("muted"));
+      hostLayout_->addWidget(none);
+    }
+    for (const HostPending &request : pending) {
+      auto *card = new QFrame(hostContent_);
+      card->setObjectName(QStringLiteral("card"));
+      auto *row = new QHBoxLayout(card);
+      row->setContentsMargins(16, 10, 16, 10);
+      auto *who = new QLabel(request.address.isEmpty() ? request.name : QStringLiteral("%1  ·  %2").arg(request.name, request.address), card);
+      who->setStyleSheet(QStringLiteral("font-weight: 600;"));
+      auto *pin = new QLineEdit(card);
+      pin->setPlaceholderText(QStringLiteral("PIN"));
+      pin->setMaximumWidth(90);
+      pin->setText(request.pin);
+      auto *trust = new QCheckBox(QStringLiteral("Trust"), card);
+      auto *approve = new QPushButton(QStringLiteral("Approve"), card);
+      approve->setObjectName(QStringLiteral("primary"));
+      auto *deny = new QPushButton(QStringLiteral("Deny"), card);
+      connect(approve, &QPushButton::clicked, this, [this, request, pin, trust]() {
+        QString message;
+        if (!host_->approvePairing(request.id, pin->text().trimmed(), request.name, trust->isChecked(), &message)) {
+          if (message.isEmpty()) message = QStringLiteral("The PIN did not match, or the Deck gave up waiting.");
+          QMessageBox::warning(this, QStringLiteral("Pairing"), message);
+        }
+        rebuildHost();
+      });
+      connect(deny, &QPushButton::clicked, this, [this, request]() {
+        QString message;
+        host_->cancelPairing(request.id, &message);
+        rebuildHost();
+      });
+      row->addWidget(who, 1);
+      row->addWidget(pin);
+      row->addWidget(trust);
+      row->addWidget(approve);
+      row->addWidget(deny);
+      hostLayout_->addWidget(card);
+    }
+
+    // Paired devices
+    auto *devicesHeader = new QLabel(QStringLiteral("Paired Decks"), hostContent_);
+    devicesHeader->setObjectName(QStringLiteral("section"));
+    hostLayout_->addWidget(devicesHeader);
+    const QList<HostDevice> clients = host_->pairedClients();
+    if (clients.isEmpty()) {
+      auto *none = new QLabel(QStringLiteral("No Deck is paired yet."), hostContent_);
+      none->setObjectName(QStringLiteral("muted"));
+      hostLayout_->addWidget(none);
+    }
+    for (const HostDevice &client : clients) {
+      auto *card = new QFrame(hostContent_);
+      card->setObjectName(QStringLiteral("card"));
+      auto *row = new QHBoxLayout(card);
+      row->setContentsMargins(16, 10, 16, 10);
+      row->addWidget(new QLabel(client.name, card), 1);
+      auto *unpair = new QPushButton(QStringLiteral("Unpair"), card);
+      unpair->setEnabled(!client.uuid.isEmpty());
+      connect(unpair, &QPushButton::clicked, this, [this, client]() {
+        QString message;
+        if (!host_->unpairClient(client.uuid, &message)) QMessageBox::warning(this, QStringLiteral("Unpair"), message);
+        rebuildHost();
+      });
+      row->addWidget(unpair);
+      hostLayout_->addWidget(card);
+    }
+
+    // Games on offer
+    auto *gamesHeader = new QHBoxLayout();
+    auto *gamesTitle = new QLabel(QStringLiteral("Games on offer"), hostContent_);
+    gamesTitle->setObjectName(QStringLiteral("section"));
+    auto *addProgram = new QPushButton(QStringLiteral("Add program…"), hostContent_);
+    addProgram->setEnabled(running);
+    connect(addProgram, &QPushButton::clicked, this, [this]() {
+      const QString file = QFileDialog::getOpenFileName(this, QStringLiteral("Add a program"), QString(), QStringLiteral("Programs (*.exe)"));
+      if (file.isEmpty()) return;
+      QString message;
+      if (!host_->addProgram(file, &message)) QMessageBox::warning(this, QStringLiteral("Add program"), message);
+      rebuildHost();
+    });
+    gamesHeader->addWidget(gamesTitle);
+    gamesHeader->addStretch();
+    gamesHeader->addWidget(addProgram);
+    hostLayout_->addLayout(gamesHeader);
+    const QList<HostApp> offers = host_->offers();
+    if (offers.isEmpty()) {
+      auto *none = new QLabel(QStringLiteral("No games on offer yet. Add a program here or add games in the Web UI."), hostContent_);
+      none->setObjectName(QStringLiteral("muted"));
+      none->setWordWrap(true);
+      hostLayout_->addWidget(none);
+    }
+    for (const HostApp &app : offers) {
+      auto *card = new QFrame(hostContent_);
+      card->setObjectName(QStringLiteral("card"));
+      auto *row = new QHBoxLayout(card);
+      row->setContentsMargins(16, 8, 16, 8);
+      row->addWidget(new QLabel(app.name, card), 1);
+      if (!app.id.isEmpty()) {
+        auto *remove = new QPushButton(QStringLiteral("Remove"), card);
+        connect(remove, &QPushButton::clicked, this, [this, app]() {
+          QString message;
+          if (!host_->removeGame(app.id, &message)) QMessageBox::warning(this, QStringLiteral("Remove game"), message);
+          rebuildHost();
+        });
+        row->addWidget(remove);
+      }
+      hostLayout_->addWidget(card);
+    }
+
+    // Host settings
+    HostOptions hostOptions = host_->options();
+    auto *optionsCard = new QFrame(hostContent_);
+    optionsCard->setObjectName(QStringLiteral("card"));
+    auto *optionsLayout = new QVBoxLayout(optionsCard);
+    optionsLayout->setContentsMargins(18, 14, 18, 14);
+    auto *optionsTitle = new QLabel(QStringLiteral("Host settings"), optionsCard);
+    optionsTitle->setObjectName(QStringLiteral("section"));
+    optionsLayout->addWidget(optionsTitle);
+    auto *matchScreen = new QCheckBox(QStringLiteral("Match the Deck’s screen while streaming"), optionsCard);
+    matchScreen->setChecked(hostOptions.matchScreen);
+    optionsLayout->addWidget(matchScreen);
+    auto *gamepadRow = new QHBoxLayout();
+    gamepadRow->addWidget(new QLabel(QStringLiteral("Controller type"), optionsCard));
+    auto *gamepad = new QComboBox(optionsCard);
+    gamepad->addItems(hostOptions.gamepads);
+    gamepad->setCurrentText(hostOptions.gamepad);
+    gamepadRow->addWidget(gamepad);
+    gamepadRow->addStretch();
+    optionsLayout->addLayout(gamepadRow);
+    auto *saveOptions = new QPushButton(QStringLiteral("Save host settings"), optionsCard);
+    connect(saveOptions, &QPushButton::clicked, this, [this, matchScreen, gamepad]() {
+      QString message;
+      if (!host_->setOptions(matchScreen->isChecked(), gamepad->currentText(), &message)) {
+        QMessageBox::warning(this, QStringLiteral("Host settings"), message.isEmpty() ? QStringLiteral("The host settings could not be saved.") : message);
+      }
+      rebuildHost();
+    });
+    optionsLayout->addWidget(saveOptions, 0, Qt::AlignLeft);
+    const QString driver = host_->controllerDriver();
+    auto *driverRow = new QHBoxLayout();
+    auto *driverLabel = new QLabel(driver == QLatin1String("virtualhid")
+        ? QStringLiteral("Virtual HID Driver found — every controller type is available.")
+        : (driver == QLatin1String("vigembus")
+           ? QStringLiteral("ViGEmBus found — Xbox 360 and DualShock 4 controllers are available.")
+           : QStringLiteral("No controller driver found. Install ViGEmBus for Xbox 360 and DualShock 4 controllers.")), optionsCard);
+    driverLabel->setObjectName(QStringLiteral("muted"));
+    driverLabel->setWordWrap(true);
+    auto *driverButton = new QPushButton(QStringLiteral("Open ViGEmBus"), optionsCard);
+    connect(driverButton, &QPushButton::clicked, this, []() {
+      QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/nefarius/ViGEmBus/releases/latest")));
+    });
+    driverRow->addWidget(driverLabel, 1);
+    driverRow->addWidget(driverButton);
+    optionsLayout->addLayout(driverRow);
+    auto *autoStart = new QCheckBox(QStringLiteral("Start hosting with Windows"), optionsCard);
+    autoStart->setChecked(host_->startAtLogin());
+    connect(autoStart, &QCheckBox::toggled, this, [this](bool on) { host_->setStartAtLogin(on); });
+    optionsLayout->addWidget(autoStart);
+    hostLayout_->addWidget(optionsCard);
+  }
+}
+
+void MainWindow::setupTray() {
+  if (!host_->supported() || tray_) return;
+  tray_ = new QSystemTrayIcon(windowIcon(), this);
+  auto *menu = new QMenu(this);
+  auto addAction = [this, menu](const QString &text, std::function<void()> action) {
+    QAction *item = menu->addAction(text);
+    connect(item, &QAction::triggered, this, [action]() { action(); });
+    return item;
+  };
+  addAction(QStringLiteral("Show Solstice"), [this]() { showNormal(); raise(); activateWindow(); });
+  addAction(QStringLiteral("Start hosting"), [this]() { host_->start(); });
+  addAction(QStringLiteral("Stop hosting"), [this]() { host_->stop(); });
+  addAction(QStringLiteral("Web UI"), [this]() { QDesktopServices::openUrl(QUrl(host_->webUiUrl())); });
+  menu->addSeparator();
+  addAction(QStringLiteral("Quit"), [this]() { closing_ = true; qApp->quit(); });
+  tray_->setContextMenu(menu);
+  tray_->setToolTip(QStringLiteral("Solstice"));
+  connect(tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+    if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+      showNormal();
+      raise();
+      activateWindow();
+    }
+  });
+  tray_->show();
+}
+
+void MainWindow::startHostingOnLaunch() {
+  if (!host_->supported()) return;
+  if (!host_->installed() || !host_->startAtLogin()) return;
+  if (host_->running() || host_->operationBusy()) return;
+  host_->start();
+}
+
 void MainWindow::closeEvent(QCloseEvent *event) {
+  if (!closing_ && host_->supported() && tray_ && tray_->isVisible()) {
+    hide();
+    event->ignore();
+    return;
+  }
   closing_ = true;
   if (overlay_) overlay_->hide();
   if (statsCard_) statsCard_->hide();
@@ -1647,7 +2079,11 @@ void MainWindow::checkForUpdates(bool quiet) {
       for (const QJsonValue &value : release.value(QStringLiteral("assets")).toArray()) {
         const QJsonObject asset = value.toObject();
         const QString name = asset.value(QStringLiteral("name")).toString();
+#ifdef Q_OS_WIN
+        if (name.startsWith(QStringLiteral("Solstice-Setup-")) && name.endsWith(QStringLiteral(".exe"))) {
+#else
         if (name.startsWith(QStringLiteral("Solstice-")) && name.endsWith(QStringLiteral(".AppImage"))) {
+#endif
           latestAsset_ = asset.value(QStringLiteral("browser_download_url")).toString();
           break;
         }
@@ -1663,23 +2099,46 @@ void MainWindow::checkForUpdates(bool quiet) {
 
 void MainWindow::downloadUpdate() {
   if (latestAsset_.isEmpty() || updateBusy_) return;
+  QString target;
+#ifdef Q_OS_WIN
+  target = QDir(QDir::tempPath()).filePath(QUrl(latestAsset_).fileName());
+#else
   const QString appImage = qEnvironmentVariable("APPIMAGE");
   if (appImage.isEmpty()) {
     QMessageBox::information(this, QStringLiteral("Updates"), QStringLiteral("Updates need the AppImage build of Solstice."));
     return;
   }
+#endif
   updateBusy_ = true;
   if (updateStatus_) updateStatus_->setText(QStringLiteral("Downloading version %1…").arg(latestVersion_));
   QNetworkRequest request{QUrl(latestAsset_)};
   request.setRawHeader("User-Agent", "solstice-native");
   QNetworkReply *reply = network_->get(request);
-  connect(reply, &QNetworkReply::finished, this, [this, reply, appImage]() {
+  connect(reply, &QNetworkReply::finished, this, [this, reply
+#ifdef Q_OS_WIN
+          , target
+#else
+          , appImage
+#endif
+          ]() {
     reply->deleteLater();
     updateBusy_ = false;
     if (reply->error() != QNetworkReply::NoError) {
       if (updateStatus_) updateStatus_->setText(QStringLiteral("The update could not be downloaded."));
       return;
     }
+#ifdef Q_OS_WIN
+    QFile file(target);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      if (updateStatus_) updateStatus_->setText(QStringLiteral("The update could not be saved."));
+      return;
+    }
+    file.write(reply->readAll());
+    file.close();
+    if (updateStatus_) updateStatus_->setText(QStringLiteral("Installing the update…"));
+    QProcess::startDetached(target, {QStringLiteral("/S")});
+    QApplication::quit();
+#else
     const QString temporary = appImage + QStringLiteral(".update");
     QFile file(temporary);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -1699,5 +2158,6 @@ void MainWindow::downloadUpdate() {
     if (updateStatus_) updateStatus_->setText(QStringLiteral("Restarting…"));
     QProcess::startDetached(appImage, QStringList());
     QApplication::quit();
+#endif
   });
 }

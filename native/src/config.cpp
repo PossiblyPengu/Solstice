@@ -148,9 +148,12 @@ Config::Config() {
 
 QString Config::filePath() const {
   QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
-  if (base.isEmpty()) {
-    base = QDir::homePath() + QStringLiteral("/.config");
-  }
+#ifdef Q_OS_WIN
+  base = qEnvironmentVariable("APPDATA");
+  if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/AppData/Roaming");
+#else
+  if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/.config");
+#endif
   return QDir(base).filePath(QStringLiteral("Solstice/solstice.json"));
 }
 

@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "engine.h"
+#include "host.h"
 
 #include <QList>
 #include <QMainWindow>
@@ -23,6 +24,7 @@ class QPushButton;
 class QScrollArea;
 class QSpinBox;
 class QStackedWidget;
+class QSystemTrayIcon;
 class QTabWidget;
 class QTextEdit;
 class QVBoxLayout;
@@ -34,11 +36,12 @@ class StatsCard;
 class MainWindow : public QMainWindow {
   Q_OBJECT
 public:
-  MainWindow(Config *config, Engine *engine, GlobalHotkeys *hotkeys, QWidget *parent = nullptr);
+  MainWindow(Config *config, Engine *engine, Host *host, GlobalHotkeys *hotkeys, QWidget *parent = nullptr);
   ~MainWindow() override;
   void handleStartupArgs(const QStringList &args);
   void toggleOverlay();
   void toggleStats();
+  void startHostingOnLaunch();
 
 protected:
   void keyPressEvent(QKeyEvent *event) override;
@@ -50,6 +53,7 @@ private:
   QWidget *buildDetailPage();
   QWidget *buildPcsPage();
   QWidget *buildSettingsPage();
+  QWidget *buildHostPage();
   QWidget *buildPresetForm(const QString &mode, QMap<QString, QLineEdit *> &resolutions,
                            QMap<QString, QSpinBox *> &fps, QMap<QString, QSpinBox *> &bitrates,
                            QMap<QString, QComboBox *> &codecs, QMap<QString, QCheckBox *> &hdr);
@@ -59,6 +63,7 @@ private:
   void rebuildLibrary();
   void rebuildDetail();
   void rebuildPcs();
+  void rebuildHost();
   void refreshTopBar();
   void refreshSettings();
   void refreshDiagnostics();
@@ -66,6 +71,8 @@ private:
   void showLibrary();
   void showPcs();
   void showSettings();
+  void showHost();
+  void setupTray();
   void startStream(const QString &name);
   void switchSessionPreset(const QString &mode);
   void stopStream(bool confirmed = false);
@@ -89,6 +96,7 @@ private:
 
   Config *config_;
   Engine *engine_;
+  Host *host_;
   GlobalHotkeys *hotkeys_;
 
   QStackedWidget *stack_ = nullptr;
@@ -96,6 +104,13 @@ private:
   int detailIndex_ = 1;
   int pcsIndex_ = 2;
   int settingsIndex_ = 3;
+  int hostIndex_ = 4;
+  QPushButton *tabHost_ = nullptr;
+  QWidget *hostPage_ = nullptr;
+  QWidget *hostContent_ = nullptr;
+  QVBoxLayout *hostLayout_ = nullptr;
+  QTimer *hostTimer_ = nullptr;
+  QSystemTrayIcon *tray_ = nullptr;
   QPushButton *tabGames_ = nullptr;
   QPushButton *tabPcs_ = nullptr;
   QPushButton *tabSettings_ = nullptr;

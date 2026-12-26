@@ -189,31 +189,59 @@ jobs:
 
       - name: Set release version
         id: version
-        working-directory: app
-        env:
-          RUN_NUMBER: ${{ github.run_number }}
-        run: node scripts/set-release-version.js
-
-      - name: Build installer
-        working-directory: app
-        run: npm run dist:win
-
-      - name: Check the bundled Moonlight and Sunshine engines
         shell: pwsh
         run: |
-          $root = 'app\dist\win-unpacked\resources'
-          foreach ($name in @('bin\moonlight.exe', 'host-engine\sunshine.exe')) {
-            $file = Join-Path $root $name
-            if (-not (Test-Path $file)) { throw "The installer is missing its bundled engine: $name" }
-            if ((Get-Item $file).Length -lt 100KB) { throw "The bundled engine is empty: $name" }
-          }
-          if (-not (Test-Path (Join-Path $root 'bin\version.txt'))) { throw 'Moonlight has no bundled version marker.' }
-          if (-not (Test-Path (Join-Path $root 'host-engine\version.txt'))) { throw 'Sunshine has no bundled version marker.' }
-          Write-Host 'Bundled Moonlight and Sunshine are in the installer.'
+          $version = "0.1.${{ github.run_number }}"
+          Set-Content -Path native\VERSION -Value $version -NoNewline
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-      # The host engine is a service with administrator rights, outside the
-      # app's folder: an update must keep it, removing Solstice must not.
-      # And everything Windows shows Solstice with has its icon, not Electron's.
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Build native Windows app
+        shell: pwsh
+        run: |
+          Copy-Item app\build\icon.ico native\resources\solstice.ico -Force
+          cmake -S native -B native/build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/build --config Release
+          $dist = 'native\dist\windows'
+          Remove-Item -Recurse -Force $dist -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $dist | Out-Null
+          Copy-Item native\build\Release\solstice.exe $dist
+          Copy-Item app\bin\* $dist -Recurse -Force
+          Copy-Item app\host-engine $dist\host-engine -Recurse -Force
+          $windeployqt = Join-Path $env:QT_ROOT_DIR 'bin\windeployqt.exe'
+          if (-not (Test-Path $windeployqt)) { $windeployqt = (Get-Command windeployqt).Source }
+          & $windeployqt --release --no-translations --no-compiler-runtime --no-opengl-sw (Join-Path $dist 'solstice.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'windeployqt failed.' }
+
+      - name: Package Windows installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $dist = 'native\dist\windows'
+          foreach ($name in @('solstice.exe', 'Moonlight.exe', 'host-engine\sunshine.exe')) {
+            $file = Join-Path $dist $name
+            if (-not (Test-Path $file)) { throw "The installer is missing $name" }
+            if ((Get-Item $file).Length -lt 100KB) { throw "The bundled file is empty: $name" }
+          }
+          if (-not (Test-Path (Join-Path $dist 'host-engine\version.txt'))) { throw 'Sunshine has no bundled version marker.' }
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) {
+            choco install nsis -y --no-progress
+            $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          }
+          if (-not (Test-Path $makensis)) { throw 'NSIS makensis was not found.' }
+          New-Item -ItemType Directory -Force app\dist | Out-Null
+          $setup = Join-Path (Get-Location) "app\dist\Solstice-Setup-$env:VERSION.exe"
+          & $makensis "/DVERSION=$env:VERSION" "/DOUTFILE=$setup" native\installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw 'The installer could not be built.' }
+          node native\scripts\make-win-yml.cjs $env:VERSION $setup (Join-Path (Get-Location) 'app\dist\latest.yml')
+
       - name: Check the icon, and that uninstalling removes the host engine
         shell: pwsh
         run: |
@@ -255,7 +283,6 @@ jobs:
           path: |
             app/dist/*.exe
             app/dist/latest.yml
-            app/dist/*.blockmap
           if-no-files-found: error
 
   # Solstice pairs in Moonlight's place and keeps its windows away, which rests

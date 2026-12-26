@@ -1,5 +1,6 @@
 #include "config.h"
 #include "engine.h"
+#include "host.h"
 #include "hotkeys.h"
 #include "mainwindow.h"
 #include "version.h"
@@ -83,15 +84,22 @@ int main(int argc, char **argv) {
 
   Config config;
   Engine engine;
+  Host host;
   GlobalHotkeys hotkeys;
-  MainWindow window(&config, &engine, &hotkeys);
+  MainWindow window(&config, &engine, &host, &hotkeys);
   hotkeys.bind(QStringLiteral("overlay"), [&window]() { window.toggleOverlay(); });
   hotkeys.bind(QStringLiteral("stats"), [&window]() { window.toggleStats(); });
-  window.show();
+  const bool hidden = arguments.contains(QStringLiteral("--hidden"));
+  if (smoke || hidden) {
+    if (smoke) window.show();
+  } else {
+    window.show();
+  }
   if (smoke) {
     QTimer::singleShot(600, &app, &QCoreApplication::quit);
   } else {
     window.handleStartupArgs(arguments);
+    QTimer::singleShot(800, &window, &MainWindow::startHostingOnLaunch);
   }
 
 #ifdef Q_OS_LINUX
