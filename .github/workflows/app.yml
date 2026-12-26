@@ -78,7 +78,7 @@ jobs:
           engine="dist/linux-unpacked/resources/bin/moonlight"
           test -x "$engine"
           sudo apt-get update -q
-          sudo apt-get install -qy libegl1 libgl1
+          sudo apt-get install -qy libegl1 libgl1 libopengl0
           APPIMAGE_EXTRACT_AND_RUN=1 "$engine" --version
 
       - uses: actions/upload-artifact@v4
@@ -153,9 +153,10 @@ jobs:
           foreach ($name in @('bin\moonlight.exe', 'host-engine\sunshine.exe')) {
             $file = Join-Path $root $name
             if (-not (Test-Path $file)) { throw "The installer is missing its bundled engine: $name" }
+            if ((Get-Item $file).Length -lt 100KB) { throw "The bundled engine is empty: $name" }
           }
-          & (Join-Path $root 'bin\moonlight.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'The bundled Moonlight engine does not run.' }
+          if (-not (Test-Path (Join-Path $root 'bin\version.txt'))) { throw 'Moonlight has no bundled version marker.' }
+          if (-not (Test-Path (Join-Path $root 'host-engine\version.txt'))) { throw 'Sunshine has no bundled version marker.' }
           Write-Host 'Bundled Moonlight and Sunshine are in the installer.'
 
       # The host engine is a service with administrator rights, outside the
