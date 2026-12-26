@@ -38,6 +38,7 @@ endif()
 
 if(WIN32)
   file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resources/solstice.ico" SOLSTICE_ICON_PATH)
+  string(REPLACE "\\" "\\\\" SOLSTICE_ICON_PATH "${SOLSTICE_ICON_PATH}")
   configure_file(resources/app.rc.in "${CMAKE_CURRENT_BINARY_DIR}/app.rc" @ONLY)
   target_sources(solstice PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
   set_target_properties(solstice PROPERTIES WIN32_EXECUTABLE TRUE)
