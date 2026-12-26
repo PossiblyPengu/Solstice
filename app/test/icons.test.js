@@ -45,18 +45,18 @@ const isSun = ([r, g, b, a]) => a === 255 && r > 200 && g > 120 && g < 235 && b 
 const isMoon = ([r, g, b, a]) => a === 255 && r > 130 && g > 140 && b > 170 && b > r;
 const isNight = ([r, g, b, a]) => a === 255 && r < 80 && g < 90 && b < 130;
 
-// At 32 pixels and less the bolder sun and crescent moon carry the icon.
+// At 32 pixels and less the bold sun-and-moon ring carries the icon.
 for (const size of [16, 20, 24, 32]) {
-  assert.ok(isSun(sample(size, 192, 300)), `the sun at ${size}: ${sample(size, 192, 300)}`);
-  assert.ok(isMoon(sample(size, 430, 250)), `the moon at ${size}: ${sample(size, 430, 250)}`);
-  assert.ok(isNight(sample(size, 256, 84)), `the sky at ${size}: ${sample(size, 256, 84)}`);
+  assert.ok(isSun(sample(size, 101, 256)), `the sun at ${size}: ${sample(size, 101, 256)}`);
+  assert.ok(isMoon(sample(size, 411, 256)), `the moon at ${size}: ${sample(size, 411, 256)}`);
+  assert.ok(isNight(sample(size, 256, 256)), `the middle at ${size}: ${sample(size, 256, 256)}`);
   assert.ok(pixel(size, 0, 0)[3] < 200, `the corner at ${size} is not rounded`);
 }
-// Bigger sizes carry the full drawing: the sun, the crescent and the night sky.
+// Bigger sizes carry the full drawing: the ring, its rays and the night tile.
 for (const size of [40, 48, 64, 128]) {
-  assert.ok(isSun(sample(size, 192, 316)), `the sun at ${size}: ${sample(size, 192, 316)}`);
-  assert.ok(isMoon(sample(size, 410, 250)), `the moon at ${size}: ${sample(size, 410, 250)}`);
-  assert.ok(isNight(sample(size, 256, 60)), `the sky at ${size}: ${sample(size, 256, 60)}`);
+  assert.ok(isSun(sample(size, 107, 256)), `the sun at ${size}: ${sample(size, 107, 256)}`);
+  assert.ok(isMoon(sample(size, 405, 256)), `the moon at ${size}: ${sample(size, 405, 256)}`);
+  assert.ok(isNight(sample(size, 256, 256)), `the middle at ${size}: ${sample(size, 256, 256)}`);
 }
 assert.ok(pictures.get(256).subarray(0, 8).equals(PNG));
 

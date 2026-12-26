@@ -158,7 +158,7 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           function Test-Icon($what, $file) {
             $picture = [System.Drawing.Icon]::ExtractAssociatedIcon($file).ToBitmap()
-            $sun = $picture.GetPixel(12, 20); $moon = $picture.GetPixel(26, 16)
+            $sun = $picture.GetPixel(6, 16); $moon = $picture.GetPixel(26, 16)
             Write-Host "$what ($($picture.Width) px): sun $sun, moon $moon"
             if ($sun.R -lt 220 -or $sun.B -gt 110 -or $moon.B -lt 220 -or $moon.R -gt 225) { throw "$what doesn't have Solstice's icon." }
           }
