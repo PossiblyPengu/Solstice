@@ -774,7 +774,7 @@ void Engine::discover() {
     int active = 0;
     int remaining = 0;
   };
-  auto *state = new ScanState{addresses, 0, addresses.size()};
+  auto *state = new ScanState{addresses, 0, static_cast<int>(addresses.size())};
   auto startNext = std::make_shared<std::function<void()>>();
   auto *socketHolder = new QList<QTcpSocket*>();
   *startNext = [this, state, startNext, socketHolder]() {

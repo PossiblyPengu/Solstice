@@ -96,7 +96,7 @@ class FlowLayout : public QLayout {
 public:
   explicit FlowLayout(QWidget *parent = nullptr, int margin = 0, int hSpacing = -1, int vSpacing = -1)
     : QLayout(parent), hSpace_(hSpacing), vSpace_(vSpacing) { setContentsMargins(margin, margin, margin, margin); }
-  ~FlowLayout() override { clear(); }
+  ~FlowLayout() override { while (QLayoutItem *item = takeAt(0)) delete item; }
   void addItem(QLayoutItem *item) override { items_.append(item); }
   int horizontalSpacing() const { return hSpace_ >= 0 ? hSpace_ : smartSpacing(QStyle::PM_LayoutHorizontalSpacing); }
   int verticalSpacing() const { return vSpace_ >= 0 ? vSpace_ : smartSpacing(QStyle::PM_LayoutVerticalSpacing); }
@@ -139,7 +139,7 @@ private:
     return y + lineHeight - rect.y() + bottom;
   }
   int smartSpacing(QStyle::PixelMetric metric) const {
-    if (QLayout *parent = parentLayout()) return parent->spacing();
+    if (QLayout *parent = qobject_cast<QLayout *>(parent())) return parent->spacing();
     if (QWidget *widget = parentWidget()) return widget->style()->pixelMetric(metric, nullptr, widget);
     return 6;
   }
