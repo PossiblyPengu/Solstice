@@ -124,7 +124,7 @@ jobs:
           fi
           mkdir -p "$GITHUB_WORKSPACE/app/dist"
           cp "$built" "$GITHUB_WORKSPACE/app/dist/Solstice-$VERSION.AppImage"
-          node "$GITHUB_WORKSPACE/native/scripts/make-update-yml.js" "$VERSION" \
+          node "$GITHUB_WORKSPACE/native/scripts/make-update-yml.cjs" "$VERSION" \
             "$GITHUB_WORKSPACE/app/dist/Solstice-$VERSION.AppImage" "$GITHUB_WORKSPACE/app/dist/latest-linux.yml"
 
       - name: Check the bundled Moonlight engine
