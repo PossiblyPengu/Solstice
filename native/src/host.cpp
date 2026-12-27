@@ -59,9 +59,9 @@ QString readTextFile(const QString &path) {
   QByteArray data = file.readAll();
   if (data.size() >= 2 && static_cast<uchar>(data.at(0)) == 0xff && static_cast<uchar>(data.at(1)) == 0xfe) {
     const int units = (data.size() - 2) / 2;
-    QVector<ushort> text(units);
-    std::memcpy(text.data(), data.constData() + 2, static_cast<size_t>(units) * sizeof(ushort));
-    return QString::fromUtf16(text.constData(), units);
+    QVector<char16_t> text(units);
+    std::memcpy(text.data(), data.constData() + 2, static_cast<size_t>(units) * sizeof(char16_t));
+    return QString::fromUtf16(reinterpret_cast<const char16_t *>(text.constData()), units);
   }
   if (data.startsWith("\xEF\xBB\xBF")) data.remove(0, 3);
   return QString::fromUtf8(data);
@@ -158,7 +158,7 @@ bool pathInside(const QString &child, const QString &parent) {
 }
 
 bool isFile(const QString &path) { return !path.isEmpty() && QFileInfo(path).isFile(); }
-bool isDir(const QString &path) { return !path.isEmpty() && QFileInfo(path).isDirectory(); }
+bool isDir(const QString &path) { return !path.isEmpty() && QFileInfo(path).isDir(); }
 
 bool helperProgram(const QString &name) {
   static const QRegularExpression re(QStringLiteral(
