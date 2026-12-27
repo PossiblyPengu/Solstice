@@ -4,11 +4,10 @@ One project for both ends of the Moonlight + Sunshine setup, made for the Steam 
 
 There are two parts:
 
-- **The Deck app** (`native/`) — the native Qt 6/C++ client for the Steam Deck. It lists the games your PC offers, keeps the saved PCs, presets and game details, starts Moonlight sessions, and runs the stream controls without a browser engine. The Linux AppImage is built from this target.
-- **The Windows host app** (`app/`) — the Electron/Node application that installs, runs and supervises the Sunshine host on a Windows PC. It still builds the Windows installer and keeps the original client as a fallback.
+- **The app** (`native/`) — one native Qt 6/C++ application. On the Steam Deck it is the client that lists the games your PC offers, keeps the saved PCs, presets and game details, starts Moonlight sessions, and runs the stream controls without a browser engine. On a Windows PC the same executable is the host that installs, runs and supervises Sunshine.
 - **The plugin** (the repository root) — the original Decky Loader plugin. Its host side still runs Sunshine on the Deck and streams it to other devices; its client side is superseded by the app.
 
-Solstice still does not reimplement streaming: the app drives the official Moonlight engine and starts the session itself, so Moonlight's own UI is never in front of you. Moonlight ships inside Solstice's Linux and Windows builds as the client engine. What Moonlight can only do in a window of its own (pairing, closing a game on the PC, fetching the covers) Solstice asks the PC for itself, with Moonlight's own certificate. Solstice also bundles and drives the official Sunshine engine on the PC so a desktop never needs a second download.
+Solstice compiles Moonlight and Sunshine from their pinned upstream sources (Moonlight v6.2.0 and Sunshine v2026.914.233613) in the App workflow, then bundles the resulting binaries in the Deck AppImage and Windows installer. The app drives those binaries directly, so Moonlight's own UI is never in front of you. What Moonlight can only do in a window of its own (pairing, closing a game on the PC, fetching the covers) Solstice asks the PC for itself, with Moonlight's own certificate. Sunshine runs on the PC as a Windows service and needs no separate download.
 
 ## The Deck app
 

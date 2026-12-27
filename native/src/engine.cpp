@@ -124,6 +124,7 @@ QString Engine::bundledPath() const {
   const QDir appDir(QCoreApplication::applicationDirPath());
   QStringList candidates;
   candidates << appDir.filePath(name);
+  candidates << appDir.filePath(QStringLiteral("../bin/") + name);
   candidates << appDir.filePath(QStringLiteral("../share/solstice/") + name);
   candidates << appDir.filePath(QStringLiteral("../Resources/bin/") + name);
   for (const QString &candidate : candidates) {
