@@ -37,6 +37,19 @@ struct HostOptions {
   QStringList gamepads;
 };
 
+struct HostGame {
+  QString id;
+  QString name;
+  QString source;
+  QString cmd;
+  QString detached;
+  QString dir;
+  QString folder;
+  QString cover;
+  bool maybe = false;
+  bool added = false;
+};
+
 class HostManager : public QObject {
   Q_OBJECT
 public:
@@ -87,11 +100,17 @@ public:
   QList<HostApp> offers();
   bool removeGame(const QString &id, QString *message = nullptr);
   bool addProgram(const QString &file, QString *message = nullptr);
+  void scanGames();
+  bool scanBusy() const { return scanBusy_; }
+  const QList<HostGame> &scannedGames() const { return scannedGames_; }
+  const QStringList &scanErrors() const { return scanErrors_; }
+  bool offerGame(const HostGame &game, QString *message = nullptr);
 
 signals:
   void changed();
   void operationFinished(bool ok, const QString &message);
   void installFinished(bool ok, const QString &message);
+  void gamesScanned();
 
 private:
   struct Answer {
@@ -125,10 +144,19 @@ private:
   void runSc(const QStringList &args, std::function<void(int)> done);
   QString installScript(const QString &source, const QString &before, const QString &username, const QString &password) const;
   QString firewallScript() const;
+  void parseGames(const QByteArray &raw);
+  bool addGame(const HostGame &game, QString *message);
+  QString appsPath() const;
+  bool offered(const HostGame &game) const;
 
   QNetworkAccessManager *network_;
   bool busy_ = false;
   mutable QString cachedState_;
   mutable qint64 cachedStateAt_ = 0;
   QStringList errors_;
+  QProcess *scanProc_ = nullptr;
+  QString scanScriptPath_;
+  bool scanBusy_ = false;
+  QList<HostGame> scannedGames_;
+  QStringList scanErrors_;
 };

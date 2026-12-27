@@ -438,6 +438,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
     rebuildAll();
   });
 
+  connect(host_, &HostManager::gamesScanned, this, [this]() { showScannedGames(); });
   connect(host_, &HostManager::changed, this, [this]() {
     if (stack_->currentIndex() == hostIndex_) {
       QWidget *focus = QApplication::focusWidget();
@@ -1894,6 +1895,10 @@ void MainWindow::rebuildHost() {
     auto *gamesHeader = new QHBoxLayout();
     auto *gamesTitle = new QLabel(QStringLiteral("Games on offer"), hostContent_);
     gamesTitle->setObjectName(QStringLiteral("section"));
+    auto *findGames = new QPushButton(host_->scanBusy() ? QStringLiteral("Looking for games…") : QStringLiteral("Find games on this PC"), hostContent_);
+    findGames->setObjectName(QStringLiteral("primary"));
+    findGames->setEnabled(!host_->scanBusy());
+    connect(findGames, &QPushButton::clicked, this, [this]() { findGamesOnThisPc(); });
     auto *addProgram = new QPushButton(QStringLiteral("Add program…"), hostContent_);
     addProgram->setEnabled(running);
     connect(addProgram, &QPushButton::clicked, this, [this]() {
@@ -1905,6 +1910,7 @@ void MainWindow::rebuildHost() {
     });
     gamesHeader->addWidget(gamesTitle);
     gamesHeader->addStretch();
+    gamesHeader->addWidget(findGames);
     gamesHeader->addWidget(addProgram);
     hostLayout_->addLayout(gamesHeader);
     const QList<HostApp> offers = host_->offers();
@@ -1919,6 +1925,15 @@ void MainWindow::rebuildHost() {
       card->setObjectName(QStringLiteral("card"));
       auto *row = new QHBoxLayout(card);
       row->setContentsMargins(16, 8, 16, 8);
+      if (!app.art.isEmpty()) {
+        const QPixmap picture(app.art);
+        if (!picture.isNull()) {
+          auto *art = new QLabel(card);
+          art->setFixedSize(36, 48);
+          art->setPixmap(picture.scaled(QSize(36, 48), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
+          row->addWidget(art);
+        }
+      }
       row->addWidget(new QLabel(app.name, card), 1);
       if (!app.id.isEmpty()) {
         auto *remove = new QPushButton(QStringLiteral("Remove"), card);
@@ -1983,6 +1998,89 @@ void MainWindow::rebuildHost() {
     optionsLayout->addWidget(autoStart);
     hostLayout_->addWidget(optionsCard);
   }
+}
+
+void MainWindow::findGamesOnThisPc() {
+  if (!host_->supported() || host_->scanBusy()) return;
+  statusLabel_->setText(QStringLiteral("Looking for games on this PC…"));
+  host_->scanGames();
+  rebuildHost();
+}
+
+void MainWindow::showScannedGames() {
+  if (host_->scanBusy()) return;
+  const QList<HostGame> games = host_->scannedGames();
+  const QStringList errors = host_->scanErrors();
+  if (games.isEmpty()) {
+    QString message = QStringLiteral("No games were found on this PC.");
+    if (!errors.isEmpty()) message += QLatin1Char('\n') + errors.join(QLatin1Char('\n'));
+    QMessageBox::information(this, QStringLiteral("Games on this PC"), message);
+    rebuildHost();
+    return;
+  }
+  QDialog dialog(this);
+  dialog.setWindowTitle(QStringLiteral("Games on this PC"));
+  dialog.resize(620, 560);
+  auto *layout = new QVBoxLayout(&dialog);
+  auto *intro = new QLabel(QStringLiteral("Pick the games to offer to your Deck."), &dialog);
+  intro->setWordWrap(true);
+  intro->setObjectName(QStringLiteral("muted"));
+  layout->addWidget(intro);
+  if (!errors.isEmpty()) {
+    auto *warning = new QLabel(errors.join(QStringLiteral("  ")), &dialog);
+    warning->setWordWrap(true);
+    warning->setStyleSheet(QStringLiteral("color: #ffbe7a;"));
+    layout->addWidget(warning);
+  }
+  auto *list = new QListWidget(&dialog);
+  for (const HostGame &game : games) {
+    auto *item = new QListWidgetItem(QStringLiteral("%1  ·  %2").arg(game.name, game.source), list);
+    item->setData(Qt::UserRole, game.id);
+    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+    if (game.added) {
+      item->setCheckState(Qt::Unchecked);
+      item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
+      item->setText(game.name + QStringLiteral("  ·  ") + game.source + QStringLiteral("  ·  On offer"));
+    } else {
+      item->setCheckState(game.maybe ? Qt::Unchecked : Qt::Checked);
+    }
+  }
+  layout->addWidget(list, 1);
+  auto *buttons = new QHBoxLayout();
+  auto *count = new QLabel(QStringLiteral("%1 found").arg(games.size()), &dialog);
+  count->setObjectName(QStringLiteral("muted"));
+  auto *close = new QPushButton(QStringLiteral("Close"), &dialog);
+  auto *offer = new QPushButton(QStringLiteral("Offer selected"), &dialog);
+  offer->setObjectName(QStringLiteral("primary"));
+  connect(close, &QPushButton::clicked, &dialog, &QDialog::reject);
+  connect(offer, &QPushButton::clicked, &dialog, [this, &dialog, list]() {
+    int added = 0;
+    QStringList failed;
+    for (int i = 0; i < list->count(); ++i) {
+      const QListWidgetItem *item = list->item(i);
+      if (!(item->flags() & Qt::ItemIsEnabled) || item->checkState() != Qt::Checked) continue;
+      const QString id = item->data(Qt::UserRole).toString();
+      for (const HostGame &game : host_->scannedGames()) {
+        if (game.id != id) continue;
+        QString message;
+        if (host_->offerGame(game, &message)) added += 1;
+        else failed << QStringLiteral("%1: %2").arg(game.name, message);
+        break;
+      }
+    }
+    QString summary = added > 0 ? QStringLiteral("Added %1 game%2 to the list on offer.").arg(added).arg(added == 1 ? QString() : QStringLiteral("s"))
+                                : QStringLiteral("No games were added.");
+    if (!failed.isEmpty()) summary += QLatin1Char('\n') + failed.join(QLatin1Char('\n'));
+    QMessageBox::information(this, QStringLiteral("Games on this PC"), summary);
+    dialog.accept();
+  });
+  buttons->addWidget(count);
+  buttons->addStretch();
+  buttons->addWidget(close);
+  buttons->addWidget(offer);
+  layout->addLayout(buttons);
+  dialog.exec();
+  rebuildHost();
 }
 
 void MainWindow::setupTray() {

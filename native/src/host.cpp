@@ -15,7 +15,9 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
+#include <QMetaType>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSettings>
 #include <QSslConfiguration>
 #include <QSslError>
@@ -24,6 +26,10 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <QUrl>
+#include <QVariant>
+#include <QVariantMap>
+#include <algorithm>
+#include <cstring>
 
 namespace {
 const QString kServiceName = QStringLiteral("SolsticeHost");
@@ -45,6 +51,266 @@ QString escapeValue(QString value) {
 QString plainValue(QString value) {
   value.replace(QStringLiteral("$$"), QStringLiteral("$"));
   return value;
+}
+
+QString readTextFile(const QString &path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return QString();
+  QByteArray data = file.readAll();
+  if (data.size() >= 2 && static_cast<uchar>(data.at(0)) == 0xff && static_cast<uchar>(data.at(1)) == 0xfe) {
+    const int units = (data.size() - 2) / 2;
+    QVector<ushort> text(units);
+    std::memcpy(text.data(), data.constData() + 2, static_cast<size_t>(units) * sizeof(ushort));
+    return QString::fromUtf16(text.constData(), units);
+  }
+  if (data.startsWith("\xEF\xBB\xBF")) data.remove(0, 3);
+  return QString::fromUtf8(data);
+}
+
+class VdfParser {
+public:
+  explicit VdfParser(const QString &text) : text_(text) {}
+  QVariantMap parse() {
+    QVariantMap root;
+    while (at_ < text_.size()) {
+      skipSpace();
+      if (at_ >= text_.size()) break;
+      QString key;
+      if (!readQuoted(&key)) { ++at_; continue; }
+      skipSpace();
+      if (at_ < text_.size() && text_.at(at_) == QLatin1Char('{')) {
+        ++at_;
+        root.insert(key.toLower(), parseBlock());
+      } else {
+        QString value;
+        if (readQuoted(&value)) root.insert(key.toLower(), value);
+      }
+    }
+    return root;
+  }
+private:
+  void skipSpace() { while (at_ < text_.size() && text_.at(at_).isSpace()) ++at_; }
+  bool readQuoted(QString *out) {
+    skipSpace();
+    if (at_ >= text_.size() || text_.at(at_) != QLatin1Char('"')) return false;
+    ++at_;
+    QString value;
+    while (at_ < text_.size()) {
+      QChar c = text_.at(at_++);
+      if (c == QLatin1Char('"')) break;
+      if (c == QLatin1Char('\\') && at_ < text_.size()) value.append(text_.at(at_++));
+      else value.append(c);
+    }
+    *out = value;
+    return true;
+  }
+  QVariantMap parseBlock() {
+    QVariantMap map;
+    while (at_ < text_.size()) {
+      skipSpace();
+      if (at_ >= text_.size()) break;
+      if (text_.at(at_) == QLatin1Char('}')) { ++at_; break; }
+      QString key;
+      if (!readQuoted(&key)) { ++at_; continue; }
+      skipSpace();
+      if (at_ < text_.size() && text_.at(at_) == QLatin1Char('{')) {
+        ++at_;
+        map.insert(key.toLower(), parseBlock());
+      } else {
+        QString value;
+        if (readQuoted(&value)) map.insert(key.toLower(), value);
+      }
+    }
+    return map;
+  }
+  const QString &text_;
+  int at_ = 0;
+};
+
+QVariantMap parseVdf(const QString &text) {
+  return VdfParser(text).parse();
+}
+
+QJsonArray arrayValue(const QJsonValue &value) {
+  if (value.isArray()) return value.toArray();
+  if (value.isObject()) return QJsonArray{value};
+  return {};
+}
+
+QStringList stringList(const QJsonValue &value) {
+  QStringList out;
+  for (const QJsonValue &entry : arrayValue(value)) if (entry.isString()) out.push_back(entry.toString());
+  return out;
+}
+
+QString normalizedPath(QString path) {
+  path = QDir::cleanPath(path);
+  path.replace(QLatin1Char('\\'), QLatin1Char('/'));
+  return path;
+}
+
+bool pathInside(const QString &child, const QString &parent) {
+  if (child.isEmpty() || parent.isEmpty()) return false;
+  QString c = normalizedPath(child).toLower();
+  QString p = normalizedPath(parent).toLower();
+  if (!p.endsWith(QLatin1Char('/'))) p.append(QLatin1Char('/'));
+  return c.startsWith(p);
+}
+
+bool isFile(const QString &path) { return !path.isEmpty() && QFileInfo(path).isFile(); }
+bool isDir(const QString &path) { return !path.isEmpty() && QFileInfo(path).isDirectory(); }
+
+bool helperProgram(const QString &name) {
+  static const QRegularExpression re(QStringLiteral(
+    "^(unins.*|.*uninst.*|.*setup.*|.*install(er)?|.*redist.*|dxwebsetup|dotnet.*|ndp\\d.*|oalinst|physx.*|ue\\w*prereq.*|"
+    "crash|.*crash[\\s_-]?(handler|report|pad|send|dump|upload|client|monitor|catch).*|bugsplat.*|.*report(er)?|sendrpt|"
+    ".*anticheat.*|(be)?service.*|touchup|cleanup|activation.*|7z.*|unrar|ffmpeg|ffprobe|python\\w*|quicksfv|"
+    "notification_helper|cef\\w*|.*helper|.*updat(e|er)|.*patcher|.*config(uration|urator)?|.*settings?|.*server|.*editor|"
+    ".*benchmark|language\\w*|register|vc_?redist.*|nw|node|elevate|oggenc.*|lame|tool\\w*|convert\\w*|test(s|er)?)$"),
+    QRegularExpression::CaseInsensitiveOption);
+  return re.match(name).hasMatch();
+}
+
+bool otherProgram(const QString &file) {
+  static const QRegularExpression re(QStringLiteral(
+    "^(steam|steam(service|webhelper|errorreporter\\w*|link)|epicgameslauncher|epiconlineservices\\w*|galaxyclient|gog ?galaxy|"
+    "battle\\.net.*|blizzard.*|eadesktop|ea(app|launcher|connect\\w*)|origin|upc|uplay\\w*|ubisoft\\w*|socialclub\\w*|"
+    "riotclient\\w*|amazon games.*|itch|playnite.*|heroic|launchbox|bigbox|gamejolt\\w*|humble ?app|xbox\\w*|gamebar\\w*|"
+    "wemod|overwolf\\w*|curseforge|modorganizer|vortex|nexusmods?\\w*|solstice|sunshine\\w*|moonlight|parsec\\w*|"
+    "virtualdesktop.*|alvr\\w*|vrmonitor|obs(32|64)?|streamlabs.*|medal(encoder)?|discord\\w*|teamspeak\\w*|ts3client\\w*|"
+    "teams|ms-teams|zoom|skype|slack|telegram|whatsapp|signal|chrome\\w*|msedge\\w*|firefox|opera(_\\w+)?|brave|vivaldi|"
+    "chromium|spotify|vlc|mpc-\\w+|itunes|kodi|plex( .*|htpc|mediaplayer)?|rtss\\w*|msiafterburner|nvidia.*|nvcp\\w*|"
+    "geforce\\w*|radeon\\w*|amd\\w*|razer.*|lghub\\w*|icue|steelseries.*|armoury.*|ds4windows|x360ce\\w*|rewasd\\w*|"
+    "joytokey|antimicrox?|xoutput|3dmark.*|furmark\\w*|wallpaper(32|64)|cpuz.*|gpu-z.*|unity|unity hub|"
+    "unreal(editor|engine|versionselector|cefsubprocess|pak|frontend|insights)\\w*|ue4editor|godot.*|gamemaker.*|"
+    "rpg(maker|mv|mz|vxace).*|blender\\w*|maya|3dsmax|photoshop|gimp.*|krita|code|devenv|notepad\\+*|java\\w*|"
+    "powershell.*|pwsh|cmd|explorer|rundll32|msiexec|wscript|mmc|git.*|bash|docker.*|cheatengine.*|reshade.*|dgvoodoo\\w*)\\.exe$"),
+    QRegularExpression::CaseInsensitiveOption);
+  return re.match(file).hasMatch();
+}
+
+QString executableName(const QString &path) { return QFileInfo(path).fileName(); }
+
+QString steamCover(const QString &root, const QString &id) {
+  const QString cache = QDir(root).filePath(QStringLiteral("appcache/librarycache"));
+  const QStringList candidates{
+    QDir(cache).filePath(id + QStringLiteral("/library_600x900.jpg")),
+    QDir(cache).filePath(id + QStringLiteral("/library_capsule.jpg")),
+    QDir(cache).filePath(id + QStringLiteral("_library_600x900.jpg")),
+    QDir(cache).filePath(id + QStringLiteral("_library_capsule.jpg")),
+  };
+  for (const QString &candidate : candidates) if (isFile(candidate)) return normalizedPath(candidate);
+  QDir own(QDir(cache).filePath(id));
+  if (own.exists()) {
+    for (const QString &entry : own.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+      for (const QString &name : {QStringLiteral("library_600x900.jpg"), QStringLiteral("library_capsule.jpg")}) {
+        const QString candidate = own.filePath(entry + QLatin1Char('/') + name);
+        if (isFile(candidate)) return normalizedPath(candidate);
+      }
+    }
+  }
+  return QString();
+}
+
+QString uniqueAppName(const QString &wanted, const QString &source, const QJsonArray &existing) {
+  QStringList names;
+  for (const QJsonValue &value : existing) names.push_back(plainValue(value.toObject().value(QStringLiteral("name")).toString()).trimmed().toLower());
+  if (!names.contains(wanted.trimmed().toLower())) return wanted;
+  QString name = QStringLiteral("%1 (%2)").arg(wanted, source);
+  for (int n = 2; names.contains(name.toLower()); ++n) name = QStringLiteral("%1 (%2 %3)").arg(wanted, source).arg(n);
+  return name;
+}
+
+QString scanScriptText() {
+  return QString::fromUtf8(R"PS($ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+function Read-Uninstall([string]$root) {
+  $out = @()
+  if (-not (Test-Path -LiteralPath $root)) { return ,$out }
+  foreach ($key in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+    $item = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
+    if ($item -and $item.DisplayName) {
+      $out += [pscustomobject]@{
+        name = [string]$item.DisplayName
+        dir = [string]$item.InstallLocation
+        publisher = [string]$item.Publisher
+        uninstall = [string]$item.UninstallString
+        icon = [string]$item.DisplayIcon
+      }
+    }
+  }
+  return $out
+}
+$gog = @()
+if (Test-Path 'HKLM:\SOFTWARE\WOW6432Node\GOG.com\Games') {
+  foreach ($key in @(Get-ChildItem 'HKLM:\SOFTWARE\WOW6432Node\GOG.com\Games')) {
+    $e = Get-ItemProperty -LiteralPath $key.PSPath
+    $gog += [pscustomobject]@{ id = $key.PSChildName; name = [string]$e.gameName; exe = [string]$e.exe; dir = [string]$e.workingDir; params = [string]$e.launchParam; dependsOn = [string]$e.dependsOn }
+  }
+}
+$ubisoft = @()
+if (Test-Path 'HKLM:\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs') {
+  foreach ($key in @(Get-ChildItem 'HKLM:\SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs')) {
+    $id = $key.PSChildName
+    $dir = [string](Get-ItemProperty -LiteralPath $key.PSPath).InstallDir
+    $un = Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Uplay Install ' + $id)
+    $name = [string]$un.DisplayName
+    if (-not $name) { $name = Split-Path -Path $dir -Leaf }
+    $ubisoft += [pscustomobject]@{ id = $id; name = $name; dir = $dir }
+  }
+}
+$xbox = @()
+foreach ($package in @(Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object { $_.InstallLocation -and -not $_.IsFramework -and $_.Name -notmatch '^Microsoft\.(Xbox|Gaming)' })) {
+  $config = Test-Path -LiteralPath (Join-Path $package.InstallLocation 'MicrosoftGame.config')
+  $live = $false
+  if (-not $config -and $package.SignatureKind -eq 'Store') {
+    $live = (Select-String -LiteralPath (Join-Path $package.InstallLocation 'AppxManifest.xml') -Pattern 'ms-xbl-[0-9a-f]{8}' -Quiet)
+  }
+  if (-not ($config -or $live)) { continue }
+  $family = $package.PackageFamilyName
+  $app = @(Get-StartApps | Where-Object { $_.AppID -like ($family + '!*') })[0]
+  if (-not $app) { continue }
+  $logo = ''
+  if ($config) {
+    $visuals = ([xml](Get-Content -LiteralPath (Join-Path $package.InstallLocation 'MicrosoftGame.config') -Raw -Encoding UTF8)).Game.ShellVisuals
+    $candidates = @(@($visuals.Square480x480Logo, $visuals.Square150x150Logo, $visuals.StoreLogo) | Where-Object { $_ })
+    if ($candidates.Count -gt 0) { $logo = Join-Path $package.InstallLocation $candidates[0] }
+  }
+  $xbox += [pscustomobject]@{ id = $family; name = [string]$app.Name; app = [string]$app.AppID; dir = $package.InstallLocation; logo = $logo; old = (-not $config) }
+}
+$installed = @()
+$installed += @(Read-Uninstall 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
+$installed += @(Read-Uninstall 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')
+$installed += @(Read-Uninstall 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')
+$played = @()
+if (Test-Path 'HKCU:\System\GameConfigStore\Children') {
+  foreach ($key in @(Get-ChildItem 'HKCU:\System\GameConfigStore\Children')) {
+    $exe = [string](Get-ItemProperty -LiteralPath $key.PSPath).MatchedExeFullPath
+    if ($exe) { $played += $exe }
+  }
+}
+$links = @()
+$shell = New-Object -ComObject WScript.Shell
+$folders = @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs", "$env:USERPROFILE\Desktop", "$env:PUBLIC\Desktop")
+foreach ($folder in $folders) {
+  if (-not (Test-Path -LiteralPath $folder)) { continue }
+  foreach ($entry in @(Get-ChildItem -LiteralPath $folder -Filter *.lnk -Recurse -ErrorAction SilentlyContinue)) {
+    $shortcut = $shell.CreateShortcut($entry.FullName)
+    if ($shortcut.TargetPath) {
+      $links += [pscustomobject]@{ name = $entry.BaseName; target = [string]$shortcut.TargetPath; args = [string]$shortcut.Arguments; cwd = [string]$shortcut.WorkingDirectory; link = $entry.FullName }
+    }
+  }
+}
+[pscustomobject]@{
+  steam = [string](Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamPath
+  gog = $gog
+  ubisoft = $ubisoft
+  xbox = $xbox
+  installed = $installed
+  played = $played
+  links = $links
+} | ConvertTo-Json -Depth 5 -Compress
+)PS");
 }
 } // namespace
 
@@ -193,8 +459,35 @@ QString HostManager::webUiAddress() const {
 }
 
 QString HostManager::closeCommand(const QString &folder) {
-  Q_UNUSED(folder);
-  return QString();
+  QString clean = normalizedPath(folder);
+  if (!QRegularExpression(QStringLiteral("^[A-Za-z]:/")).match(clean).hasMatch()) return QString();
+  const QStringList parts = clean.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+  if (parts.size() < 3 || clean.contains(QLatin1Char('"'))) return QString();
+  const QString script = QDir(baseDir()).filePath(QStringLiteral("config/close-game.ps1"));
+  QDir().mkpath(QFileInfo(script).absolutePath());
+  QFile file(script);
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return QString();
+  const QString content = QString::fromLatin1(R"PS(# Written by Solstice. The engine runs this when a Deck quits a game.
+param([Parameter(Mandatory = $true)][string]$Folder)
+$ErrorActionPreference = 'SilentlyContinue'
+$inside = $Folder.TrimEnd('\') + '\'
+function Get-Running {
+  @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase) })
+}
+$left = @(Get-Running)
+foreach ($process in $left) { [void]$process.CloseMainWindow() }
+for ($i = 0; $i -lt 16 -and $left.Count; $i++) {
+  Start-Sleep -Milliseconds 500
+  $left = @(Get-Running)
+}
+$left | Stop-Process -Force
+exit 0
+)PS");
+  file.write(QByteArray("\xEF\xBB\xBF") + content.toUtf8());
+  file.close();
+  const QString windowsFolder = QString(clean).replace(QLatin1Char('/'), QLatin1Char('\\'));
+  return QStringLiteral("powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"%1\" \"%2\"")
+    .arg(QDir::toNativeSeparators(script), windowsFolder);
 }
 
 QJsonObject HostManager::settings() const {
@@ -854,19 +1147,402 @@ bool HostManager::addProgram(const QString &file, QString *message) {
     if (message) *message = QStringLiteral("That program could not be read.");
     return false;
   }
+  HostGame game;
+  game.id = QStringLiteral("program:") + info.fileName();
+  game.name = info.completeBaseName();
+  game.source = QStringLiteral("program");
+  game.cmd = QStringLiteral("\"%1\"").arg(QDir::toNativeSeparators(info.absoluteFilePath()));
+  game.dir = QDir::toNativeSeparators(info.absolutePath());
+  game.folder = game.dir;
+  return addGame(game, message);
+}
+
+QString HostManager::appsPath() const {
+  return QDir(engineDir()).filePath(QStringLiteral("config/apps.json"));
+}
+
+namespace {
+QJsonArray appsFromFile(const QString &path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return {};
+  return QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("apps")).toArray();
+}
+
+QString entryCommand(const QJsonObject &entry) {
+  QJsonArray detached = entry.value(QStringLiteral("detached")).toArray();
+  if (!detached.isEmpty()) return plainValue(detached.at(0).toString());
+  return plainValue(entry.value(QStringLiteral("cmd")).toString());
+}
+} // namespace
+
+bool HostManager::offered(const HostGame &game) const {
+  for (const QJsonValue &value : appsFromFile(appsPath())) {
+    const QJsonObject entry = value.toObject();
+    if (!game.id.isEmpty() && entry.value(QStringLiteral("solstice-id")).toString() == game.id) return true;
+    const QString wanted = game.detached.isEmpty() ? game.cmd : game.detached;
+    if (!wanted.isEmpty() && entryCommand(entry).compare(wanted, Qt::CaseInsensitive) == 0) return true;
+  }
+  return false;
+}
+
+bool HostManager::addGame(const HostGame &game, QString *message) {
   if (running() && streaming()) {
     if (message) *message = QStringLiteral("A Deck is streaming, and changing the games would end that. Try again afterwards.");
     return false;
   }
-  const QString name = info.completeBaseName();
-  const QJsonObject body{
-    {QStringLiteral("index"), -1},
+  if (game.name.trimmed().isEmpty()) {
+    if (message) *message = QStringLiteral("That game has no name.");
+    return false;
+  }
+  const QJsonArray existing = appsFromFile(appsPath());
+  for (const QJsonValue &value : existing) {
+    const QJsonObject entry = value.toObject();
+    if (!game.id.isEmpty() && entry.value(QStringLiteral("solstice-id")).toString() == game.id) {
+      if (message) *message = QStringLiteral("%1 is on offer already.").arg(game.name);
+      return false;
+    }
+  }
+  const QString name = uniqueAppName(game.name.trimmed(), game.source.isEmpty() ? QStringLiteral("PC") : game.source, existing);
+  QJsonObject body{
     {QStringLiteral("name"), escapeValue(name)},
-    {QStringLiteral("cmd"), escapeValue(info.absoluteFilePath())},
-    {QStringLiteral("working-dir"), escapeValue(info.absolutePath())},
-    {QStringLiteral("solstice-id"), QStringLiteral("program:") + info.fileName()},
+    {QStringLiteral("solstice-id"), game.id},
   };
+  if (!game.cmd.isEmpty()) body.insert(QStringLiteral("cmd"), escapeValue(game.cmd));
+  if (!game.detached.isEmpty()) {
+    QJsonArray detached;
+    detached.append(escapeValue(game.detached));
+    body.insert(QStringLiteral("detached"), detached);
+  }
+  if (!game.dir.isEmpty()) body.insert(QStringLiteral("working-dir"), escapeValue(game.dir));
+  if (!game.cover.isEmpty() && isFile(game.cover)) body.insert(QStringLiteral("image-path"), escapeValue(game.cover));
+  const QString close = closeCommand(game.folder.isEmpty() ? game.dir : game.folder);
+  if (!close.isEmpty()) {
+    QJsonArray prep;
+    prep.append(QJsonObject{{QStringLiteral("do"), QString()}, {QStringLiteral("undo"), escapeValue(close)},
+                            {QStringLiteral("elevated"), false}});
+    body.insert(QStringLiteral("prep-cmd"), prep);
+  }
   const Answer answer = ask(QStringLiteral("/api/apps"), QStringLiteral("POST"), body, 20000);
-  if (!answer.ok && message) *message = answer.message;
-  return answer.ok;
+  if (!answer.ok) {
+    if (message) *message = answer.message;
+    return false;
+  }
+  return true;
+}
+
+bool HostManager::offerGame(const HostGame &game, QString *message) {
+  const bool ok = addGame(game, message);
+  if (ok) {
+    for (HostGame &entry : scannedGames_) if (entry.id == game.id) entry.added = true;
+    emit changed();
+  }
+  return ok;
+}
+
+void HostManager::scanGames() {
+  if (!supported() || scanBusy_) return;
+  scanBusy_ = true;
+  scannedGames_.clear();
+  scanErrors_.clear();
+  emit changed();
+  scanScriptPath_ = QDir(baseDir()).filePath(QStringLiteral("scan-games.ps1"));
+  QDir().mkpath(QFileInfo(scanScriptPath_).absolutePath());
+  QFile script(scanScriptPath_);
+  if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    scanBusy_ = false;
+    scanErrors_.append(QStringLiteral("Solstice could not write its game lookup script."));
+    emit gamesScanned();
+    emit changed();
+    return;
+  }
+  script.write(QByteArray("\xEF\xBB\xBF") + scanScriptText().toUtf8());
+  script.close();
+  auto *process = new QProcess(this);
+  scanProc_ = process;
+  connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+    if (error != QProcess::FailedToStart) return;
+    if (scanProc_ == process) scanProc_ = nullptr;
+    scanBusy_ = false;
+    QFile::remove(scanScriptPath_);
+    scanErrors_.append(QStringLiteral("Windows PowerShell could not be started."));
+    process->deleteLater();
+    emit gamesScanned();
+    emit changed();
+  });
+  connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+          [this, process](int code, QProcess::ExitStatus status) {
+    if (scanProc_ != process) return;
+    scanProc_ = nullptr;
+    const QByteArray out = process->readAllStandardOutput();
+    const QString err = QString::fromUtf8(process->readAllStandardError()).trimmed();
+    process->deleteLater();
+    QFile::remove(scanScriptPath_);
+    scanBusy_ = false;
+    if (status != QProcess::NormalExit || !out.trimmed().startsWith('{')) {
+      scanErrors_.append(QStringLiteral("Windows did not answer about the games on this PC."));
+      if (code != 0 && !err.isEmpty()) scanErrors_.append(err.left(300));
+    } else {
+      parseGames(out);
+    }
+    emit gamesScanned();
+    emit changed();
+  });
+  process->start(QStringLiteral("powershell"),
+                 {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"), QStringLiteral("-ExecutionPolicy"),
+                  QStringLiteral("Bypass"), QStringLiteral("-File"), scanScriptPath_});
+  QTimer::singleShot(90000, process, [process]() {
+    if (process->state() != QProcess::NotRunning) process->kill();
+  });
+}
+
+void HostManager::parseGames(const QByteArray &raw) {
+  QJsonParseError parseError;
+  const QJsonDocument document = QJsonDocument::fromJson(raw, &parseError);
+  if (!document.isObject()) {
+    scanErrors_.append(QStringLiteral("Windows gave no readable answer about the games on this PC."));
+    return;
+  }
+  const QJsonObject root = document.object();
+  const QJsonArray existing = appsFromFile(appsPath());
+  QList<HostGame> games;
+  QSet<QString> ids;
+  QSet<QString> seenExecutables;
+
+  auto isOffered = [&](const HostGame &game) {
+    const QString wanted = game.detached.isEmpty() ? game.cmd : game.detached;
+    for (const QJsonValue &value : existing) {
+      const QJsonObject entry = value.toObject();
+      if (!game.id.isEmpty() && entry.value(QStringLiteral("solstice-id")).toString() == game.id) return true;
+      if (!wanted.isEmpty() && entryCommand(entry).compare(wanted, Qt::CaseInsensitive) == 0) return true;
+    }
+    return false;
+  };
+  auto add = [&](HostGame game) {
+    game.name = game.name.simplified();
+    if (game.name.isEmpty() || game.id.isEmpty() || ids.contains(game.id)) return;
+    ids.insert(game.id);
+    game.folder = normalizedPath(game.folder);
+    game.dir = normalizedPath(game.dir);
+    game.cover = normalizedPath(game.cover);
+    game.added = isOffered(game);
+    games.push_back(game);
+  };
+
+  // Steam: each library's installed app manifests and the portrait art Steam keeps.
+  QString steamRoot = root.value(QStringLiteral("steam")).toString();
+  if (steamRoot.isEmpty()) {
+    steamRoot = QDir(qEnvironmentVariable("ProgramFiles(x86)", QStringLiteral("C:/Program Files (x86)"))).filePath(QStringLiteral("Steam"));
+  }
+  QStringList libraries;
+  auto addLibrary = [&](const QString &path) {
+    const QString clean = normalizedPath(path);
+    if (clean.isEmpty()) return;
+    for (const QString &known : libraries) if (known.compare(clean, Qt::CaseInsensitive) == 0) return;
+    libraries.push_back(clean);
+  };
+  addLibrary(steamRoot);
+  const QVariantMap libraryFolders = parseVdf(readTextFile(QDir(steamRoot).filePath(QStringLiteral("steamapps/libraryfolders.vdf"))))
+                                       .value(QStringLiteral("libraryfolders")).toMap();
+  for (auto it = libraryFolders.begin(); it != libraryFolders.end(); ++it) {
+    const QString path = it.value().typeId() == QMetaType::QVariantMap
+      ? it.value().toMap().value(QStringLiteral("path")).toString() : it.value().toString();
+    addLibrary(path);
+  }
+  for (const QString &library : libraries) {
+    QDir appsDir(QDir(library).filePath(QStringLiteral("steamapps")));
+    for (const QFileInfo &manifest : appsDir.entryInfoList({QStringLiteral("appmanifest_*.acf")}, QDir::Files)) {
+      const QVariantMap app = parseVdf(readTextFile(manifest.absoluteFilePath())).value(QStringLiteral("appstate")).toMap();
+      const QString appId = app.value(QStringLiteral("appid")).toString().trimmed();
+      if (!QRegularExpression(QStringLiteral("^\\d+$")).match(appId).hasMatch()) continue;
+      if (!(app.value(QStringLiteral("stateflags")).toString().toInt() & 4) || appId == QLatin1String("228980")) continue;
+      const QString name = app.value(QStringLiteral("name")).toString();
+      if (name.trimmed().isEmpty()) continue;
+      HostGame game;
+      game.id = QStringLiteral("steam:") + appId;
+      game.source = QStringLiteral("Steam");
+      game.name = name;
+      game.detached = QStringLiteral("steam://rungameid/") + appId;
+      const QString installDir = app.value(QStringLiteral("installdir")).toString();
+      if (!installDir.isEmpty()) game.folder = appsDir.filePath(QStringLiteral("common/") + installDir);
+      game.dir = game.folder;
+      game.cover = steamCover(steamRoot, appId);
+      add(game);
+    }
+  }
+
+  // Epic Games: one manifest per installed game; the launcher starts it by its catalog address.
+  QStringList manifestFolders;
+  const QString programData = qEnvironmentVariable("ProgramData", QStringLiteral("C:/ProgramData"));
+  manifestFolders << QDir(programData).filePath(QStringLiteral("Epic/EpicGamesLauncher/Data/Manifests"));
+  const QString epicData = root.value(QStringLiteral("epic")).toString();
+  if (!epicData.isEmpty()) manifestFolders << QDir(epicData).filePath(QStringLiteral("Data/Manifests"));
+  QStringList seenManifests;
+  for (const QString &folder : manifestFolders) {
+    QDir dir(normalizedPath(folder));
+    if (!dir.exists()) continue;
+    for (const QFileInfo &item : dir.entryInfoList({QStringLiteral("*.item")}, QDir::Files)) {
+      if (seenManifests.contains(item.absoluteFilePath())) continue;
+      seenManifests.push_back(item.absoluteFilePath());
+      const QJsonObject manifest = QJsonDocument::fromJson(readTextFile(item.absoluteFilePath()).toUtf8()).object();
+      const QString appName = manifest.value(QStringLiteral("AppName")).toString().trimmed();
+      if (appName.isEmpty()) continue;
+      const QStringList categories = stringList(manifest.value(QStringLiteral("AppCategories")));
+      const bool launchableAddon = categories.contains(QStringLiteral("addons/launchable"));
+      const QString mainGame = manifest.value(QStringLiteral("MainGameAppName")).toString();
+      const bool addon = (categories.contains(QStringLiteral("addons")) || (!mainGame.isEmpty() && mainGame != appName)) && !launchableAddon;
+      bool engine = appName.startsWith(QStringLiteral("UE_"));
+      for (const QString &category : categories) {
+        if (category.startsWith(QStringLiteral("engines")) || category.startsWith(QStringLiteral("plugins"))
+            || category.startsWith(QStringLiteral("editors"))) engine = true;
+      }
+      for (const QString &compatible : stringList(manifest.value(QStringLiteral("CompatibleApps")))) {
+        if (compatible.startsWith(QStringLiteral("UE_"))) engine = true;
+      }
+      const QString installLocation = manifest.value(QStringLiteral("InstallLocation")).toString();
+      if (addon || engine || manifest.value(QStringLiteral("bIsIncompleteInstall")).toBool(false)
+          || installLocation.isEmpty() || !isDir(installLocation)) continue;
+      const QStringList parts{
+        manifest.value(QStringLiteral("CatalogNamespace")).toString(),
+        manifest.value(QStringLiteral("CatalogItemId")).toString(),
+        appName,
+      };
+      QStringList encoded;
+      for (const QString &part : parts) if (!part.isEmpty()) encoded << QString::fromLatin1(QUrl::toPercentEncoding(part));
+      HostGame game;
+      game.id = QStringLiteral("epic:") + appName;
+      game.source = QStringLiteral("Epic Games");
+      game.name = manifest.value(QStringLiteral("DisplayName")).toString();
+      if (game.name.trimmed().isEmpty()) game.name = QFileInfo(normalizedPath(installLocation)).fileName();
+      game.cmd = QStringLiteral("com.epicgames.launcher://apps/%1?action=launch&silent=true").arg(encoded.join(QStringLiteral("%3A")));
+      game.folder = installLocation;
+      game.dir = installLocation;
+      add(game);
+    }
+  }
+
+  // GOG and Ubisoft: the registry keys their launchers write.
+  for (const QJsonValue &value : arrayValue(root.value(QStringLiteral("gog")))) {
+    const QJsonObject entry = value.toObject();
+    const QString exe = entry.value(QStringLiteral("exe")).toString();
+    if (exe.isEmpty() || !entry.value(QStringLiteral("dependsOn")).toString().isEmpty() || !isFile(exe)) continue;
+    HostGame game;
+    game.id = QStringLiteral("gog:") + entry.value(QStringLiteral("id")).toString();
+    game.source = QStringLiteral("GOG");
+    game.name = entry.value(QStringLiteral("name")).toString();
+    const QString params = entry.value(QStringLiteral("params")).toString().trimmed();
+    game.cmd = QStringLiteral("\"%1\"%2").arg(QDir::toNativeSeparators(exe), params.isEmpty() ? QString() : QStringLiteral(" ") + params);
+    game.dir = entry.value(QStringLiteral("dir")).toString();
+    if (game.dir.isEmpty()) game.dir = QFileInfo(normalizedPath(exe)).absolutePath();
+    game.folder = QFileInfo(normalizedPath(exe)).absolutePath();
+    add(game);
+  }
+  for (const QJsonValue &value : arrayValue(root.value(QStringLiteral("ubisoft")))) {
+    const QJsonObject entry = value.toObject();
+    const QString id = entry.value(QStringLiteral("id")).toString();
+    const QString dir = entry.value(QStringLiteral("dir")).toString();
+    if (!QRegularExpression(QStringLiteral("^\\d+$")).match(id).hasMatch() || !isDir(dir)) continue;
+    HostGame game;
+    game.id = QStringLiteral("ubisoft:") + id;
+    game.source = QStringLiteral("Ubisoft");
+    game.name = entry.value(QStringLiteral("name")).toString();
+    if (game.name.trimmed().isEmpty()) game.name = QFileInfo(normalizedPath(dir)).fileName();
+    game.detached = QStringLiteral("uplay://launch/%1/0").arg(id);
+    game.folder = dir;
+    game.dir = dir;
+    add(game);
+  }
+
+  // Xbox: apps started through their app-folder identity.
+  for (const QJsonValue &value : arrayValue(root.value(QStringLiteral("xbox")))) {
+    const QJsonObject entry = value.toObject();
+    const QString app = entry.value(QStringLiteral("app")).toString();
+    if (app.isEmpty()) continue;
+    HostGame game;
+    game.id = QStringLiteral("xbox:") + entry.value(QStringLiteral("id")).toString();
+    game.source = QStringLiteral("Xbox");
+    game.name = entry.value(QStringLiteral("name")).toString();
+    game.detached = QStringLiteral("explorer.exe shell:AppsFolder\\") + app;
+    game.folder = entry.value(QStringLiteral("dir")).toString();
+    game.dir = game.folder;
+    game.cover = entry.value(QStringLiteral("logo")).toString();
+    game.maybe = entry.value(QStringLiteral("old")).toBool(false);
+    add(game);
+  }
+
+  // Riot Games and Rockstar Games hide their start command in the uninstall entry.
+  static const QRegularExpression riot(QStringLiteral("^\"?(.+?RiotClientServices\\.exe)\"?.*--uninstall-product=(\\S+).*--uninstall-patchline=(\\S+)"),
+                                       QRegularExpression::CaseInsensitiveOption);
+  static const QRegularExpression rockstar(QStringLiteral("^\"?(.+?\\\\Launcher\\.exe)\"?.*-uninstall=(\\w+)"),
+                                           QRegularExpression::CaseInsensitiveOption);
+  for (const QJsonValue &value : arrayValue(root.value(QStringLiteral("installed")))) {
+    const QJsonObject entry = value.toObject();
+    const QString uninstall = entry.value(QStringLiteral("uninstall")).toString();
+    const QString dir = entry.value(QStringLiteral("dir")).toString();
+    const QString name = entry.value(QStringLiteral("name")).toString().trimmed();
+    const auto riotMatch = riot.match(uninstall);
+    if (riotMatch.hasMatch() && !riotMatch.captured(2).compare(QStringLiteral("riot_client"), Qt::CaseInsensitive)) {
+      if (isFile(riotMatch.captured(1))) {
+        HostGame game;
+        game.id = QStringLiteral("riot:") + riotMatch.captured(2);
+        game.source = QStringLiteral("Riot Games");
+        game.name = name;
+        game.dir = dir;
+        game.folder = dir;
+        game.detached = QStringLiteral("\"%1\" --launch-product=%2 --launch-patchline=%3")
+          .arg(QDir::toNativeSeparators(riotMatch.captured(1)), riotMatch.captured(2), riotMatch.captured(3));
+        add(game);
+      }
+      continue;
+    }
+    const auto rockstarMatch = rockstar.match(uninstall);
+    if (rockstarMatch.hasMatch() && isDir(dir)) {
+      HostGame game;
+      game.id = QStringLiteral("rockstar:") + rockstarMatch.captured(2);
+      game.source = QStringLiteral("Rockstar Games");
+      game.name = name;
+      game.dir = dir;
+      game.folder = dir;
+      game.detached = QStringLiteral("\"%1\" -launchTitleInFolder \"%2\"")
+        .arg(QDir::toNativeSeparators(rockstarMatch.captured(1)), QDir::toNativeSeparators(normalizedPath(dir)));
+      add(game);
+    }
+  }
+
+  // Programs without a launcher: Start menu and desktop shortcuts to games already installed.
+  const QString windowsRoot = qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows"));
+  const QString ownApp = normalizedPath(QCoreApplication::applicationDirPath());
+  QSet<QString> takenFolders;
+  for (const HostGame &game : games) if (!game.folder.isEmpty()) takenFolders.insert(game.folder.toLower());
+  for (const QJsonValue &value : arrayValue(root.value(QStringLiteral("links")))) {
+    const QJsonObject entry = value.toObject();
+    const QString target = entry.value(QStringLiteral("target")).toString();
+    if (!target.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive) || !isFile(target)) continue;
+    const QString exeName = executableName(target);
+    if (helperProgram(exeName) || otherProgram(exeName)) continue;
+    const QString cleanTarget = normalizedPath(target);
+    if (pathInside(cleanTarget, windowsRoot) || pathInside(cleanTarget, ownApp) || pathInside(cleanTarget, engineDir())
+        || pathInside(cleanTarget, baseDir()) || seenExecutables.contains(cleanTarget.toLower())) continue;
+    bool insideGame = false;
+    for (const QString &folder : takenFolders) if (pathInside(cleanTarget, folder)) { insideGame = true; break; }
+    if (insideGame) continue;
+    QString args = entry.value(QStringLiteral("args")).toString().trimmed();
+    HostGame game;
+    game.source = QStringLiteral("This PC");
+    game.name = entry.value(QStringLiteral("name")).toString();
+    if (game.name.trimmed().isEmpty()) game.name = QFileInfo(cleanTarget).completeBaseName();
+    game.cmd = QStringLiteral("\"%1\"%2").arg(QDir::toNativeSeparators(cleanTarget), args.isEmpty() ? QString() : QStringLiteral(" ") + args);
+    game.id = QStringLiteral("pc:") + QString::fromLatin1(QCryptographicHash::hash(game.cmd.toLower().toUtf8(), QCryptographicHash::Sha256).toHex().left(12));
+    const QString cwd = entry.value(QStringLiteral("cwd")).toString();
+    game.dir = isDir(cwd) ? normalizedPath(cwd) : QFileInfo(cleanTarget).absolutePath();
+    game.folder = QFileInfo(cleanTarget).absolutePath();
+    seenExecutables.insert(cleanTarget.toLower());
+    add(game);
+  }
+
+  std::sort(games.begin(), games.end(), [](const HostGame &a, const HostGame &b) {
+    if (a.maybe != b.maybe) return !a.maybe;
+    const int order = QString::localeAwareCompare(a.name, b.name);
+    return order == 0 ? a.id < b.id : order < 0;
+  });
+  scannedGames_ = games;
 }

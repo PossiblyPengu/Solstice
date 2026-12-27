@@ -64,6 +64,8 @@ private:
   void rebuildDetail();
   void rebuildPcs();
   void rebuildHost();
+  void findGamesOnThisPc();
+  void showScannedGames();
   void refreshTopBar();
   void refreshSettings();
   void refreshDiagnostics();
