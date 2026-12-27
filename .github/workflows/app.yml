@@ -688,11 +688,12 @@ jobs:
       - name: Install Solstice's engines
         run: |
           set -euo pipefail
-          built="$(find engines/moonlight -maxdepth 1 -name 'Moonlight-*.AppImage' -print -quit)"
+          built="$(find engines/moonlight -name 'Moonlight-*.AppImage' -print -quit)"
           test -n "$built"
           mv "$built" engines/moonlight/moonlight
           chmod +x engines/moonlight/moonlight
           sudo cp -a engines/sunshine/. /
+          sudo chmod +x /usr/bin/sunshine
           test -x /usr/bin/sunshine
           test -d /usr/share/sunshine/web
           sudo apt-get update -q
