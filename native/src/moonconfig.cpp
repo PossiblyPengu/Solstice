@@ -267,7 +267,7 @@ bool saveComputer(const QString &where, const QString &address, int port, const 
     set(prefix + "manualport", QByteArray::number(port));
     set("size", QByteArray::number(target));
   }
-  set(QByteArray::number(target) + "\\srvcert", encodeBytes(certificate.toLatin1()));
+  set(QByteArray::number(target) + "\\srvcert", encodeBytes(certificate));
 
   const QString temporary = where + QStringLiteral(".solstice");
   QDir().mkpath(QFileInfo(where).absolutePath());
