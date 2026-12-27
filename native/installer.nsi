@@ -5,6 +5,7 @@ Unicode True
 !endif
 
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 
 !define MUI_ICON "..\app\build\icon.ico"
 !define MUI_UNICON "..\app\build\icon.ico"
@@ -16,6 +17,17 @@ InstallDir "$LOCALAPPDATA\Programs\solstice"
 RequestExecutionLevel user
 BrandingText "Solstice"
 
+Var RESTART
+
+Function .onInit
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/R" $R1
+  IfErrors no_restart_flag
+  StrCpy $RESTART "1"
+  no_restart_flag:
+FunctionEnd
+
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -23,6 +35,12 @@ BrandingText "Solstice"
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Solstice" SecMain
+  ; An update starts this installer while Solstice is still closing. Its Qt
+  ; DLLs stay locked until the process has gone, and writing over a locked one
+  ; leaves a mix of versions, so wait for Solstice to exit first.
+  IfFileExists "$INSTDIR\solstice.exe" 0 solstice_gone
+    nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -Command "Wait-Process -Name solstice -Timeout 25 -ErrorAction SilentlyContinue"'
+  solstice_gone:
   SetOutPath "$INSTDIR"
   File /r "dist\windows\*"
 
@@ -41,6 +59,11 @@ Section "Solstice" SecMain
   WriteUninstaller "$INSTDIR\Uninstall Solstice.exe"
 
   System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
+
+  ; An update asks for the app back once its files are in place.
+  StrCmp $RESTART "1" 0 no_restart
+    Exec '"$INSTDIR\solstice.exe"'
+  no_restart:
 SectionEnd
 
 Section "Uninstall"

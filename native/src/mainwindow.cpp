@@ -4019,7 +4019,7 @@ void MainWindow::downloadUpdate() {
     file.write(reply->readAll());
     file.close();
     if (updateStatus_) updateStatus_->setText(QStringLiteral("Installing the update…"));
-    QProcess::startDetached(target, {QStringLiteral("/S")});
+    QProcess::startDetached(target, {QStringLiteral("/S"), QStringLiteral("/R")});
     QApplication::quit();
 #else
     const QString temporary = appImage + QStringLiteral(".update");
