@@ -329,6 +329,9 @@ QString Engine::bundledPath() const {
 #endif
   const QDir appDir(QCoreApplication::applicationDirPath());
   QStringList candidates;
+  // Moonlight's Windows build carries its own Qt DLLs, so it lives in a folder
+  // of its own beside Solstice rather than mixing them with Solstice's.
+  candidates << appDir.filePath(QStringLiteral("moonlight/") + name);
   candidates << appDir.filePath(name);
   candidates << appDir.filePath(QStringLiteral("../bin/") + name);
   candidates << appDir.filePath(QStringLiteral("../share/solstice/") + name);

@@ -665,7 +665,9 @@ jobs:
           Remove-Item -Recurse -Force $dist -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $dist | Out-Null
           Copy-Item native\build\solstice.exe $dist
-          Copy-Item app\bin\* $dist -Recurse -Force
+          # Moonlight's build carries its own Qt DLLs; keep them in a folder of
+          # their own so they cannot be picked up instead of Solstice's.
+          Copy-Item app\bin $dist\moonlight -Recurse -Force
           Copy-Item app\host-engine $dist\host-engine -Recurse -Force
           $windeployqt = Join-Path $env:QT_ROOT_DIR 'bin\windeployqt.exe'
           if (-not (Test-Path $windeployqt)) { $windeployqt = (Get-Command windeployqt).Source }
@@ -678,7 +680,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $dist = 'native\dist\windows'
-          foreach ($name in @('solstice.exe', 'Moonlight.exe', 'host-engine\sunshine.exe')) {
+          foreach ($name in @('solstice.exe', 'moonlight\Moonlight.exe', 'host-engine\sunshine.exe')) {
             $file = Join-Path $dist $name
             if (-not (Test-Path $file)) { throw "The installer is missing $name" }
             if ((Get-Item $file).Length -lt 100KB) { throw "The bundled file is empty: $name" }
@@ -716,6 +718,10 @@ jobs:
             if ($sun.R -lt 220 -or $sun.B -gt 110 -or $moon.B -lt 220 -or $moon.R -gt 225) { throw "$what doesn't have Solstice's icon." }
           }
           $folder = Join-Path $env:LOCALAPPDATA 'Programs\solstice'
+          if (-not (Test-Path (Join-Path $folder 'moonlight\Moonlight.exe'))) { throw 'The installer is missing its Moonlight folder.' }
+          $app = Start-Process -FilePath (Join-Path $folder 'solstice.exe') -ArgumentList '--version' -PassThru -Wait
+          Write-Host "Solstice started and exited with $($app.ExitCode)"
+          if ($app.ExitCode -ne 0) { throw "Solstice did not start after installing (exit code $($app.ExitCode))." }
           Test-Icon 'The installer' $setup
           Test-Icon 'Solstice' (Join-Path $folder 'solstice.exe')
           Test-Icon 'The uninstaller' (Join-Path $folder 'Uninstall Solstice.exe')

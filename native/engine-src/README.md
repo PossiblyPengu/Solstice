@@ -24,9 +24,10 @@ the runtime files beside the Solstice executable:
 
 - Linux: `app/bin/moonlight` (the built Moonlight AppImage), copied into the
   Solstice AppImage at `usr/share/solstice/moonlight`.
-- Windows: `app/bin/Moonlight.exe` with its deployed runtime files, and
-  `app/host-engine/sunshine.exe` with Sunshine's `assets/`, `tools/` and scripts,
-  copied into the installer.
+- Windows: `moonlight\Moonlight.exe` with its deployed runtime files in a folder
+  of its own (Moonlight carries its own Qt DLLs, which must not mix with
+  Solstice's), and `host-engine\sunshine.exe` with Sunshine's `assets/`, `tools/`
+  and scripts, copied into the installer.
 
 The official `app/scripts/fetch-engines.js` downloader remains for the legacy
 Electron test suite and as a local reference.
