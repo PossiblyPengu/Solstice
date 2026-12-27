@@ -36,6 +36,60 @@ jobs:
           cmake --build native/build
           xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --self-test
 
+      - name: Look at the window
+        run: |
+          sudo apt-get install -qy imagemagick xdotool
+          mkdir -p shots
+          export XDG_CONFIG_HOME="$PWD/shots/config"
+          mkdir -p "$XDG_CONFIG_HOME/Solstice"
+          cat > "$XDG_CONFIG_HOME/Solstice/solstice.json" <<'JSON'
+          {
+            "hosts": [{"id":"h1","name":"Living room PC","address":"127.0.0.1","mac":"AA:BB:CC:DD:EE:FF","uid":"u1","app":"Hades",
+              "input":{"swapButtons":false,"captureSystemKeys":"fullscreen","absoluteMouse":false}}],
+            "hostId": "h1",
+            "presetMode": "handheld",
+            "games": {"h1": ["Hades","Hollow Knight","Celeste","Stardew Valley","Dead Cells","Slay the Spire"]},
+            "recent": {"h1": {"Hades": 1700000000000, "Celeste": 1700100000000}},
+            "pins": {"h1": ["Stardew Valley"]},
+            "gamePresets": {"h1": {"Hades": "docked"}},
+            "gameInputs": {"h1": {"Hollow Knight": {"swapButtons": true, "captureSystemKeys": "always", "absoluteMouse": false}}},
+            "gameCommands": {"h1": {"Dead Cells": "Dead Cells"}},
+            "statsOnStart": false,
+            "confirmQuit": true
+          }
+          JSON
+          xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
+            python3 -m http.server 47989 --bind 127.0.0.1 >/dev/null 2>&1 &
+            native/build/solstice &
+            APP=$!
+            sleep 3
+            import -window root shots/library.png
+            WID=$(xdotool search --name "Solstice" | head -n1 || true)
+            if [ -n "$WID" ]; then
+              eval $(xdotool getwindowgeometry --shell "$WID")
+              xdotool windowfocus "$WID" || true
+              xdotool key Return
+              sleep 1
+              import -window root shots/game.png
+              xdotool key Escape
+              sleep 0.8
+              xdotool mousemove $((X+305)) $((Y+34)) click 1
+              sleep 1
+              import -window root shots/pcs.png
+              xdotool mousemove $((X+393)) $((Y+34)) click 1
+              sleep 1
+              import -window root shots/settings.png
+            fi
+            kill $APP || true
+          '
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-screens
+          path: shots/*.png
+          if-no-files-found: ignore
+
   # Moonlight is built from Solstice's own source tree in native/engine-src
   # with Moonlight's Linux toolchain and packaged as the client AppImage.
   moonlight-linux:
@@ -373,6 +427,9 @@ jobs:
             -DSUNSHINE_PUBLISHER_ISSUE_URL="https://github.com/PossiblyPengu/Solstice/issues"
           cmake --build build
           DESTDIR="$PWD/../sunshine-stage" cmake --install build
+          # The system's libva is too old for the FFmpeg Sunshine links against.
+          mkdir -p "$PWD/../sunshine-stage/usr/lib/x86_64-linux-gnu"
+          cp -a /usr/lib/x86_64-linux-gnu/libva.so* "$PWD/../sunshine-stage/usr/lib/x86_64-linux-gnu/"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -717,8 +774,13 @@ jobs:
           sudo chmod +x /usr/bin/sunshine
           test -x /usr/bin/sunshine
           test -d /usr/share/sunshine/web
+          sudo ldconfig
           sudo apt-get update -q
-          sudo apt-get install -qy xvfb x11-utils imagemagick libgl1 libegl1 libopengl0
+          sudo apt-get install -qy xvfb x11-utils imagemagick libgl1 libegl1 libopengl0 \
+            libssl-dev libcurl4-openssl-dev libminiupnpc-dev libopus-dev libcap-dev libevdev-dev \
+            libpulse-dev libglib2.0-dev libgl-dev libegl-dev libva-dev libnuma-dev libx11-dev libx11-xcb-dev \
+            libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libxinerama-dev \
+            libxcb1-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-dri3-dev
 
       - name: Pair and stream with them
         working-directory: app
