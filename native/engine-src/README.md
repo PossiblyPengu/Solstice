@@ -1,14 +1,17 @@
-# Moonlight and Sunshine source builds
+# Moonlight and Sunshine source
 
-Solstice's client and Windows host remain native Qt/C++. The upstream streaming
-engines are built from their pinned upstream source trees in the App workflow:
+Solstice's client and Windows host remain native Qt/C++. Both streaming engines
+are forked into this repository and built from these source trees in the App
+workflow:
 
-- `moonlight-linux` checks out Moonlight v6.2.0 with its submodules and builds
-  the client AppImage with Moonlight's own Linux toolchain.
-- `moonlight-windows` checks out Moonlight v6.2.0 with its submodules and builds
-  the portable Windows client.
-- `sunshine-windows` checks out Sunshine v2026.914.233613 with its submodules
-  and builds the Windows host with Sunshine's MSYS2 UCRT64 toolchain.
+- `moonlight/` — Moonlight v6.2.0 with its submodules, built for Linux
+  (`moonlight-linux` produces the client AppImage with Moonlight's own Linux
+  toolchain) and for Windows (`moonlight-windows` produces the portable client).
+- `sunshine/` — Sunshine v2026.914.233613 with its submodules, built with
+  Sunshine's MSYS2 UCRT64 toolchain as the Windows host (`sunshine-windows`).
+
+Both trees are Solstice's own copies: no upstream repository is followed, and
+changes go straight into these directories.
 
 The Linux and Windows app jobs download those build artifacts and stage only
 the runtime files beside the Solstice executable:
@@ -19,6 +22,5 @@ the runtime files beside the Solstice executable:
   `app/host-engine/sunshine.exe` with Sunshine's `assets/`, `tools/` and scripts,
   copied into the installer.
 
-The upstream source trees are checked out freshly in CI and are not committed.
 The official `app/scripts/fetch-engines.js` downloader remains for the legacy
 Electron test suite and as a local reference.

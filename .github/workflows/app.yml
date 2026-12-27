@@ -15,20 +15,14 @@ permissions:
   contents: read
 
 jobs:
-  # Moonlight is built from the pinned upstream source tree for the Linux
-  # client package. This is the same official source and toolchain Moonlight
-  # uses for its own AppImage release.
+  # Moonlight is built from Solstice's own source tree in native/engine-src
+  # with Moonlight's Linux toolchain and packaged as the client AppImage.
   moonlight-linux:
     runs-on: ubuntu-22.04
     env:
       CI_VERSION: 6.2.0
     steps:
-      - uses: actions/checkout@v5
-        with:
-          repository: moonlight-stream/moonlight-qt
-          ref: v6.2.0
-          submodules: recursive
-          fetch-depth: 1
+      - uses: actions/checkout@v4
 
       - name: Install Moonlight build dependencies
         run: |
@@ -50,10 +44,10 @@ jobs:
         with:
           repository: libsdl-org/SDL
           ref: release-3.4.18
-          path: deps/SDL
+          path: engine-deps/SDL
 
       - name: Build SDL3
-        working-directory: deps/SDL
+        working-directory: engine-deps/SDL
         run: |
           cmake -DSDL_KMSDRM=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_INSTALL_DOCS=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON -S . -B build
           cmake --build build -j
@@ -64,10 +58,10 @@ jobs:
         with:
           repository: libsdl-org/sdl2-compat
           ref: release-2.32.74
-          path: deps/sdl2-compat
+          path: engine-deps/sdl2-compat
 
       - name: Build sdl2-compat
-        working-directory: deps/sdl2-compat
+        working-directory: engine-deps/sdl2-compat
         run: |
           cmake -DSDL2COMPAT_TESTS=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON -S . -B build
           cmake --build build -j
@@ -78,11 +72,11 @@ jobs:
         with:
           repository: libsdl-org/SDL_ttf
           ref: a883e490e30fb44a5336ea3dcb990c6982c5216f
-          path: deps/SDL_ttf
+          path: engine-deps/SDL_ttf
           submodules: recursive
 
       - name: Build SDL_ttf
-        working-directory: deps/SDL_ttf
+        working-directory: engine-deps/SDL_ttf
         run: |
           ./autogen.sh
           ./configure
@@ -94,10 +88,10 @@ jobs:
         with:
           repository: intel/libva
           ref: 2.24.1
-          path: deps/libva
+          path: engine-deps/libva
 
       - name: Build libva
-        working-directory: deps/libva
+        working-directory: engine-deps/libva
         run: |
           ./autogen.sh
           ./configure --enable-x11=yes --enable-glx=no --enable-drm=no --enable-wayland=no
@@ -109,11 +103,11 @@ jobs:
         with:
           repository: haasn/libplacebo
           ref: 92b5ac6db79f4d680eb656692f7bf51e9606f42a
-          path: deps/libplacebo
+          path: engine-deps/libplacebo
           submodules: recursive
 
       - name: Build libplacebo
-        working-directory: deps/libplacebo
+        working-directory: engine-deps/libplacebo
         run: |
           git apply ../../app/deploy/linux/appimage/*.patch
           meson setup build -Dvulkan=enabled -Dopengl=disabled -Ddemos=false
@@ -121,7 +115,7 @@ jobs:
           sudo ninja install -C build
 
       - name: Build dav1d
-        working-directory: deps
+        working-directory: engine-deps
         env:
           DAV1D_VER: 1.5.4
         run: |
@@ -137,10 +131,10 @@ jobs:
         with:
           repository: FFmpeg/FFmpeg
           ref: n9.0.2
-          path: deps/FFmpeg
+          path: engine-deps/FFmpeg
 
       - name: Build FFmpeg
-        working-directory: deps/FFmpeg
+        working-directory: engine-deps/FFmpeg
         run: |
           ./configure --enable-pic --enable-lto --disable-static --enable-shared --disable-all --disable-autodetect \
             --enable-avcodec --enable-avformat --enable-swscale \
@@ -160,6 +154,7 @@ jobs:
           chmod +x linuxdeploy*.AppImage
 
       - name: Build Moonlight from source
+        working-directory: native/engine-src/moonlight
         run: |
           sudo ldconfig
           scripts/build-appimage.sh
@@ -167,25 +162,21 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: moonlight-linux
-          path: build/installer-release/Moonlight-*.AppImage
+          path: native/engine-src/moonlight/build/installer-release/Moonlight-*.AppImage
           if-no-files-found: error
 
   # The Windows client carries its own Moonlight build and the host carries
-  # Sunshine, both compiled from pinned upstream source in this workflow.
+  # Sunshine, both compiled from their source in native/engine-src.
   moonlight-windows:
     runs-on: windows-2025
     env:
       CI_VERSION: 6.2.0
     steps:
-      - uses: actions/checkout@v5
-        with:
-          repository: moonlight-stream/moonlight-qt
-          ref: v6.2.0
-          submodules: recursive
-          fetch-depth: 1
+      - uses: actions/checkout@v4
 
       - name: Download Moonlight Windows dependencies
         shell: powershell
+        working-directory: native/engine-src/moonlight
         run: ./setup-deps.ps1
 
       - name: Install Qt for Moonlight
@@ -201,6 +192,7 @@ jobs:
 
       - name: Build Moonlight for Windows from source
         shell: cmd
+        working-directory: native/engine-src/moonlight
         run: |
           set "PATH=%QT_PATH%;%PATH%"
           scripts\build-arch.bat Release x64
@@ -210,20 +202,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: moonlight-windows
-          path: build/deploy-x64-release/*
+          path: native/engine-src/moonlight/build/deploy-x64-release/*
           if-no-files-found: error
 
-  # Sunshine is the Windows host engine; build it from the pinned upstream
-  # source with MSYS2 UCRT64, matching Sunshine's Windows release toolchain.
+  # Sunshine is the Windows host engine; build it from Solstice's own source
+  # tree with MSYS2 UCRT64, matching Sunshine's Windows release toolchain.
   sunshine-windows:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v5
-        with:
-          repository: LizardByte/Sunshine
-          ref: v2026.914.233613
-          submodules: recursive
-          fetch-depth: 1
+      - uses: actions/checkout@v4
 
       - uses: msys2/setup-msys2@v2
         with:
@@ -269,6 +256,7 @@ jobs:
 
       - name: Build Sunshine from source
         shell: msys2 {0}
+        working-directory: native/engine-src/sunshine
         env:
           MSYS2_PATH_TYPE: inherit
           BRANCH: master
@@ -290,6 +278,7 @@ jobs:
 
       - name: Package Sunshine portable build
         shell: msys2 {0}
+        working-directory: native/engine-src/sunshine
         run: |
           cd build
           cpack -G ZIP
@@ -297,7 +286,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: sunshine-windows
-          path: build/cpack_artifacts/Sunshine.zip
+          path: native/engine-src/sunshine/build/cpack_artifacts/Sunshine.zip
           if-no-files-found: error
 
   linux:
