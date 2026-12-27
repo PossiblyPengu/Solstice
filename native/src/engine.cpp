@@ -4,6 +4,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -49,6 +50,30 @@ double toDouble(const QRegularExpressionMatch &match, int group, bool *ok) {
   if (ok) *ok = parsed;
   return value;
 }
+
+#ifdef Q_OS_WIN
+QString findFileNamed(const QString &directory, const QString &name) {
+  QDirIterator it(directory, QDir::Files, QDirIterator::Subdirectories);
+  while (it.hasNext()) {
+    const QString path = it.next();
+    if (QFileInfo(path).fileName().compare(name, Qt::CaseInsensitive) == 0) return path;
+  }
+  return QString();
+}
+
+bool copyDirectory(const QString &from, const QString &to) {
+  QDir source(from);
+  if (!source.exists()) return false;
+  QDir().mkpath(to);
+  bool ok = true;
+  for (const QFileInfo &entry : source.entryInfoList(QDir::NoDotAndDotDot | QDir::AllEntries)) {
+    const QString target = QDir(to).filePath(entry.fileName());
+    if (entry.isDir()) ok = copyDirectory(entry.absoluteFilePath(), target) && ok;
+    else ok = QFile::copy(entry.absoluteFilePath(), target) && ok;
+  }
+  return ok;
+}
+#endif
 } // namespace
 
 Engine::Engine(QObject *parent) : QObject(parent) {
@@ -104,7 +129,15 @@ QStringList Engine::listingArgs(const QString &address, bool csv) {
 }
 
 QString Engine::engineDir() const {
-  return QDir(QDir::homePath()).filePath(QStringLiteral(".config/Solstice/engine"));
+#ifdef Q_OS_WIN
+  QString base = qEnvironmentVariable("APPDATA");
+  if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/AppData/Roaming");
+  return QDir(base).filePath(QStringLiteral("Solstice/engine"));
+#else
+  QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
+  if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/.config");
+  return QDir(base).filePath(QStringLiteral("Solstice/engine"));
+#endif
 }
 
 QString Engine::downloadedPath() const {
@@ -877,7 +910,6 @@ void Engine::downloadEngine() {
       file.close();
 #ifndef Q_OS_WIN
       QFile::setPermissions(temporary, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-#endif
       const QString target = downloadedPath();
       QFile::remove(target);
       if (!QFile::rename(temporary, target)) {
@@ -885,6 +917,42 @@ void Engine::downloadEngine() {
         emit downloadFinished(false, QStringLiteral("The engine download could not be unpacked. Try again."));
         return;
       }
+#else
+      const QString unpacked = QDir(engineDir()).filePath(QStringLiteral("unpacked"));
+      QDir(unpacked).removeRecursively();
+      QDir().mkpath(unpacked);
+      QProcess extract;
+      extract.start(QStringLiteral("tar"), {QStringLiteral("-xf"), temporary, QStringLiteral("-C"), unpacked});
+      if (!extract.waitForFinished(90000) || extract.exitCode() != 0) {
+        const QString script = QStringLiteral("Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force")
+          .arg(QDir::toNativeSeparators(temporary), QDir::toNativeSeparators(unpacked));
+        extract.start(QStringLiteral("powershell.exe"),
+                      {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"), QStringLiteral("-Command"), script});
+        extract.waitForFinished(120000);
+      }
+      const QString exe = findFileNamed(unpacked, QStringLiteral("Moonlight.exe"));
+      if (exe.isEmpty()) {
+        QFile::remove(temporary);
+        QDir(unpacked).removeRecursively();
+        emit downloadFinished(false, QStringLiteral("The engine was not in the downloaded build. Try again."));
+        return;
+      }
+      const QString targetDir = QDir(engineDir()).filePath(QStringLiteral("moonlight"));
+      QDir(targetDir).removeRecursively();
+      const QString sourceDir = QFileInfo(exe).absolutePath();
+      if (!QDir().rename(sourceDir, targetDir) && !copyDirectory(sourceDir, targetDir)) {
+        QFile::remove(temporary);
+        QDir(unpacked).removeRecursively();
+        emit downloadFinished(false, QStringLiteral("The engine download could not be unpacked. Try again."));
+        return;
+      }
+      QFile::remove(temporary);
+      QDir(unpacked).removeRecursively();
+      if (!QFileInfo::exists(downloadedPath())) {
+        emit downloadFinished(false, QStringLiteral("The engine download could not be unpacked. Try again."));
+        return;
+      }
+#endif
       refresh();
       emit downloadFinished(true, QStringLiteral("The streaming engine is installed."));
     });

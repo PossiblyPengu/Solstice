@@ -3,14 +3,16 @@
 #include "host.h"
 #include "hotkeys.h"
 #include "mainwindow.h"
+#include "theme.h"
 #include "version.h"
 
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
-#include <QKeyEvent>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <QWidget>
+#include <memory>
 
 #ifdef Q_OS_LINUX
 #include <SDL.h>
@@ -48,18 +50,6 @@ int selfTest() {
   qInfo() << "self-test passed";
   return 0;
 }
-
-#ifdef Q_OS_LINUX
-void sendKey(QWidget *target, int key) {
-  if (!target) return;
-  QWidget *focus = QApplication::focusWidget();
-  if (!focus || !focus->isVisible()) focus = target;
-  QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
-  QCoreApplication::sendEvent(focus, &press);
-  QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
-  QCoreApplication::sendEvent(focus, &release);
-}
-#endif
 } // namespace
 
 int main(int argc, char **argv) {
@@ -67,6 +57,7 @@ int main(int argc, char **argv) {
   app.setApplicationName(QStringLiteral("Solstice"));
   app.setOrganizationName(QStringLiteral("PossiblyPengu"));
   app.setApplicationDisplayName(QStringLiteral("Solstice"));
+  Theme::apply(&app);
   const QStringList arguments = QCoreApplication::arguments();
   if (arguments.contains(QStringLiteral("--self-test"))) {
     return selfTest();
@@ -106,28 +97,50 @@ int main(int argc, char **argv) {
   if (SDL_Init(SDL_INIT_GAMECONTROLLER) == 0) {
     auto *controller = new QTimer(&app);
     controller->setInterval(16);
-    QObject::connect(controller, &QTimer::timeout, &app, [&window]() {
+    auto moved = std::make_shared<QElapsedTimer>();
+    moved->start();
+    QObject::connect(controller, &QTimer::timeout, &app, [&window, moved]() {
       SDL_Event event;
       while (SDL_PollEvent(&event)) {
+        auto send = [&window](const char *name) { window.controllerPress(QString::fromLatin1(name)); };
         if (event.type == SDL_CONTROLLERDEVICEADDED) {
           SDL_GameControllerOpen(event.cdevice.which);
         } else if (event.type == SDL_CONTROLLERBUTTONDOWN) {
-          int key = 0;
           switch (event.cbutton.button) {
-          case SDL_CONTROLLER_BUTTON_A: key = Qt::Key_Return; break;
-          case SDL_CONTROLLER_BUTTON_B: key = Qt::Key_Escape; break;
-          case SDL_CONTROLLER_BUTTON_DPAD_UP: key = Qt::Key_Up; break;
-          case SDL_CONTROLLER_BUTTON_DPAD_DOWN: key = Qt::Key_Down; break;
-          case SDL_CONTROLLER_BUTTON_DPAD_LEFT: key = Qt::Key_Left; break;
-          case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: key = Qt::Key_Right; break;
-          case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: key = Qt::Key_Tab; break;
-          case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: key = Qt::Key_Backtab; break;
-          case SDL_CONTROLLER_BUTTON_START: key = Qt::Key_Escape; break;
+          case SDL_CONTROLLER_BUTTON_A: send("a"); break;
+          case SDL_CONTROLLER_BUTTON_B: send("b"); break;
+          case SDL_CONTROLLER_BUTTON_X: send("x"); break;
+          case SDL_CONTROLLER_BUTTON_Y: send("y"); break;
+          case SDL_CONTROLLER_BUTTON_DPAD_UP: send("up"); break;
+          case SDL_CONTROLLER_BUTTON_DPAD_DOWN: send("down"); break;
+          case SDL_CONTROLLER_BUTTON_DPAD_LEFT: send("left"); break;
+          case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: send("right"); break;
+          case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: send("l1"); break;
+          case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: send("r1"); break;
+          case SDL_CONTROLLER_BUTTON_START: send("start"); break;
+          case SDL_CONTROLLER_BUTTON_BACK: send("select"); break;
           default: break;
           }
-          if (key) {
-            QWidget *target = QApplication::activeWindow();
-            sendKey(target ? target : &window, key);
+        } else if (event.type == SDL_CONTROLLERAXISMOTION) {
+          const int value = event.caxis.value;
+          const char *direction = nullptr;
+          if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
+            if (moved->elapsed() < 260) continue;
+            if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX) {
+              if (value > 16000) direction = "right";
+              else if (value < -16000) direction = "left";
+            } else {
+              if (value > 16000) direction = "down";
+              else if (value < -16000) direction = "up";
+            }
+          } else if (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT && value > 12000) {
+            if (moved->elapsed() >= 420) direction = "l2";
+          } else if (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT && value > 12000) {
+            if (moved->elapsed() >= 420) direction = "r2";
+          }
+          if (direction) {
+            moved->restart();
+            window.controllerPress(QString::fromLatin1(direction));
           }
         }
       }

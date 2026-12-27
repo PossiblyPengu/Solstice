@@ -23,7 +23,10 @@ signals:
   void statsRequested();
 
 protected:
+  void paintEvent(QPaintEvent *event) override;
   void mousePressEvent(QMouseEvent *event) override;
+  void mouseMoveEvent(QMouseEvent *event) override;
+  void mouseReleaseEvent(QMouseEvent *event) override;
 
 private:
   QLabel *title_;
@@ -33,6 +36,7 @@ private:
   QPushButton *docked_;
   QPushButton *custom_;
   QPoint dragOffset_;
+  bool dragging_ = false;
 };
 
 class StatsCard : public QWidget {
@@ -42,7 +46,10 @@ public:
   void setStats(const StatsInfo &stats);
 
 protected:
+  void paintEvent(QPaintEvent *event) override;
   void mousePressEvent(QMouseEvent *event) override;
+  void mouseMoveEvent(QMouseEvent *event) override;
+  void mouseReleaseEvent(QMouseEvent *event) override;
 
 private:
   QLabel *fps_;
@@ -50,4 +57,5 @@ private:
   QLabel *latency_;
   QLabel *detail_;
   QPoint dragOffset_;
+  bool dragging_ = false;
 };

@@ -22,6 +22,7 @@ qt_add_executable(solstice
   src/overlay.cpp src/overlay.h
   src/hotkeys.cpp src/hotkeys.h
   src/steam.cpp src/steam.h
+  src/theme.cpp src/theme.h
   resources.qrc
 )
 

@@ -3,30 +3,33 @@
 #include "config.h"
 #include "engine.h"
 #include "host.h"
+#include "theme.h"
 
-#include <QList>
+#include <QHash>
 #include <QMainWindow>
 #include <QMap>
 #include <QPixmap>
 #include <QPointer>
+#include <QVector>
+#include <functional>
 
-class QComboBox;
 class QCheckBox;
+class QComboBox;
 class QDialog;
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QLayout;
 class QListWidget;
 class QNetworkAccessManager;
 class QNetworkReply;
-class QTimer;
 class QPushButton;
+class QResizeEvent;
 class QScrollArea;
-class QSpinBox;
 class QStackedWidget;
 class QSystemTrayIcon;
-class QTabWidget;
 class QTextEdit;
+class QTimer;
 class QVBoxLayout;
 class QWidget;
 class GlobalHotkeys;
@@ -42,21 +45,32 @@ public:
   void toggleOverlay();
   void toggleStats();
   void startHostingOnLaunch();
+  // Buttons of a controller, by name: up, down, left, right, a, b, x, y, l1, r1, l2, r2, start, select.
+  void controllerPress(const QString &press);
 
 protected:
   void keyPressEvent(QKeyEvent *event) override;
+  void resizeEvent(QResizeEvent *event) override;
   void closeEvent(QCloseEvent *event) override;
 
 private:
+  struct FoundHost {
+    QString address;
+    QString name;
+    QString uid;
+  };
+  struct ErrorEntry {
+    qint64 at = 0;
+    QString source;
+    QString text;
+  };
+
   QWidget *buildTopBar();
   QWidget *buildLibraryPage();
   QWidget *buildDetailPage();
   QWidget *buildPcsPage();
   QWidget *buildSettingsPage();
   QWidget *buildHostPage();
-  QWidget *buildPresetForm(const QString &mode, QMap<QString, QLineEdit *> &resolutions,
-                           QMap<QString, QSpinBox *> &fps, QMap<QString, QSpinBox *> &bitrates,
-                           QMap<QString, QComboBox *> &codecs, QMap<QString, QCheckBox *> &hdr);
   void clearLayout(QLayout *layout);
 
   void rebuildAll();
@@ -64,36 +78,53 @@ private:
   void rebuildDetail();
   void rebuildPcs();
   void rebuildHost();
-  void findGamesOnThisPc();
-  void showScannedGames();
+  void rebuildSettingsPane();
   void refreshTopBar();
   void refreshSettings();
   void refreshDiagnostics();
+  void refreshPadBar();
+  void setActiveTab(QPushButton *active);
   void openGame(const QString &name);
   void showLibrary();
   void showPcs();
-  void showSettings();
+  void showSettings(const QString &pane = QString());
   void showHost();
   void setupTray();
   void startStream(const QString &name);
+  void startStreamNow(const QString &hostId, const QString &name);
   void switchSessionPreset(const QString &mode);
   void stopStream(bool confirmed = false);
   void quitGame(bool confirmed = false);
+  void askConfirm(const QString &title, const QString &text, const QString &label, bool danger,
+                  std::function<void()> accept);
   void addHostDialog();
   void editHostDialog(const QString &hostId);
   void discoverHosts();
+  void findGamesOnThisPc();
+  void showScannedGames();
+  void showPcMenu();
   void pairHost(const QString &hostId);
   void testConnection(const QString &address);
   void wakeHost(const QString &hostId);
-  void savePresetEdits();
   void saveControls();
-  void refreshPcStatus();
+  void showGameQualitySheet(const QString &name);
+  void showGameInputSheet(const QString &name);
+  void showGameCommandSheet(const QString &name);
+  void notify(const QString &text, bool error = false);
+  void repositionToast();
+  void logError(const QString &source, const QString &text);
+  void probeHostAnswer(const QString &hostId, bool force = false);
+  bool moveFocus(int key);
+  void jumpFirstLetter(int direction);
+  void cycleGamePreset(const QString &name);
+  void togglePin(const QString &name);
   void updateOverlayGeometry();
   void tickSession();
   void checkForUpdates(bool quiet);
   void downloadUpdate();
-  QPixmap coverFor(const QString &name, const QSize &size) const;
-  QString hostIdForName(const QString &name) const;
+  QString formatLastPlayed(qint64 at) const;
+  QString qualityText(const QString &mode) const;
+  QString currentGame() const;
   bool isDocked() const;
 
   Config *config_;
@@ -107,20 +138,23 @@ private:
   int pcsIndex_ = 2;
   int settingsIndex_ = 3;
   int hostIndex_ = 4;
-  QPushButton *tabHost_ = nullptr;
-  QWidget *hostPage_ = nullptr;
-  QWidget *hostContent_ = nullptr;
-  QVBoxLayout *hostLayout_ = nullptr;
-  QTimer *hostTimer_ = nullptr;
-  QSystemTrayIcon *tray_ = nullptr;
   QPushButton *tabGames_ = nullptr;
   QPushButton *tabPcs_ = nullptr;
   QPushButton *tabSettings_ = nullptr;
-  QComboBox *hostCombo_ = nullptr;
-  QLabel *hostDot_ = nullptr;
-  QLabel *statusLabel_ = nullptr;
+  QPushButton *tabHost_ = nullptr;
+  QPushButton *pcChip_ = nullptr;
+  Theme::SunMark *chipMark_ = nullptr;
+  QLabel *chipName_ = nullptr;
+
+  QLabel *toast_ = nullptr;
+  QTimer *toastTimer_ = nullptr;
+  QWidget *padBar_ = nullptr;
+  QHBoxLayout *padBarLayout_ = nullptr;
+  bool padMode_ = false;
 
   QLineEdit *search_ = nullptr;
+  QPushButton *clearSearch_ = nullptr;
+  QWidget *searchRow_ = nullptr;
   QWidget *libraryContent_ = nullptr;
   QVBoxLayout *libraryLayout_ = nullptr;
   QScrollArea *libraryScroll_ = nullptr;
@@ -128,29 +162,39 @@ private:
   QWidget *detailPage_ = nullptr;
   QVBoxLayout *detailLayout_ = nullptr;
   QString detailGame_;
+  QPixmap detailBackdrop_;
+  QLabel *detailBackdropLabel_ = nullptr;
 
+  QWidget *pcsPage_ = nullptr;
   QWidget *pcsContent_ = nullptr;
   QVBoxLayout *pcsLayout_ = nullptr;
-  QWidget *pcsPage_ = nullptr;
 
-  QComboBox *presetModeCombo_ = nullptr;
-  QComboBox *controlsHostCombo_ = nullptr;
-  QCheckBox *controlsSwap_ = nullptr;
-  QComboBox *controlsKeys_ = nullptr;
-  QCheckBox *controlsAbsolute_ = nullptr;
-  QCheckBox *statsOnStart_ = nullptr;
-  QCheckBox *confirmQuit_ = nullptr;
-  QMap<QString, QLineEdit *> presetResolution_;
-  QMap<QString, QSpinBox *> presetFps_;
-  QMap<QString, QSpinBox *> presetBitrate_;
+  QWidget *settingsBody_ = nullptr;
+  QVBoxLayout *settingsBodyLayout_ = nullptr;
+  QMap<QString, QPushButton *> paneButtons_;
+  QString settingsPane_ = QStringLiteral("quality");
+  QMap<QString, QComboBox *> presetResolution_;
+  QMap<QString, QComboBox *> presetFps_;
+  QMap<QString, QComboBox *> presetBitrate_;
   QMap<QString, QComboBox *> presetCodec_;
-  QMap<QString, QCheckBox *> presetHdr_;
+  QMap<QString, Theme::Switch *> presetHdr_;
+  Theme::Switch *controlsSwap_ = nullptr;
+  QComboBox *controlsKeys_ = nullptr;
+  Theme::Switch *controlsAbsolute_ = nullptr;
+  Theme::Switch *statsOnStart_ = nullptr;
+  Theme::Switch *confirmQuit_ = nullptr;
   QTextEdit *diagnosticsText_ = nullptr;
+  QLabel *engineInfo_ = nullptr;
+  QPushButton *engineDownload_ = nullptr;
   QLabel *updateStatus_ = nullptr;
   QPushButton *updateDownload_ = nullptr;
-  QPushButton *engineDownload_ = nullptr;
-  QLabel *engineInfo_ = nullptr;
-  QStringList errors_;
+  QLabel *hostLineText_ = nullptr;
+
+  QWidget *hostPage_ = nullptr;
+  QWidget *hostContent_ = nullptr;
+  QVBoxLayout *hostLayout_ = nullptr;
+  QTimer *hostTimer_ = nullptr;
+  QSystemTrayIcon *tray_ = nullptr;
 
   OverlayWindow *overlay_ = nullptr;
   StatsCard *statsCard_ = nullptr;
@@ -160,11 +204,24 @@ private:
   bool showingOverlay_ = false;
   bool closing_ = false;
 
-  QDialog *pairDialog_ = nullptr;
-  QDialog *discoverDialog_ = nullptr;
-  QListWidget *discoverList_ = nullptr;
-  struct FoundHost { QString address; QString name; QString uid; };
+  QDialog *pairSheet_ = nullptr;
+  QString pairingHostId_;
+  QHash<QString, int> answers_;
+  QHash<QString, qint64> answersAt_;
   QList<FoundHost> discovered_;
+  bool discoveryRunning_ = false;
+  bool discoveryDone_ = false;
+  QString pendingWakeApp_;
+  QString wakingHostId_;
+  QString focusGame_;
+  QString openHostId_;
+  QString openApp_;
+  QString failedHostId_;
+  QString failedApp_;
+  QString failedReason_;
+  int reconnectAttempt_ = 0;
+  bool quitRequested_ = false;
+  QVector<ErrorEntry> errors_;
 
   QNetworkAccessManager *network_ = nullptr;
   QString latestVersion_;
