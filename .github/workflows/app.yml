@@ -109,7 +109,7 @@ jobs:
       - name: Build libplacebo
         working-directory: engine-deps/libplacebo
         run: |
-          git apply ../../app/deploy/linux/appimage/*.patch
+          git apply ../../native/engine-src/moonlight/app/deploy/linux/appimage/*.patch
           meson setup build -Dvulkan=enabled -Dopengl=disabled -Ddemos=false
           ninja -C build
           sudo ninja install -C build
@@ -287,6 +287,62 @@ jobs:
         with:
           name: sunshine-windows
           path: native/engine-src/sunshine/build/cpack_artifacts/Sunshine.zip
+          if-no-files-found: error
+
+  # Sunshine for Linux is built from Solstice's own source tree so the
+  # real-engine test runs against the engines Solstice makes, not upstream ones.
+  sunshine-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Sunshine build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy cmake ninja-build pkg-config python3-jinja2 \
+            libssl-dev libcurl4-openssl-dev libminiupnpc-dev libopus-dev libcap-dev libevdev-dev \
+            libpulse-dev libglib2.0-dev libgl-dev libegl-dev libx11-dev libx11-xcb-dev \
+            libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libxinerama-dev \
+            libxcb1-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-dri3-dev nlohmann-json3-dev
+
+      - name: Build Sunshine for Linux from source
+        working-directory: native/engine-src/sunshine
+        env:
+          BRANCH: master
+          BUILD_VERSION: v2026.914.233613
+          COMMIT: 63d35f702ee9e362e43263742981836ec0710384
+        run: |
+          cmake -B build -G Ninja -S . \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DBUILD_TESTS=OFF \
+            -DBUILD_DOCS=OFF \
+            -DBUILD_WERROR=OFF \
+            -DSUNSHINE_ASSETS_DIR=share/sunshine \
+            -DSUNSHINE_EXECUTABLE_PATH=/usr/bin/sunshine \
+            -DSUNSHINE_ENABLE_TRAY=OFF \
+            -DSUNSHINE_ENABLE_CUDA=OFF \
+            -DSUNSHINE_ENABLE_DRM=OFF \
+            -DSUNSHINE_ENABLE_VAAPI=OFF \
+            -DSUNSHINE_ENABLE_VULKAN=OFF \
+            -DSUNSHINE_ENABLE_WAYLAND=OFF \
+            -DSUNSHINE_ENABLE_KWIN=OFF \
+            -DSUNSHINE_ENABLE_PORTAL=OFF \
+            -DSUNSHINE_ENABLE_X11=ON \
+            -DSUNSHINE_PUBLISHER_NAME="PossiblyPengu" \
+            -DSUNSHINE_PUBLISHER_WEBSITE="https://github.com/PossiblyPengu/Solstice" \
+            -DSUNSHINE_PUBLISHER_ISSUE_URL="https://github.com/PossiblyPengu/Solstice/issues"
+          cmake --build build
+          DESTDIR="$PWD/../sunshine-stage" cmake --install build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sunshine-linux
+          path: native/engine-src/sunshine-stage
           if-no-files-found: error
 
   linux:
@@ -592,15 +648,12 @@ jobs:
           if-no-files-found: error
 
   # Solstice pairs in Moonlight's place and keeps its windows away, which rests
-  # on how Moonlight stores and logs things. This runs the real ones: the
-  # newest, which is what Solstice downloads, and the one before it. It does
-  # not hold a release up, since a new Moonlight can be what fails it.
+  # on how Moonlight stores and logs things. This runs the real engines Solstice
+  # builds from its own source trees, on one Linux machine: pairing, the list of
+  # games, a stream and closing a game.
   engines:
+    needs: [moonlight-linux, sunshine-linux]
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        moonlight: [latest, tags/v6.1.0]
     steps:
       - uses: actions/checkout@v4
 
@@ -608,27 +661,33 @@ jobs:
         with:
           node-version: 22
 
-      - name: Fetch the engines
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: moonlight-linux
+          path: engines/moonlight
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sunshine-linux
+          path: engines/sunshine
+
+      - name: Install Solstice's engines
         run: |
-          mkdir engines && cd engines
-          asset() {
-            gh api "repos/$1/releases/$2" > release.json
-            echo "$1 $(jq -r .tag_name release.json)" >&2
-            jq -er --arg name "$3" '[.assets[] | select(.name | test($name))][0].browser_download_url' release.json \
-              || { jq -r '.assets[].name' release.json >&2; return 1; }
-          }
-          curl -fsSL -o moonlight "$(asset moonlight-stream/moonlight-qt '${{ matrix.moonlight }}' '^Moonlight-.*x86_64[.]AppImage$')"
-          curl -fsSL -o sunshine.deb "$(asset LizardByte/Sunshine latest 'ubuntu.?24[.]04.amd64[.]deb$')"
-          chmod +x moonlight
+          set -euo pipefail
+          built="$(find engines/moonlight -maxdepth 1 -name 'Moonlight-*.AppImage' -print -quit)"
+          test -n "$built"
+          mv "$built" engines/moonlight/moonlight
+          chmod +x engines/moonlight/moonlight
+          sudo cp -a engines/sunshine/. /
+          test -x /usr/bin/sunshine
+          test -d /usr/share/sunshine/web
           sudo apt-get update -q
-          sudo apt-get install -qy ./sunshine.deb xvfb x11-utils imagemagick libgl1 libegl1 libopengl0
+          sudo apt-get install -qy xvfb x11-utils imagemagick libgl1 libegl1 libopengl0
 
       - name: Pair and stream with them
         working-directory: app
         env:
-          SOLSTICE_ENGINE_BIN: ${{ github.workspace }}/engines/moonlight
+          SOLSTICE_ENGINE_BIN: ${{ github.workspace }}/engines/moonlight/moonlight
           SUNSHINE_BIN: sunshine
           APPIMAGE_EXTRACT_AND_RUN: 1
           SHOTS_DIR: ${{ github.workspace }}/shots
@@ -637,7 +696,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: engines-${{ matrix.moonlight == 'latest' && 'latest' || 'before' }}
+          name: engines-shots
           path: shots
           if-no-files-found: ignore
 

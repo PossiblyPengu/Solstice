@@ -51,6 +51,13 @@ if(NOT DEFINED FFMPEG_PREPARED_BINARIES)
         )
     endif()
 
+    # Solstice: the build-deps submodule is vendored without its git metadata, so
+    # pin the build-deps release that belongs to the vendored snapshot rather than
+    # falling back to the newest upstream release.
+    if(NOT FFMPEG_RELEASE_TAG)
+        set(FFMPEG_RELEASE_TAG "v2026.910.121303")
+    endif()
+
     # Set GitHub release URL
     set(FFMPEG_GITHUB_REPO "LizardByte/build-deps")
     if(FFMPEG_RELEASE_TAG)

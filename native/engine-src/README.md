@@ -8,10 +8,16 @@ workflow:
   (`moonlight-linux` produces the client AppImage with Moonlight's own Linux
   toolchain) and for Windows (`moonlight-windows` produces the portable client).
 - `sunshine/` — Sunshine v2026.914.233613 with its submodules, built with
-  Sunshine's MSYS2 UCRT64 toolchain as the Windows host (`sunshine-windows`).
+  Sunshine's MSYS2 UCRT64 toolchain as the Windows host (`sunshine-windows`)
+  and for Linux (`sunshine-linux`) so the real-engine test runs against
+  Solstice's own builds.
 
 Both trees are Solstice's own copies: no upstream repository is followed, and
-changes go straight into these directories.
+changes go straight into these directories. A newer Moonlight or Sunshine is
+merged into these trees by hand when Solstice needs something from it, and the
+FFmpeg prebuilt binaries Sunshine uses are pinned to the build-deps release
+that matches the vendored `third-party/build-deps` snapshot in
+`sunshine/cmake/dependencies/ffmpeg.cmake`.
 
 The Linux and Windows app jobs download those build artifacts and stage only
 the runtime files beside the Solstice executable:
