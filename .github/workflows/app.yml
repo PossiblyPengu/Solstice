@@ -15,6 +15,27 @@ permissions:
   contents: read
 
 jobs:
+  # The native app builds on its own, so a broken window is known in a minute
+  # instead of waiting for the engines to finish first.
+  native-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins \
+            libsdl2-dev libx11-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            libegl1 libgl1 libopengl0 xvfb
+
+      - name: Build native app
+        run: |
+          cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/build
+          xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --self-test
+
   # Moonlight is built from Solstice's own source tree in native/engine-src
   # with Moonlight's Linux toolchain and packaged as the client AppImage.
   moonlight-linux:

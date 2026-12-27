@@ -102,6 +102,7 @@ private:
 
 // One game in a shelf: its cover, its name and a small word about it.
 class CoverTile : public QAbstractButton {
+  Q_OBJECT
 public:
   CoverTile(const QString &name, const QString &artPath, const QString &tag, bool pinned,
             int width = 154, QWidget *parent = nullptr);

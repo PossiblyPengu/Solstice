@@ -1370,21 +1370,21 @@ void MainWindow::rebuildDetail() {
   if (streamingThis) {
     primary = Theme::button(QStringLiteral("End stream"), QStringLiteral("bigPrimary"), body);
     primary->setMinimumWidth(230);
-    connect(primary, &QPushButton::clicked, this, [this]() { stopStream(); });
+    connect(primary.data(), &QPushButton::clicked, this, [this]() { stopStream(); });
   } else if (streamingOther) {
     primary = Theme::button(QStringLiteral("Go to %1").arg(engine_->currentApp()), QStringLiteral("bigPrimary"), body);
     primary->setMinimumWidth(230);
     const QString other = engine_->currentApp();
-    connect(primary, &QPushButton::clicked, this, [this, other]() { openGame(other); });
+    connect(primary.data(), &QPushButton::clicked, this, [this, other]() { openGame(other); });
   } else if (failedHere) {
     primary = Theme::button(QStringLiteral("Reconnect"), QStringLiteral("bigPrimary"), body);
     primary->setMinimumWidth(230);
     const QString hostId = host->id;
-    connect(primary, &QPushButton::clicked, this, [this, hostId, game]() { startStreamNow(hostId, game); });
+    connect(primary.data(), &QPushButton::clicked, this, [this, hostId, game]() { startStreamNow(hostId, game); });
   } else {
     primary = Theme::button(openHere ? QStringLiteral("Resume") : QStringLiteral("Stream"), QStringLiteral("bigPrimary"), body);
     primary->setMinimumWidth(230);
-    connect(primary, &QPushButton::clicked, this, [this, game]() { startStream(game); });
+    connect(primary.data(), &QPushButton::clicked, this, [this, game]() { startStream(game); });
   }
   actions->addWidget(primary);
   actions->addStretch();
@@ -1440,8 +1440,9 @@ void MainWindow::rebuildDetail() {
   detailLayout_->addWidget(body, 1);
 
   if (primary) {
-    QTimer::singleShot(0, primary, [primary]() {
-      if (primary && primary->isVisible()) primary->setFocus();
+    QPointer<QPushButton> guard(primary);
+    QTimer::singleShot(0, primary.data(), [guard]() {
+      if (guard && guard->isVisible()) guard->setFocus();
     });
   }
   refreshPadBar();
@@ -2423,9 +2424,8 @@ void MainWindow::showLibrary() {
       }
     } else {
       QTimer::singleShot(0, this, [this]() {
-        if (stack_->currentIndex() != libraryIndex_) return;
-        const QList<Theme::CoverTile *> tiles = libraryContent_ ? libraryContent_->findChildren<Theme::CoverTile *>()
-                                                                 : QList<Theme::CoverTile *>();
+        if (stack_->currentIndex() != libraryIndex_ || !libraryContent_) return;
+        const QList<Theme::CoverTile *> tiles = libraryContent_->findChildren<Theme::CoverTile *>();
         if (!tiles.isEmpty() && (!search_ || !search_->hasFocus())) tiles.first()->setFocus();
       });
     }
