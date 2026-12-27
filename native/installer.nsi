@@ -14,6 +14,7 @@ Unicode True
 Name "Solstice"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\solstice"
+InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Solstice" "InstallLocation"
 RequestExecutionLevel user
 BrandingText "Solstice"
 
