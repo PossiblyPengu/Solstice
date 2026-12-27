@@ -189,7 +189,7 @@ jobs:
         run: ./setup-deps.ps1
 
       - name: Install Qt for Moonlight
-        id: qt-moonlight
+        id: qt_moonlight
         uses: jurplel/install-qt-action@v4
         with:
           cache: true
@@ -205,7 +205,7 @@ jobs:
           set "PATH=%QT_PATH%;%PATH%"
           scripts\build-arch.bat Release x64
         env:
-          QT_PATH: ${{ steps.qt-moonlight.outputs.qt-root-dir }}\bin
+          QT_PATH: ${{ steps.qt_moonlight.outputs.qt-root-dir }}\bin
 
       - uses: actions/upload-artifact@v4
         with:
@@ -251,6 +251,7 @@ jobs:
             "mingw-w64-${TOOLCHAIN}-opus"
             "mingw-w64-${TOOLCHAIN}-toolchain"
             "mingw-w64-${TOOLCHAIN}-qt6-static"
+            "mingw-w64-${TOOLCHAIN}-libatomic"
             "mingw-w64-${TOOLCHAIN}-MinHook"
             "mingw-w64-${TOOLCHAIN}-nsis"
           )
@@ -270,11 +271,16 @@ jobs:
         shell: msys2 {0}
         env:
           MSYS2_PATH_TYPE: inherit
+          BRANCH: master
+          BUILD_VERSION: v2026.914.233613
+          COMMIT: 63d35f702ee9e362e43263742981836ec0710384
         run: |
           NODEJS_PATH=$(cygpath "$NODEJS_PATH")
           export PATH="$PATH:$NODEJS_PATH"
           cmake -B build -G Ninja -S . \
             -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTS=OFF \
+            -DBUILD_DOCS=OFF \
             -DBUILD_WERROR=OFF \
             -DSUNSHINE_ASSETS_DIR=assets \
             -DSUNSHINE_PUBLISHER_NAME="PossiblyPengu" \
