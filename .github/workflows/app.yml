@@ -303,7 +303,7 @@ jobs:
       - name: Install Sunshine build dependencies
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy cmake ninja-build pkg-config autoconf automake libtool python3-jinja2 \
+          sudo apt-get install -qy cmake ninja-build pkg-config python3-jinja2 \
             libssl-dev libcurl4-openssl-dev libminiupnpc-dev libopus-dev libcap-dev libevdev-dev \
             libpulse-dev libglib2.0-dev libgl-dev libegl-dev libva-dev libnuma-dev libx11-dev libx11-xcb-dev \
             libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libxinerama-dev \
@@ -318,7 +318,6 @@ jobs:
           curl -fsSL -o libva.tar.bz2 https://github.com/intel/libva/releases/download/2.24.1/libva-2.24.1.tar.bz2
           tar xjf libva.tar.bz2
           cd libva-2.24.1
-          ./autogen.sh
           ./configure --prefix=/usr --libdir=/usr/lib/x86_64-linux-gnu --enable-x11=yes --enable-glx=no --enable-drm=no --enable-wayland=no
           make -j"$(nproc)"
           sudo make install
