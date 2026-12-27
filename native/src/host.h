@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -95,11 +96,29 @@ public:
   bool cancelPairing(const QString &id, QString *message = nullptr);
   bool unpairClient(const QString &uuid, QString *message = nullptr);
   QList<HostDevice> trustedDevices() const;
+  bool isTrusted(const QString &address) const;
   void trustDevice(const QString &name, const QString &address);
   void untrustDevice(const QString &address);
+  int autoApproveTrusted();
+  int dropDoubles();
+  QString webUiUser() const;
+  QString webUiPassword() const;
+  QStringList gameFolders() const;
+  bool setGameFolder(const QString &folder, bool wanted);
   QList<HostApp> offers();
   bool removeGame(const QString &id, QString *message = nullptr);
   bool addProgram(const QString &file, QString *message = nullptr);
+  struct CoverChoice {
+    QString key;
+    QString name;
+    QString year;
+    QString thumb;
+  };
+  QList<CoverChoice> searchCovers(int index, const QString &query, QString *message = nullptr);
+  bool useCover(int index, const QString &key, QString *message = nullptr);
+  bool setCoverFile(int index, const QString &file, QString *message = nullptr);
+  bool clearCover(int index, QString *message = nullptr);
+  int findMissingCovers(QString *message = nullptr);
   void scanGames();
   bool scanBusy() const { return scanBusy_; }
   const QList<HostGame> &scannedGames() const { return scannedGames_; }
@@ -146,10 +165,16 @@ private:
   QString firewallScript() const;
   void parseGames(const QByteArray &raw);
   bool addGame(const HostGame &game, QString *message);
+  bool setCoverEntry(int index, const QString &file, QString *message);
+  QJsonObject appEntryAt(int index) const;
+  QString coversDir() const;
+  QString saveCoverData(const QString &id, const QByteArray &data, QString *error = nullptr);
+  QString findCoverFor(const QString &id, const QString &name, const QString &preferred = QString());
   QString appsPath() const;
   bool offered(const HostGame &game) const;
 
   QNetworkAccessManager *network_;
+  QHash<QString, QString> coverUrls_;
   bool busy_ = false;
   mutable QString cachedState_;
   mutable qint64 cachedStateAt_ = 0;

@@ -1,5 +1,8 @@
 #include "engine.h"
 
+#include "gamestream.h"
+#include "moonconfig.h"
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -8,6 +11,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
+#include <QHostInfo>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -15,13 +19,18 @@
 #include <QJsonValue>
 #include <QList>
 #include <QNetworkAccessManager>
+#include <QNetworkDatagram>
 #include <QNetworkInterface>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QProcessEnvironment>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTcpSocket>
+#include <QThread>
+#include <QTimer>
 #include <QUdpSocket>
 #include <QUrl>
 #include <QXmlStreamReader>
@@ -74,6 +83,163 @@ bool copyDirectory(const QString &from, const QString &to) {
   return ok;
 }
 #endif
+
+// The PC was just spoken to, so Linux knows its network card's address: the
+// one Wake PC needs, and the hardest thing to type on a Deck.
+QString hardwareAddressFor(const QString &address) {
+#ifdef Q_OS_LINUX
+  QFile file(QStringLiteral("/proc/net/arp"));
+  if (!file.open(QIODevice::ReadOnly)) return QString();
+  const QRegularExpression macPattern(QStringLiteral("^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"));
+  while (!file.atEnd()) {
+    const QString line = QString::fromLatin1(file.readLine()).trimmed();
+    const QStringList cells = line.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    if (cells.size() >= 4 && cells.at(0) == address) {
+      const QString mac = cells.at(3).toUpper();
+      if (macPattern.match(mac).hasMatch() && mac != QLatin1String("00:00:00:00:00:00")) return mac;
+    }
+  }
+#else
+  Q_UNUSED(address);
+#endif
+  return QString();
+}
+
+quint16 read16(const QByteArray &buffer, int at) {
+  if (at + 2 > buffer.size()) return 0;
+  return static_cast<quint16>((static_cast<quint16>(static_cast<unsigned char>(buffer.at(at))) << 8)
+                              | static_cast<unsigned char>(buffer.at(at + 1)));
+}
+
+quint32 read32(const QByteArray &buffer, int at) {
+  if (at + 4 > buffer.size()) return 0;
+  return (static_cast<quint32>(static_cast<unsigned char>(buffer.at(at))) << 24)
+       | (static_cast<quint32>(static_cast<unsigned char>(buffer.at(at + 1))) << 16)
+       | (static_cast<quint32>(static_cast<unsigned char>(buffer.at(at + 2))) << 8)
+       | static_cast<unsigned char>(buffer.at(at + 3));
+}
+
+QByteArray mdnsQuery() {
+  QByteArray packet(12, '\0');
+  packet[5] = 1;
+  for (const QByteArray &label : {QByteArray("_nvstream"), QByteArray("_tcp"), QByteArray("local")}) {
+    packet.append(static_cast<char>(label.size()));
+    packet.append(label);
+  }
+  packet.append('\0');
+  packet.append('\0');
+  packet.append('\x0c');
+  packet.append('\0');
+  packet.append('\x01');
+  return packet;
+}
+
+bool readDnsName(const QByteArray &buffer, int start, QString *name, int *next) {
+  QStringList labels;
+  int offset = start;
+  int after = -1;
+  int limit = start;
+  for (int guard = 0; guard < 128; ++guard) {
+    if (offset >= buffer.size()) return false;
+    const int length = static_cast<unsigned char>(buffer.at(offset));
+    if (length == 0) {
+      if (name) *name = labels.join(QLatin1Char('.')).toLower();
+      if (next) *next = after >= 0 ? after : offset + 1;
+      return true;
+    }
+    if ((length & 0xc0) == 0xc0) {
+      if (offset + 2 > buffer.size()) return false;
+      const int target = read16(buffer, offset) & 0x3fff;
+      if (target >= limit) return false;
+      if (after < 0) after = offset + 2;
+      limit = target;
+      offset = target;
+    } else {
+      const int end = offset + 1 + length;
+      if (length > 63 || end > buffer.size()) return false;
+      labels.append(QString::fromUtf8(buffer.mid(offset + 1, length)));
+      offset = end;
+    }
+  }
+  return false;
+}
+
+bool parseMdnsAnswer(const QByteArray &buffer, QStringList *addresses) {
+  if (buffer.size() < 12 || !(read16(buffer, 2) & 0x8000)) return false;
+  const int questions = read16(buffer, 4);
+  const int records = read16(buffer, 6) + read16(buffer, 8) + read16(buffer, 10);
+  int offset = 12;
+  for (int i = 0; i < questions; ++i) {
+    int next = 0;
+    if (!readDnsName(buffer, offset, nullptr, &next)) return false;
+    offset = next + 4;
+  }
+  bool announced = false;
+  for (int i = 0; i < records; ++i) {
+    QString name;
+    int next = 0;
+    if (!readDnsName(buffer, offset, &name, &next)) return false;
+    if (next + 10 > buffer.size()) return false;
+    const int type = read16(buffer, next);
+    const quint32 ttl = read32(buffer, next + 4);
+    const int size = read16(buffer, next + 8);
+    const int data = next + 10;
+    if (data + size > buffer.size()) return false;
+    if (type == 12 && name == QLatin1String("_nvstream._tcp.local") && ttl > 0) {
+      announced = true;
+    } else if (type == 1 && size == 4 && ttl > 0) {
+      addresses->append(QStringLiteral("%1.%2.%3.%4")
+        .arg(static_cast<unsigned char>(buffer.at(data)))
+        .arg(static_cast<unsigned char>(buffer.at(data + 1)))
+        .arg(static_cast<unsigned char>(buffer.at(data + 2)))
+        .arg(static_cast<unsigned char>(buffer.at(data + 3))));
+    }
+    offset = data + size;
+  }
+  return announced;
+}
+
+QString xmlField(const QString &xml, const QString &tag) {
+  const auto match = QRegularExpression(QStringLiteral("<%1>([^<]*)</%1>").arg(tag)).match(xml);
+  return match.hasMatch() ? match.captured(1).trimmed() : QString();
+}
+
+struct CliResult {
+  bool started = false;
+  bool timedOut = false;
+  int code = -1;
+  QByteArray out;
+  QByteArray err;
+};
+
+CliResult runCli(const QString &program, const QStringList &args, int timeoutMs) {
+  CliResult result;
+  QProcess process;
+  process.setProcessChannelMode(QProcess::SeparateChannels);
+  process.start(program, args);
+  if (!process.waitForStarted(5000)) return result;
+  result.started = true;
+  if (!process.waitForFinished(timeoutMs)) {
+    process.kill();
+    process.waitForFinished(2000);
+    result.timedOut = true;
+  }
+  result.code = process.exitCode();
+  result.out = process.readAllStandardOutput();
+  result.err = process.readAllStandardError();
+  return result;
+}
+
+QStringList appNamesFrom(const QByteArray &output) {
+  QStringList apps;
+  for (const QString &line : QString::fromUtf8(output).split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts)) {
+    const QString name = line.trimmed();
+    if (!name.isEmpty() && !apps.contains(name)) apps.push_back(name);
+  }
+  apps.sort(Qt::CaseInsensitive);
+  return apps;
+}
+
 } // namespace
 
 Engine::Engine(QObject *parent) : QObject(parent) {
@@ -86,6 +252,13 @@ Engine::Engine(QObject *parent) : QObject(parent) {
   });
   wakeTimer_ = new QTimer(this);
   connect(wakeTimer_, &QTimer::timeout, this, &Engine::checkWake);
+  endingTimer_ = new QTimer(this);
+  endingTimer_->setSingleShot(true);
+  connect(endingTimer_, &QTimer::timeout, this, [this]() {
+    if (!streamProc_) return;
+    stopping_ = true;
+    stopProcess(streamProc_, false);
+  });
   network_ = new QNetworkAccessManager(this);
 }
 
@@ -164,6 +337,27 @@ QString Engine::bundledPath() const {
     if (QFileInfo::exists(candidate)) return QFileInfo(candidate).absoluteFilePath();
   }
   return QString();
+}
+
+QString Engine::engineConfigFile() const {
+#ifndef Q_OS_WIN
+  const Command command = resolve();
+  if (command.program.isEmpty()) return QString();
+  return MoonConfig::file(command.flatpak);
+#else
+  return QString();
+#endif
+}
+
+QString Engine::artDir() const {
+#ifdef Q_OS_WIN
+  QString base = qEnvironmentVariable("APPDATA");
+  if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/AppData/Roaming");
+#else
+  QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
+  if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/.config");
+#endif
+  return QDir(base).filePath(QStringLiteral("Solstice/art"));
 }
 
 void Engine::refresh() {
@@ -280,103 +474,173 @@ void Engine::listApps(const QString &address) {
     listProc_->deleteLater();
     listProc_ = nullptr;
   }
-  const Command command = commandFor(listingArgs(address));
+  const Command command = resolve();
   if (command.program.isEmpty()) {
     emit appsListed(address, false, {}, QStringLiteral("The streaming engine is not installed."));
     return;
   }
-  listProc_ = new QProcess(this);
-  listProc_->setProcessChannelMode(QProcess::MergedChannels);
-  connect(listProc_, &QProcess::finished, this, [this, address](int code, QProcess::ExitStatus status) {
-    QProcess *process = listProc_;
-    listProc_ = nullptr;
-    const QString output = QString::fromUtf8(process->readAllStandardOutput());
-    if (process) process->deleteLater();
-    if (status != QProcess::NormalExit || code != 0) {
-      const QString detail = output.trimmed().left(300);
-      emit appsListed(address, false, {}, detail.isEmpty()
-        ? QStringLiteral("Could not get the app list. Make sure the PC is paired and its host engine is running.")
-        : QStringLiteral("Could not get the app list: ") + detail);
-      return;
-    }
+  const Command listing = commandFor(listingArgs(address));
+  const QString configFile = engineConfigFile();
+  QThread *worker = QThread::create([this, address, listing, configFile]() {
     QStringList apps;
-    for (const QString &line : output.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts)) {
-      const QString name = line.trimmed();
-      if (!name.isEmpty() && !apps.contains(name)) apps.push_back(name);
+    QString error;
+#ifndef Q_OS_WIN
+    QByteArray certificate;
+    QByteArray key;
+    if (!configFile.isEmpty() && MoonConfig::identity(configFile, &certificate, &key)) {
+      const Gamestream::ServerInfo info = Gamestream::identify(address, 5000, HOST_PORT);
+      const QByteArray serverCertificate = info.valid
+        ? MoonConfig::computerCertificate(configFile, address, info.uid) : QByteArray();
+      if (!serverCertificate.isEmpty()) {
+        Gamestream::Known known;
+        known.address = address;
+        known.securePort = info.securePort;
+        known.uid = info.uid;
+        known.certificate = certificate;
+        known.key = key;
+        known.serverCertificate = serverCertificate;
+        known.valid = true;
+        QString detail;
+        for (const Gamestream::Game &game : Gamestream::games(known, &detail)) {
+          if (!apps.contains(game.name)) apps.push_back(game.name);
+        }
+        apps.sort(Qt::CaseInsensitive);
+      }
     }
-    apps.sort(Qt::CaseInsensitive);
+#endif
     if (apps.isEmpty()) {
-      emit appsListed(address, false, {}, QStringLiteral("The PC offered no apps."));
-    } else {
-      emit appsListed(address, true, apps, QString());
+      // Moonlight 6.1 can print its list before it has got it; an empty one is
+      // asked for once more.
+      CliResult listed;
+      for (int round = 0; round < 2; ++round) {
+        listed = runCli(listing.program, listing.args, 25000);
+        if (!listed.started || listed.code != 0 || !listed.out.trimmed().isEmpty()) break;
+      }
+      if (!listed.started) {
+        error = QStringLiteral("The streaming engine could not be started.");
+      } else if (listed.code != 0) {
+        const QString detail = QString::fromUtf8(listed.err).trimmed().left(300);
+        error = detail.isEmpty()
+          ? QStringLiteral("Could not get the app list. Make sure the PC is paired and its host engine is running.")
+          : QStringLiteral("Could not get the app list: ") + detail;
+      } else {
+        apps = appNamesFrom(listed.out);
+        if (apps.isEmpty()) error = QStringLiteral("The PC offered no apps.");
+      }
     }
+    const bool ok = error.isEmpty() && !apps.isEmpty();
+    QMetaObject::invokeMethod(this, [this, address, ok, apps, error]() {
+      emit appsListed(address, ok, apps, ok ? QString() : (error.isEmpty() ? QStringLiteral("The PC offered no apps.") : error));
+    }, Qt::QueuedConnection);
   });
-  connect(listProc_, &QProcess::errorOccurred, this, [this, address](QProcess::ProcessError error) {
-    if (error != QProcess::FailedToStart) return;
-    if (listProc_) {
-      listProc_->deleteLater();
-      listProc_ = nullptr;
-    }
-    emit appsListed(address, false, {}, QStringLiteral("The streaming engine could not be started."));
-  });
-  QTimer::singleShot(25000, this, [this]() {
-    if (listProc_) listProc_->kill();
-  });
-  listProc_->start(command.program, command.args);
+  connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+  worker->start();
 }
 
 void Engine::listArt(const QString &address, const QString &hostId) {
-  const Command command = commandFor(listingArgs(address, true));
+  const Command command = resolve();
   if (command.program.isEmpty()) {
     emit artListed(address, hostId, {}, {});
     return;
   }
-  QProcess *process = new QProcess(this);
-  process->setProcessChannelMode(QProcess::MergedChannels);
-  connect(process, &QProcess::finished, this, [this, process, address, hostId](int code, QProcess::ExitStatus status) {
-    const QString output = QString::fromUtf8(process->readAllStandardOutput());
-    process->deleteLater();
-    if (status != QProcess::NormalExit || code != 0) {
-      emit artListed(address, hostId, {}, {});
-      return;
-    }
+  const Command listing = commandFor(listingArgs(address, true));
+  const QString configFile = engineConfigFile();
+  const QString folder = artDir();
+  QThread *worker = QThread::create([this, address, hostId, listing, configFile, folder]() {
     QHash<QString, QString> art;
     QHash<QString, int> ids;
-    const QRegularExpression linePattern(QStringLiteral("^\"(.*)\",(\\d+),\\w+,\\w+,\\w+,\\w+,\"(.*)\"$"));
-    const QRegularExpression placeholder(QStringLiteral("^(130x180|628x888|200x266)$"));
-    for (const QString &line : output.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts)) {
-      const auto match = linePattern.match(line);
-      if (!match.hasMatch()) continue;
-      QString name = match.captured(1);
-      name.replace(QStringLiteral("\"\""), QStringLiteral("\""));
-      const int id = match.captured(2).toInt();
-      ids.insert(name, id);
-      QString url = match.captured(3);
-      url.replace(QStringLiteral("\"\""), QStringLiteral("\""));
-      if (!url.startsWith(QStringLiteral("file:///")) && !url.startsWith(QStringLiteral("file://"))) continue;
-      QString path = url.mid(url.startsWith(QStringLiteral("file:///")) ? 7 : 7);
-      if (!path.startsWith(QLatin1Char('/')) && QDir::isAbsolutePath(path)) path.prepend(QLatin1Char('/'));
-      const QString decoded = QUrl::fromPercentEncoding(path.toUtf8());
-      for (const QString &candidate : {path, decoded}) {
-        QFileInfo info(candidate);
-        if (!info.exists()) continue;
-        QImage image(candidate);
-        if (image.isNull()) continue;
-        const QString size = QStringLiteral("%1x%2").arg(image.width()).arg(image.height());
-        if (placeholder.match(size).hasMatch()) break;
-        art.insert(name, info.absoluteFilePath());
-        break;
+    bool fetched = false;
+#ifndef Q_OS_WIN
+    QByteArray certificate;
+    QByteArray key;
+    if (!configFile.isEmpty() && MoonConfig::identity(configFile, &certificate, &key)) {
+      const Gamestream::ServerInfo info = Gamestream::identify(address, 5000, HOST_PORT);
+      const QByteArray serverCertificate = info.valid
+        ? MoonConfig::computerCertificate(configFile, address, info.uid) : QByteArray();
+      if (!serverCertificate.isEmpty()) {
+        Gamestream::Known known;
+        known.address = address;
+        known.securePort = info.securePort;
+        known.uid = info.uid;
+        known.certificate = certificate;
+        known.key = key;
+        known.serverCertificate = serverCertificate;
+        known.valid = true;
+        QString detail;
+        const QList<Gamestream::Game> listed = Gamestream::games(known, &detail);
+        if (!listed.isEmpty()) {
+          fetched = true;
+          QDir().mkpath(folder);
+          QSet<QString> current;
+          for (const Gamestream::Game &game : listed) current.insert(QStringLiteral("%1.png").arg(game.id));
+          for (const QString &entry : QDir(folder).entryList(QDir::Files)) {
+            if (!current.contains(entry)) QFile::remove(QDir(folder).filePath(entry));
+          }
+          const QRegularExpression placeholder(QStringLiteral("^(130x180|628x888|200x266)$"));
+          for (const Gamestream::Game &game : listed) {
+            ids.insert(game.name, game.id);
+            const QString file = QDir(folder).filePath(QStringLiteral("%1.png").arg(game.id));
+            if (!QFileInfo::exists(file)) {
+              const QByteArray picture = Gamestream::picture(known, game.id, &detail);
+              if (!picture.isEmpty()) {
+                QFile part(file + QStringLiteral(".part"));
+                if (part.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                  part.write(picture);
+                  part.close();
+                  QFile::remove(file);
+                  QFile::rename(file + QStringLiteral(".part"), file);
+                }
+              }
+            }
+            if (QFileInfo::exists(file)) {
+              const QImage image(file);
+              if (!image.isNull()
+                  && !placeholder.match(QStringLiteral("%1x%2").arg(image.width()).arg(image.height())).hasMatch()) {
+                art.insert(game.name, file);
+              }
+            }
+          }
+        }
       }
     }
-    emit artListed(address, hostId, art, ids);
+#endif
+    if (!fetched) {
+      const CliResult listed = runCli(listing.program, listing.args, 180000);
+      if (listed.started && !listed.timedOut && listed.code == 0) {
+        const QRegularExpression linePattern(QStringLiteral("^\"(.*)\",(\\d+),\\w+,\\w+,\\w+,\\w+,\"(.*)\"$"));
+        const QRegularExpression placeholder(QStringLiteral("^(130x180|628x888|200x266)$"));
+        for (const QString &line : QString::fromUtf8(listed.out).split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts)) {
+          const auto match = linePattern.match(line);
+          if (!match.hasMatch()) continue;
+          QString name = match.captured(1);
+          name.replace(QStringLiteral("\"\""), QStringLiteral("\""));
+          const int id = match.captured(2).toInt();
+          ids.insert(name, id);
+          QString url = match.captured(3);
+          url.replace(QStringLiteral("\"\""), QStringLiteral("\""));
+          if (!url.startsWith(QStringLiteral("file:///"))) continue;
+          QString path = url.mid(7);
+          if (!path.startsWith(QLatin1Char('/')) && QDir::isAbsolutePath(path)) path.prepend(QLatin1Char('/'));
+          const QString decoded = QUrl::fromPercentEncoding(path.toUtf8());
+          for (const QString &candidate : {path, decoded}) {
+            QFileInfo info(candidate);
+            if (!info.exists()) continue;
+            QImage image(candidate);
+            if (image.isNull()) continue;
+            const QString size = QStringLiteral("%1x%2").arg(image.width()).arg(image.height());
+            if (placeholder.match(size).hasMatch()) break;
+            art.insert(name, info.absoluteFilePath());
+            break;
+          }
+        }
+      }
+    }
+    QMetaObject::invokeMethod(this, [this, address, hostId, art, ids]() {
+      emit artListed(address, hostId, art, ids);
+    }, Qt::QueuedConnection);
   });
-  connect(process, &QProcess::errorOccurred, this, [this, process, address, hostId](QProcess::ProcessError error) {
-    if (error != QProcess::FailedToStart) return;
-    process->deleteLater();
-    emit artListed(address, hostId, {}, {});
-  });
-  QTimer::singleShot(180000, this, [process]() { if (process->state() != QProcess::NotRunning) process->kill(); });
-  process->start(command.program, command.args);
+  connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+  worker->start();
 }
 
 void Engine::pair(const QString &address) {
@@ -385,7 +649,108 @@ void Engine::pair(const QString &address) {
     pairProc_->deleteLater();
     pairProc_ = nullptr;
   }
+#ifndef Q_OS_WIN
+  if (pairCancel_) pairCancel_->store(true);
+#endif
   const QString pin = QString::number(QRandomGenerator::global()->bounded(1000, 10000));
+  const Command command = resolve();
+  if (command.program.isEmpty()) {
+    emit pairingFinished(false, QStringLiteral("The streaming engine is not installed."));
+    return;
+  }
+  const QString configFile = engineConfigFile();
+  emit pairingStarted(address, pin);
+#ifndef Q_OS_WIN
+  if (!configFile.isEmpty() && !ownWindow_) {
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    pairCancel_ = cancel;
+    const Command listCommand = commandFor(listingArgs(address));
+    QThread *worker = QThread::create([this, address, pin, configFile, listCommand, cancel]() {
+      bool ok = false;
+      bool needsWindow = false;
+      QString message;
+      QString reason;
+      QByteArray certificate;
+      QByteArray key;
+      if (!MoonConfig::identity(configFile, &certificate, &key)) {
+        // An engine that never ran has no certificate yet. It makes one
+        // whatever it is asked, and a list is what it can be asked without a
+        // window.
+        runCli(listCommand.program, listCommand.args, 25000);
+        MoonConfig::identity(configFile, &certificate, &key);
+      }
+      if (certificate.isEmpty() || key.isEmpty()) {
+        reason = QStringLiteral("cli");
+      } else {
+        const Gamestream::ServerInfo info = Gamestream::identify(address, 5000, HOST_PORT);
+        if (!info.valid) {
+          reason = QStringLiteral("unreachable");
+          message = QStringLiteral("The PC does not answer. Make sure Solstice is running on it.");
+        } else {
+          const QByteArray serverCertificate = MoonConfig::computerCertificate(configFile, address, info.uid);
+          bool known = false;
+          if (!serverCertificate.isEmpty()) {
+            Gamestream::Known existing;
+            existing.address = address;
+            existing.securePort = info.securePort;
+            existing.uid = info.uid;
+            existing.certificate = certificate;
+            existing.key = key;
+            existing.serverCertificate = serverCertificate;
+            existing.valid = true;
+            known = Gamestream::knows(existing, nullptr);
+          }
+          if (known) {
+            ok = true;
+            message = QStringLiteral("The PC knows this Deck already.");
+          } else {
+            const Gamestream::PairResult paired = Gamestream::pair(address, pin, certificate, key,
+                                                                   Gamestream::machineName(),
+                                                                   [cancel]() { return cancel->load(); });
+            if (paired.ok) {
+              MoonConfig::saveComputer(configFile, address, paired.port, paired.uid, paired.name, paired.certificate);
+              // The engine is asked at the end whether it agrees.
+              const CliResult agrees = runCli(listCommand.program, listCommand.args, 25000);
+              if (agrees.started && !agrees.timedOut && agrees.code == 0) {
+                ok = true;
+                message = QStringLiteral("The PC is paired.");
+              } else {
+                needsWindow = true;
+                message = QStringLiteral("The PC took the PIN, but the streaming engine does not know the PC yet. Try again: this time the engine asks for itself, in a window of its own.");
+              }
+            } else {
+              reason = paired.reason;
+              message = paired.message;
+            }
+          }
+        }
+      }
+      QMetaObject::invokeMethod(this, [this, ok, needsWindow, message, reason, address, pin]() {
+        if (reason == QLatin1String("cli")) {
+          runPairInEngineWindow(address, pin);
+          return;
+        }
+        if (needsWindow) ownWindow_ = true;
+        if (ok) emit pairingFinished(true, message);
+        else emit pairingFinished(false, reason == QLatin1String("cancelled") ? QStringLiteral("Pairing cancelled.") : message);
+      }, Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+    return;
+  }
+#endif
+  runPairInEngineWindow(address, pin);
+}
+
+// The engine's own pairing, where it cannot be done for it: on Windows, and
+// with an engine whose settings are not where they should be.
+void Engine::runPairInEngineWindow(const QString &address, const QString &pin) {
+  if (pairProc_) {
+    pairProc_->kill();
+    pairProc_->deleteLater();
+    pairProc_ = nullptr;
+  }
   const Command command = commandFor(pairArgs(address, pin));
   if (command.program.isEmpty()) {
     emit pairingFinished(false, QStringLiteral("The streaming engine is not installed."));
@@ -400,6 +765,8 @@ void Engine::pair(const QString &address) {
     process->deleteLater();
     if (status == QProcess::NormalExit && code == 0) {
       emit pairingFinished(true, QStringLiteral("The PC accepted %1. Refresh the games to see its list.").arg(address));
+    } else if (output.contains(QStringLiteral("already paired"), Qt::CaseInsensitive)) {
+      emit pairingFinished(true, QStringLiteral("The PC knows this Deck already."));
     } else {
       emit pairingFinished(false, QStringLiteral("The PC did not accept the PIN. Check that the PIN shown here was approved on the PC."));
     }
@@ -413,11 +780,13 @@ void Engine::pair(const QString &address) {
     emit pairingFinished(false, QStringLiteral("The streaming engine could not be started."));
   });
   QTimer::singleShot(180000, this, [this]() { if (pairProc_) pairProc_->kill(); });
-  emit pairingStarted(address, pin);
   pairProc_->start(command.program, command.args);
 }
 
 void Engine::cancelPairing() {
+#ifndef Q_OS_WIN
+  if (pairCancel_) pairCancel_->store(true);
+#endif
   if (pairProc_) {
     pairProc_->kill();
     pairProc_->deleteLater();
@@ -442,6 +811,10 @@ void Engine::startStream(const StreamOptions &options) {
   onScreen_ = false;
   lastStreamError_.clear();
   outputBuffer_.clear();
+  sdlStep_.clear();
+  sdlFailure_.clear();
+  cleanupSeen_ = false;
+  cleanupError_.clear();
   reconnectAttempts_ = 0;
   startedAt_ = QDateTime::currentMSecsSinceEpoch();
   resetStats();
@@ -461,12 +834,18 @@ void Engine::launchStream() {
     emit streamEnded(true, QStringLiteral("The streaming engine is not installed."));
     return;
   }
+  outputBuffer_.clear();
+  sdlStep_.clear();
+  sdlFailure_.clear();
+  cleanupSeen_ = false;
+  cleanupError_.clear();
   streamProc_ = new QProcess(this);
   streamProc_->setProcessChannelMode(QProcess::SeparateChannels);
   QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-  if (command.flatpak) {
-    environment.insert(QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_ACCENT"), QStringLiteral("#ffb938"));
-  }
+  environment.insert(QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_BACKGROUND"), QStringLiteral("#0e1220"));
+  environment.insert(QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_PRIMARY"), QStringLiteral("#0e1220"));
+  environment.insert(QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_FOREGROUND"), QStringLiteral("#0e1220"));
+  environment.insert(QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_ACCENT"), QStringLiteral("#ffb938"));
   streamProc_->setProcessEnvironment(environment);
 #ifdef Q_OS_UNIX
   streamProc_->setChildProcessModifier([]() { ::setpgid(0, 0); });
@@ -489,9 +868,7 @@ void Engine::launchStream() {
     QProcess *process = streamProc_;
     if (!process) return;
     streamProc_ = nullptr;
-    if (onScreen_ == false && !lastStreamError_.isEmpty()) {
-      // already recorded
-    }
+    endingTimer_->stop();
     process->deleteLater();
     emit sessionChanged();
     if (switching_) {
@@ -506,24 +883,29 @@ void Engine::launchStream() {
       launchStream();
       return;
     }
-    if (stopping_) {
-      stopping_ = false;
+    const bool crashed = status != QProcess::NormalExit || code != 0;
+    const bool hadError = !lastStreamError_.isEmpty();
+    const bool quitting = quitting_;
+    const bool stoppedByUser = stopping_;
+    stopping_ = false;
+    quitting_ = false;
+    if (stoppedByUser && !hadError) {
       emit streamEnded(false, QString());
       return;
     }
-    if (quitting_) {
-      quitting_ = false;
+    if (quitting) {
       emit streamEnded(false, QString());
       return;
     }
-    const bool failed = status != QProcess::NormalExit || code != 0 || !lastStreamError_.isEmpty();
+    const bool failed = hadError || crashed;
     if (failed && reconnectAttempts_ < 2) {
       reconnectAttempts_ += 1;
       reconnectTimer_->start(1200);
       return;
     }
-    const QString reason = lastStreamError_.isEmpty()
-      ? QStringLiteral("The streaming engine exited with code %1.").arg(code) : lastStreamError_;
+    QString reason;
+    if (hadError) reason = lastStreamError_;
+    else if (crashed) reason = QStringLiteral("The streaming engine exited with code %1.").arg(code);
     emit streamEnded(failed, failed ? reason : QString());
   });
   streamProc_->start(command.program, command.args);
@@ -545,6 +927,7 @@ void Engine::feedStats(const QByteArray &chunk) {
   while ((newline = outputBuffer_.indexOf(QLatin1Char('\n'))) >= 0) {
     const QString line = outputBuffer_.left(newline).trimmed();
     outputBuffer_ = outputBuffer_.mid(newline + 1);
+    if (line.isEmpty()) continue;
     if (line.startsWith(QStringLiteral("Video stream:")) || line.startsWith(QStringLiteral("Bitrate:"))
         || line.startsWith(QStringLiteral("Average network latency:")) || line.startsWith(QStringLiteral("Host processing latency"))
         || line.startsWith(QStringLiteral("Frames dropped by your network connection:"))
@@ -552,24 +935,50 @@ void Engine::feedStats(const QByteArray &chunk) {
       parseStatsLine(line);
       continue;
     }
-    if (!onScreen_ && (line.contains(QStringLiteral("Received first video packet"))
-                       || line.contains(QStringLiteral("Starting input stream")))) {
-      onScreen_ = true;
-      emit sessionChanged();
-      continue;
-    }
-    const QRegularExpression qtCritical(QStringLiteral(" - Qt Critical: (.+)$"));
-    const auto critical = qtCritical.match(line);
-    if (critical.hasMatch()) {
-      const QString text = critical.captured(1).trimmed();
-      if (!text.startsWith(QStringLiteral("Q")) && !text.startsWith(QStringLiteral("qrc:"))
-          && !text.startsWith(QStringLiteral("file:"))) {
-        lastStreamError_ = text.left(400);
-        emit sessionChanged();
+    // A dialog's text is the only thing of this kind the engine itself logs.
+    // What its toolkit has to say starts with the name of a part of it.
+    const QRegularExpression dialogRe(QStringLiteral(" - Qt Critical: (.+)$"));
+    const auto dialog = dialogRe.match(line);
+    if (dialog.hasMatch()) {
+      const QString text = dialog.captured(1).trimmed();
+      static const QRegularExpression toolkit(QStringLiteral("^(Q[A-Z]\\w+|qrc:|file:)"));
+      if (!toolkit.match(text).hasMatch()) {
+        if (!onScreen_) {
+          lastStreamError_ = text.left(400);
+          cleanupError_ = lastStreamError_;
+          emit sessionChanged();
+          if (streamProc_ && !endingTimer_->isActive()) endingTimer_->start(600);
+        }
+        continue;
       }
     }
-    if (line.contains(QStringLiteral("Cleaning up platform"))) {
-      // the process will finish shortly
+    const QRegularExpression sdlRe(QStringLiteral(" - SDL \\w+ \\(\\d+\\): (.*)$"));
+    const auto sdl = sdlRe.match(line);
+    const QString text = sdl.hasMatch() ? sdl.captured(1) : QString();
+    if (!text.isEmpty()) {
+      if (QRegularExpression(QStringLiteral("^(Starting|Initializing|Resolving) .*\\.\\.\\.$")).match(text).hasMatch()) {
+        sdlStep_ = text.left(text.size() - 3);
+        continue;
+      }
+      if (!onScreen_ && QRegularExpression(QStringLiteral("failed: -?\\d+$")).match(text).hasMatch()) {
+        sdlFailure_ = sdlStep_.isEmpty()
+          ? QStringLiteral("The PC did not start the stream (%1).").arg(text)
+          : QStringLiteral("The PC did not start the stream (%1: %2).").arg(sdlStep_, text);
+        lastStreamError_ = sdlFailure_;
+        continue;
+      }
+      if (!onScreen_ && (text.startsWith(QStringLiteral("Received first video packet"))
+                         || text.startsWith(QStringLiteral("Starting input stream")))) {
+        onScreen_ = true;
+        emit sessionChanged();
+        continue;
+      }
+      if (text.startsWith(QStringLiteral("Cleaning up platform"))) {
+        cleanupSeen_ = true;
+        if (!onScreen_ && lastStreamError_.isEmpty() && !sdlFailure_.isEmpty()) lastStreamError_ = sdlFailure_;
+        if (streamProc_) endingTimer_->start(lastStreamError_.isEmpty() ? 2000 : 600);
+        continue;
+      }
     }
   }
   if (outputBuffer_.size() > MAX_FRAME) outputBuffer_ = outputBuffer_.right(MAX_FRAME);
@@ -641,6 +1050,7 @@ void Engine::stopProcess(QProcess *process, bool force) {
 
 void Engine::switchStreamPreset(const StreamOptions &options) {
   if (!streamProc_) return;
+  endingTimer_->stop();
   switching_ = true;
   switchOptions_ = options;
   stopping_ = true;
@@ -648,6 +1058,7 @@ void Engine::switchStreamPreset(const StreamOptions &options) {
 }
 
 void Engine::stopStream() {
+  endingTimer_->stop();
   if (switching_) {
     switching_ = false;
     stopping_ = false;
@@ -676,15 +1087,55 @@ void Engine::quitGame(const QString &address) {
     quitting_ = true;
     emit streamEnded(false, QString());
   }
-  const Command command = commandFor(quitArgs(address));
+  const Command command = resolve();
   if (command.program.isEmpty()) return;
-  QProcess *process = new QProcess(this);
-  process->setProcessChannelMode(QProcess::MergedChannels);
-  connect(process, &QProcess::finished, this, [process](int, QProcess::ExitStatus) { process->deleteLater(); });
-  process->start(command.program, command.args);
-  QTimer::singleShot(20000, process, [process]() {
-    if (process->state() != QProcess::NotRunning) process->kill();
+  const Command quit = commandFor(quitArgs(address));
+  const QString configFile = engineConfigFile();
+  QThread *worker = QThread::create([this, address, quit, configFile]() {
+    QString failure;
+    bool ok = false;
+    bool usedDirect = false;
+#ifndef Q_OS_WIN
+    QByteArray certificate;
+    QByteArray key;
+    if (!configFile.isEmpty() && MoonConfig::identity(configFile, &certificate, &key)) {
+      const Gamestream::ServerInfo info = Gamestream::identify(address, 5000, HOST_PORT);
+      const QByteArray serverCertificate = info.valid
+        ? MoonConfig::computerCertificate(configFile, address, info.uid) : QByteArray();
+      if (!serverCertificate.isEmpty()) {
+        Gamestream::Known known;
+        known.address = address;
+        known.securePort = info.securePort;
+        known.uid = info.uid;
+        known.certificate = certificate;
+        known.key = key;
+        known.serverCertificate = serverCertificate;
+        known.valid = true;
+        usedDirect = true;
+        ok = Gamestream::closeGame(known, &failure);
+      }
+    }
+#endif
+    if (!usedDirect) {
+      const CliResult quitResult = runCli(quit.program, quit.args, 20000);
+      ok = quitResult.started && !quitResult.timedOut && quitResult.code == 0;
+      if (!ok) {
+        const QString detail = QString::fromUtf8(quitResult.err).trimmed().left(400);
+        failure = detail.isEmpty()
+          ? QStringLiteral("The PC did not quit the game. It may already have ended.")
+          : QStringLiteral("The PC did not quit the game: ") + detail;
+      }
+    }
+    QMetaObject::invokeMethod(this, [this, ok, failure]() {
+      if (!ok) {
+        emit errorReported(QStringLiteral("Engine"),
+                           QStringLiteral("Quitting the game on the PC failed: %1")
+                             .arg(failure.isEmpty() ? QStringLiteral("the PC did not answer") : failure));
+      }
+    }, Qt::QueuedConnection);
   });
+  connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+  worker->start();
 }
 
 void Engine::probeAsync(const QString &address, int timeoutMs, std::function<void(bool)> done) {
@@ -781,83 +1232,155 @@ void Engine::checkWake() {
 }
 
 void Engine::discover() {
-  // Scan the local subnet on the host's control port. The same port answers
-  // /serverinfo with the PC's name and id, without needing a pairing.
-  QStringList addresses;
+  if (discoveryActive_) return;
+  auto own = std::make_shared<QSet<QString>>();
+  QStringList interfaceAddresses;
   for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
     if (!(iface.flags() & QNetworkInterface::IsUp) || !(iface.flags() & QNetworkInterface::IsRunning)
         || (iface.flags() & QNetworkInterface::IsLoopBack)) continue;
     for (const QNetworkAddressEntry &entry : iface.addressEntries()) {
-      const QHostAddress host = entry.ip();
-      if (host.protocol() != QAbstractSocket::IPv4Protocol) continue;
-      const QStringList parts = host.toString().split(QLatin1Char('.'));
+      if (entry.ip().protocol() != QAbstractSocket::IPv4Protocol) continue;
+      own->insert(entry.ip().toString());
+      if (!interfaceAddresses.contains(entry.ip().toString())) interfaceAddresses.push_back(entry.ip().toString());
+    }
+  }
+  if (interfaceAddresses.isEmpty()) {
+    emit discoveryFinished();
+    return;
+  }
+  discoveryActive_ = true;
+  struct State {
+    QSet<QString> uids;
+    int pending = 0;
+    bool swept = false;
+    bool finished = false;
+  };
+  auto state = std::make_shared<State>();
+  auto finishIfDone = [this, state]() {
+    if (state->finished || !state->swept || state->pending > 0) return;
+    state->finished = true;
+    discoveryActive_ = false;
+    emit discoveryFinished();
+  };
+  auto check = std::make_shared<std::function<void(const QString &, int)>>();
+  *check = [this, own, state, finishIfDone](const QString &address, int timeoutMs) {
+    if (own->contains(address)) return;
+    state->pending += 1;
+    auto *socket = new QTcpSocket(this);
+    auto *timer = new QTimer(this);
+    timer->setSingleShot(true);
+    auto done = std::make_shared<bool>(false);
+    auto finish = [this, socket, timer, done, state, finishIfDone]() {
+      if (*done) return;
+      *done = true;
+      timer->stop();
+      QObject::disconnect(socket, nullptr, nullptr, nullptr);
+      socket->deleteLater();
+      timer->deleteLater();
+      state->pending -= 1;
+      finishIfDone();
+    };
+    connect(socket, &QTcpSocket::connected, this, [socket, address]() {
+      socket->write(QByteArray("GET /serverinfo?uniqueid=0123456789ABCDEF HTTP/1.0\r\nHost: ")
+                    + address.toUtf8() + QByteArray("\r\n\r\n"));
+    });
+    connect(socket, &QTcpSocket::readyRead, this, [this, socket, state, address]() {
+      const QString response = QString::fromUtf8(socket->readAll());
+      const QString uid = xmlField(response, QStringLiteral("uniqueid")).left(64);
+      if (!uid.isEmpty() && !state->uids.contains(uid)) {
+        state->uids.insert(uid);
+        const QString name = xmlField(response, QStringLiteral("hostname")).left(64);
+        emit discovered(address, name.isEmpty() ? address : name, uid, hardwareAddressFor(address));
+      }
+    });
+    connect(socket, &QTcpSocket::disconnected, this, [finish]() { finish(); });
+    connect(socket, &QTcpSocket::errorOccurred, this, [finish](QAbstractSocket::SocketError) { finish(); });
+    connect(timer, &QTimer::timeout, this, [finish]() { finish(); });
+    timer->start(timeoutMs);
+    socket->connectToHost(address, HOST_PORT);
+  };
+  auto sweep = [this, own, state, check, interfaceAddresses, finishIfDone]() {
+    if (state->swept) return;
+    state->swept = true;
+    for (const QString &address : interfaceAddresses) {
+      const QStringList parts = address.split(QLatin1Char('.'));
       if (parts.size() != 4) continue;
       const QString prefix = QStringLiteral("%1.%2.%3.").arg(parts[0], parts[1], parts[2]);
       for (int i = 1; i < 255; ++i) {
         const QString candidate = prefix + QString::number(i);
-        if (candidate != host.toString() && !addresses.contains(candidate)) addresses.push_back(candidate);
+        if (!own->contains(candidate)) (*check)(candidate, 1000);
       }
     }
-  }
-  if (addresses.isEmpty()) {
-    emit discoveryFinished();
-    return;
-  }
-  struct ScanState {
-    QStringList pending;
-    int active = 0;
-    int remaining = 0;
+    finishIfDone();
   };
-  auto *state = new ScanState{addresses, 0, static_cast<int>(addresses.size())};
-  auto startNext = std::make_shared<std::function<void()>>();
-  auto *socketHolder = new QList<QTcpSocket*>();
-  *startNext = [this, state, startNext, socketHolder]() {
-    while (state->active < 32 && !state->pending.isEmpty()) {
-      const QString address = state->pending.takeFirst();
-      auto *socket = new QTcpSocket(this);
-      auto *timer = new QTimer(this);
-      timer->setSingleShot(true);
-      state->active += 1;
-      auto done = std::make_shared<bool>(false);
-      auto finish = [this, state, startNext, socketHolder, socket, timer, done]() {
-        if (*done) return;
-        *done = true;
-        timer->stop();
-        QObject::disconnect(socket, nullptr, nullptr, nullptr);
-        socket->deleteLater();
-        timer->deleteLater();
-        state->active -= 1;
-        state->remaining -= 1;
-        if (state->remaining <= 0) {
-          delete state;
-          delete socketHolder;
-          emit discoveryFinished();
-          return;
-        }
-        (*startNext)();
-      };
-      connect(socket, &QTcpSocket::connected, this, [socket, finish, address]() {
-        socket->write(QByteArray("GET /serverinfo?uniqueid=0123456789ABCDEF HTTP/1.0\r\nHost: ")
-                      + address.toUtf8() + QByteArray("\r\n\r\n"));
-      });
-      connect(socket, &QTcpSocket::readyRead, this, [this, socket, finish, address]() {
-        const QString response = QString::fromUtf8(socket->readAll());
-        const QRegularExpression uidRe(QStringLiteral("<uniqueid>([^<]*)</uniqueid>"));
-        const QRegularExpression nameRe(QStringLiteral("<hostname>([^<]*)</hostname>"));
-        const auto uid = uidRe.match(response);
-        if (uid.hasMatch() && !uid.captured(1).trimmed().isEmpty()) {
-          const auto name = nameRe.match(response);
-          emit discovered(address, name.hasMatch() ? name.captured(1).trimmed() : address, uid.captured(1).trimmed());
-        }
-        finish();
-      });
-      connect(socket, &QTcpSocket::errorOccurred, this, [finish](QAbstractSocket::SocketError) { finish(); });
-      connect(timer, &QTimer::timeout, this, [finish]() { finish(); });
-      timer->start(600);
-      socket->connectToHost(address, HOST_PORT);
+
+  // The host engine announces itself over mDNS as _nvstream._tcp; an
+  // announcement only says where to look, and what it lists is what answered
+  // the request above. Plenty of home routers keep multicast from crossing
+  // between Wi-Fi and cable, so the subnet is asked when nothing answers here.
+  auto candidates = std::make_shared<QStringList>();
+  auto sockets = std::make_shared<QList<QUdpSocket *>>();
+  auto listen = [this, sockets, candidates](int port, bool group) {
+    auto *socket = new QUdpSocket(this);
+    const bool bound = port > 0
+      ? socket->bind(QHostAddress::AnyIPv4, static_cast<quint16>(port), QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)
+      : socket->bind(QHostAddress::AnyIPv4, 0);
+    if (!bound) {
+      delete socket;
+      return;
     }
+    if (group) socket->joinMulticastGroup(QHostAddress(QStringLiteral("224.0.0.251")));
+    connect(socket, &QUdpSocket::readyRead, this, [socket, candidates]() {
+      while (socket->hasPendingDatagrams()) {
+        const QNetworkDatagram datagram = socket->receiveDatagram();
+        QStringList listed;
+        if (!parseMdnsAnswer(datagram.data(), &listed)) continue;
+        QStringList all = listed;
+        all.prepend(datagram.senderAddress().toString());
+        for (const QString &address : all) {
+          if (!address.isEmpty() && !candidates->contains(address)) candidates->append(address);
+        }
+      }
+    });
+    sockets->append(socket);
   };
-  (*startNext)();
+  listen(5353, true);
+  listen(0, false);
+  const QByteArray query = mdnsQuery();
+  for (QUdpSocket *socket : *sockets) {
+    socket->writeDatagram(query, QHostAddress(QStringLiteral("224.0.0.251")), 5353);
+  }
+  QTimer *again = new QTimer(this);
+  again->setSingleShot(true);
+  connect(again, &QTimer::timeout, this, [sockets, query]() {
+    for (QUdpSocket *socket : *sockets) {
+      if (socket->state() == QAbstractSocket::BoundState) {
+        socket->writeDatagram(query, QHostAddress(QStringLiteral("224.0.0.251")), 5353);
+      }
+    }
+  });
+  again->start(1000);
+  QTimer::singleShot(2800, this, [this, sockets, candidates, state, check, sweep, finishIfDone, own]() {
+    for (QUdpSocket *socket : *sockets) socket->deleteLater();
+    sockets->clear();
+    QStringList targets;
+    for (const QString &address : *candidates) {
+      if (!own->contains(address) && !targets.contains(address)) targets.append(address);
+    }
+    for (const QString &address : targets) (*check)(address, 1000);
+    if (targets.isEmpty()) {
+      sweep();
+      return;
+    }
+    QTimer::singleShot(1500, this, [state, sweep, finishIfDone]() {
+      if (state->uids.isEmpty()) {
+        sweep();
+      } else {
+        state->swept = true;
+        finishIfDone();
+      }
+    });
+  });
 }
 
 void Engine::downloadEngine() {

@@ -26,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins \
-            libsdl2-dev libx11-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libsdl2-dev libssl-dev libx11-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
             libegl1 libgl1 libopengl0 xvfb
 
@@ -494,7 +494,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins \
-            libsdl2-dev libx11-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libsdl2-dev libssl-dev libx11-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
             libegl1 libgl1 libopengl0 xvfb
 

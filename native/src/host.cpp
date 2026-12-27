@@ -1,5 +1,6 @@
 #include "host.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -7,6 +8,7 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -221,9 +223,16 @@ QString uniqueAppName(const QString &wanted, const QString &source, const QJsonA
   return name;
 }
 
-QString scanScriptText() {
+QString scanScriptText(const QStringList &folders) {
+  QStringList quoted;
+  for (const QString &folder : folders) {
+    QString clean = folder;
+    clean.replace(QLatin1Char('\''), QStringLiteral("''"));
+    quoted << QLatin1Char('\'') + clean + QLatin1Char('\'');
+  }
   return QString::fromUtf8(R"PS($ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$myFolders = @(__FOLDERS__)
 function Read-Uninstall([string]$root) {
   $out = @()
   if (-not (Test-Path -LiteralPath $root)) { return ,$out }
@@ -301,6 +310,13 @@ foreach ($folder in $folders) {
     }
   }
 }
+$folderGames = @()
+foreach ($root in $myFolders) {
+  if (-not (Test-Path -LiteralPath $root)) { continue }
+  foreach ($file in @(Get-ChildItem -LiteralPath $root -Filter *.exe -Recurse -Depth 3 -ErrorAction SilentlyContinue)) {
+    $folderGames += [pscustomobject]@{ name = $file.BaseName; exe = $file.FullName; dir = $file.DirectoryName }
+  }
+}
 [pscustomobject]@{
   steam = [string](Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamPath
   gog = $gog
@@ -309,9 +325,275 @@ foreach ($folder in $folders) {
   installed = $installed
   played = $played
   links = $links
+  folderGames = $folderGames
 } | ConvertTo-Json -Depth 5 -Compress
-)PS");
+)PS").replace(QStringLiteral("__FOLDERS__"), quoted.join(QLatin1Char(',')));
 }
+
+// ---- covering the games on offer, from Sunshine's own cover finder ----------
+// The GameDB LizardByte publishes, a copy of IGDB's list as plain files, and
+// the pictures at IGDB. No account and no key. The list is split by the first
+// two letters of a game's name; what matches in such a part is found here, and
+// only the entries that are are asked for.
+
+QString plainName(QString text) {
+  text.remove(QRegularExpression(QStringLiteral("\\((tm|r|c)\\)|[\\x{2122}\\x{2120}\\x{00ae}\\x{00a9}]"),
+                                QRegularExpression::CaseInsensitiveOption));
+  text = text.normalized(QString::NormalizationForm_KD).toLower();
+  text.remove(QRegularExpression(QStringLiteral("[\\x{0300}-\\x{036f}'\\x{2018}\\x{2019}`]")));
+  text.replace(QLatin1Char('&'), QStringLiteral(" and "));
+  text.replace(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N}]+"), QRegularExpression::UseUnicodePropertiesOption),
+               QStringLiteral(" "));
+  static const QHash<QString, QString> numerals{
+    {QStringLiteral("ii"), QStringLiteral("2")}, {QStringLiteral("iii"), QStringLiteral("3")},
+    {QStringLiteral("iv"), QStringLiteral("4")}, {QStringLiteral("vi"), QStringLiteral("6")},
+    {QStringLiteral("vii"), QStringLiteral("7")}, {QStringLiteral("viii"), QStringLiteral("8")},
+    {QStringLiteral("ix"), QStringLiteral("9")}, {QStringLiteral("xi"), QStringLiteral("11")},
+    {QStringLiteral("xii"), QStringLiteral("12")}, {QStringLiteral("xiii"), QStringLiteral("13")},
+    {QStringLiteral("xiv"), QStringLiteral("14")}, {QStringLiteral("xv"), QStringLiteral("15")},
+    {QStringLiteral("xvi"), QStringLiteral("16")}};
+  QStringList words;
+  for (const QString &word : text.trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+    words << numerals.value(word, word);
+  }
+  return words.join(QLatin1Char(' '));
+}
+
+struct WebResult {
+  bool ok = false;
+  int status = 0;
+  QByteArray body;
+  QString error;
+};
+
+WebResult httpGetText(const QString &url, int timeoutMs, int limit = 0) {
+  WebResult out;
+  QEventLoop loop;
+  QNetworkAccessManager manager;
+  QNetworkRequest request{QUrl(url)};
+  request.setRawHeader("User-Agent", "solstice");
+  QNetworkReply *reply = manager.get(request);
+  QTimer timer;
+  timer.setSingleShot(true);
+  QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+  QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+  timer.start(timeoutMs);
+  loop.exec();
+  timer.stop();
+  if (!reply->isFinished()) {
+    reply->abort();
+    out.error = QStringLiteral("No answer in time");
+    reply->deleteLater();
+    return out;
+  }
+  out.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+  out.body = reply->readAll();
+  if (reply->error() != QNetworkReply::NoError && out.status == 0) out.error = reply->errorString();
+  if (limit > 0 && out.body.size() > limit) out.error = QStringLiteral("The picture is too large");
+  out.ok = out.error.isEmpty() && out.status >= 200 && out.status < 300;
+  reply->deleteLater();
+  return out;
+}
+
+QList<QByteArray> httpGetMany(const QStringList &urls, int timeoutMs) {
+  auto results = std::make_shared<QList<QByteArray>>();
+  for (int i = 0; i < urls.size(); ++i) results->append(QByteArray());
+  auto pending = std::make_shared<int>(0);
+  if (urls.isEmpty()) return *results;
+  QEventLoop loop;
+  QNetworkAccessManager manager;
+  for (int i = 0; i < urls.size(); ++i) {
+    QNetworkRequest request{QUrl(urls.at(i))};
+    request.setRawHeader("User-Agent", "solstice");
+    QNetworkReply *reply = manager.get(request);
+    *pending += 1;
+    QObject::connect(reply, &QNetworkReply::finished, &loop, [reply, results, pending, i, &loop]() {
+      const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+      if (status >= 200 && status < 300) (*results)[i] = reply->readAll();
+      reply->deleteLater();
+      *pending -= 1;
+      if (*pending <= 0) loop.quit();
+    });
+  }
+  QTimer timer;
+  timer.setSingleShot(true);
+  QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+  timer.start(timeoutMs);
+  if (*pending > 0) loop.exec();
+  timer.stop();
+  return *results;
+}
+
+const QString kGameDb = QStringLiteral("https://raw.githubusercontent.com/LizardByte/GameDB/gh-pages");
+
+struct DbEntry {
+  QString id;
+  QString name;
+  QString plain;
+};
+
+QList<DbEntry> dbPart(const QString &text) {
+  QString letters = text.left(2).toLower();
+  letters.remove(QRegularExpression(QStringLiteral("[^a-z0-9]")));
+  if (letters.isEmpty()) letters = QStringLiteral("@");
+  const WebResult got = httpGetText(kGameDb + QStringLiteral("/buckets/%1.json").arg(letters), 15000);
+  QList<DbEntry> out;
+  if (!got.ok) return out;
+  const QJsonObject root = QJsonDocument::fromJson(got.body).object();
+  for (auto it = root.begin(); it != root.end(); ++it) {
+    const QString name = it.value().toObject().value(QStringLiteral("name")).toString();
+    if (name.isEmpty()) continue;
+    out.push_back(DbEntry{it.key(), name, plainName(name)});
+  }
+  return out;
+}
+
+struct DbDetail {
+  QString key;
+  QString name;
+  QString plain;
+  QString year;
+  QString thumb;
+  QString url;
+  QList<QPair<int, QString>> shops;
+};
+
+DbDetail dbDetail(const DbEntry &entry) {
+  DbDetail detail;
+  const WebResult got = httpGetText(kGameDb + QStringLiteral("/games/%1.json").arg(entry.id), 15000);
+  if (!got.ok) return detail;
+  const QJsonObject game = QJsonDocument::fromJson(got.body).object();
+  const QString coverUrl = game.value(QStringLiteral("cover")).toObject().value(QStringLiteral("url")).toString();
+  const auto slugMatch = QRegularExpression(QStringLiteral("/(\\w+)\\.\\w+$")).match(coverUrl);
+  if (!slugMatch.hasMatch()) return detail;
+  const QString slug = slugMatch.captured(1);
+  int year = 0;
+  for (const QJsonValue &release : game.value(QStringLiteral("release_dates")).toArray()) {
+    const int y = release.toObject().value(QStringLiteral("y")).toInt();
+    if (y > 0 && (year == 0 || y < year)) year = y;
+  }
+  detail.key = QStringLiteral("igdb-") + entry.id;
+  detail.name = entry.name;
+  detail.plain = entry.plain;
+  detail.year = year > 0 ? QString::number(year) : QString();
+  detail.thumb = QStringLiteral("https://images.igdb.com/igdb/image/upload/t_cover_big/%1.jpg").arg(slug);
+  detail.url = QStringLiteral("https://images.igdb.com/igdb/image/upload/t_cover_big_2x/%1.png").arg(slug);
+  for (const QJsonValue &external : game.value(QStringLiteral("external_games")).toArray()) {
+    const QJsonObject object = external.toObject();
+    const int source = object.value(QStringLiteral("external_game_source")).toObject().value(QStringLiteral("id")).toInt();
+    const QJsonValue uid = object.value(QStringLiteral("uid"));
+    const QString uidText = uid.isString() ? uid.toString() : QString::number(static_cast<qint64>(uid.toDouble()));
+    detail.shops.append({source, uidText});
+  }
+  return detail;
+}
+
+QList<DbDetail> dbDetails(const QList<DbEntry> &entries, int limit) {
+  QList<DbDetail> out;
+  QStringList urls;
+  QList<DbEntry> chosen;
+  for (const DbEntry &entry : entries) {
+    if (chosen.size() >= limit) break;
+    chosen.push_back(entry);
+    urls << kGameDb + QStringLiteral("/games/%1.json").arg(entry.id);
+  }
+  const QList<QByteArray> bodies = httpGetMany(urls, 20000);
+  for (int i = 0; i < chosen.size(); ++i) {
+    if (bodies.value(i).isEmpty()) continue;
+    const QJsonObject game = QJsonDocument::fromJson(bodies.at(i)).object();
+    const QString coverUrl = game.value(QStringLiteral("cover")).toObject().value(QStringLiteral("url")).toString();
+    const auto slugMatch = QRegularExpression(QStringLiteral("/(\\w+)\\.\\w+$")).match(coverUrl);
+    if (!slugMatch.hasMatch()) continue;
+    const QString slug = slugMatch.captured(1);
+    DbDetail detail;
+    detail.key = QStringLiteral("igdb-") + chosen.at(i).id;
+    detail.name = chosen.at(i).name;
+    detail.plain = chosen.at(i).plain;
+    int year = 0;
+    for (const QJsonValue &release : game.value(QStringLiteral("release_dates")).toArray()) {
+      const int y = release.toObject().value(QStringLiteral("y")).toInt();
+      if (y > 0 && (year == 0 || y < year)) year = y;
+    }
+    detail.year = year > 0 ? QString::number(year) : QString();
+    detail.thumb = QStringLiteral("https://images.igdb.com/igdb/image/upload/t_cover_big/%1.jpg").arg(slug);
+    detail.url = QStringLiteral("https://images.igdb.com/igdb/image/upload/t_cover_big_2x/%1.png").arg(slug);
+    for (const QJsonValue &external : game.value(QStringLiteral("external_games")).toArray()) {
+      const QJsonObject object = external.toObject();
+      const int source = object.value(QStringLiteral("external_game_source")).toObject().value(QStringLiteral("id")).toInt();
+      const QJsonValue uid = object.value(QStringLiteral("uid"));
+      const QString uidText = uid.isString() ? uid.toString() : QString::number(static_cast<qint64>(uid.toDouble()));
+      detail.shops.append({source, uidText});
+    }
+    out.push_back(detail);
+  }
+  return out;
+}
+
+QList<DbDetail> dbSearch(const QString &text) {
+  const QString words = plainName(text);
+  if (words.isEmpty()) return {};
+  const QString typed = text.trimmed();
+  QList<DbEntry> names;
+  for (const QString &query : {typed, QStringLiteral("The ") + typed}) {
+    const QString wanted = plainName(query);
+    const QList<DbEntry> part = dbPart(query);
+    QStringList queryWords = wanted.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QList<DbEntry> matches;
+    for (const DbEntry &game : part) {
+      bool every = true;
+      for (const QString &word : queryWords) {
+        if (!(QStringLiteral(" ") + game.plain).contains(QStringLiteral(" ") + word)) { every = false; break; }
+      }
+      if (every) matches.push_back(game);
+    }
+    std::sort(matches.begin(), matches.end(), [&](const DbEntry &a, const DbEntry &b) {
+      auto rank = [&](const DbEntry &g) { return g.plain == wanted ? 0 : g.plain.startsWith(wanted) ? 1 : 2; };
+      const int ra = rank(a), rb = rank(b);
+      if (ra != rb) return ra < rb;
+      return a.plain.size() < b.plain.size();
+    });
+    names = matches;
+    if (!names.isEmpty()) break;
+  }
+  QList<DbDetail> found = dbDetails(names, 40);
+  std::sort(found.begin(), found.end(), [&](const DbDetail &a, const DbDetail &b) {
+    auto exact = [&](const DbDetail &g) { return (g.plain == words || g.plain == QStringLiteral("the ") + words) ? 0 : 1; };
+    if (exact(a) != exact(b)) return exact(a) < exact(b);
+    return a.shops.size() > b.shops.size();
+  });
+  if (found.size() > 24) found = found.mid(0, 24);
+  return found;
+}
+
+const QString kSteamPictures = QStringLiteral("https://shared.steamstatic.com/store_item_assets/steam/apps");
+const QString kIgdbPictures = QStringLiteral("https://images.igdb.com/igdb/image/upload");
+
+QString steamPictureUrl(const QString &appId) {
+  return QStringLiteral("%1/%2/library_600x900.jpg").arg(kSteamPictures, QString::number(appId.toLongLong()));
+}
+
+QByteArray steamPicture(const QString &appId) {
+  if (appId.isEmpty()) return QByteArray();
+  const WebResult got = httpGetText(steamPictureUrl(appId), 15000, 24 * 1024 * 1024);
+  return got.ok ? got.body : QByteArray();
+}
+
+QString coverGameId(const QJsonObject &entry, QString *cleanName) {
+  const QString own = entry.value(QStringLiteral("solstice-id")).toString();
+  const QString name = plainValue(entry.value(QStringLiteral("name")).toString()).trimmed();
+  QString command = plainValue(entry.value(QStringLiteral("cmd")).toString());
+  for (const QJsonValue &detached : entry.value(QStringLiteral("detached")).toArray()) command += QLatin1Char(' ') + plainValue(detached.toString());
+  const auto steam = QRegularExpression(QStringLiteral("steam://(?:rungameid|run)/(\\d+)"),
+                                        QRegularExpression::CaseInsensitiveOption).match(command);
+  if (cleanName) *cleanName = name;
+  if (cleanName) {
+    cleanName->remove(QRegularExpression(QStringLiteral(" \\((Steam|Epic Games|GOG|Ubisoft|Xbox|Riot Games|Rockstar Games|This PC|program)( \\d+)?\\)$")));
+  }
+  if (!own.isEmpty()) return own;
+  if (steam.hasMatch()) return QStringLiteral("steam:") + steam.captured(1);
+  return QStringLiteral("own:") + name;
+}
+
 } // namespace
 
 HostManager::HostManager(QObject *parent) : QObject(parent), network_(new QNetworkAccessManager(this)) {}
@@ -1034,6 +1316,7 @@ bool HostManager::approvePairing(const QString &id, const QString &pin, const QS
     return false;
   }
   if (trust && !address.isEmpty()) trustDevice(name.isEmpty() ? requestName : name, address);
+  dropDoubles();
   return true;
 }
 
@@ -1255,7 +1538,7 @@ void HostManager::scanGames() {
     emit changed();
     return;
   }
-  script.write(QByteArray("\xEF\xBB\xBF") + scanScriptText().toUtf8());
+  script.write(QByteArray("\xEF\xBB\xBF") + scanScriptText(gameFolders()).toUtf8());
   script.close();
   auto *process = new QProcess(this);
   scanProc_ = process;
@@ -1293,6 +1576,347 @@ void HostManager::scanGames() {
   QTimer::singleShot(90000, process, [process]() {
     if (process->state() != QProcess::NotRunning) process->kill();
   });
+}
+
+QString HostManager::webUiUser() const {
+  return credentials().username;
+}
+
+QString HostManager::webUiPassword() const {
+  return credentials().password;
+}
+
+bool HostManager::isTrusted(const QString &address) const {
+  for (const HostDevice &entry : trustedDevices()) {
+    if (entry.address == address) return true;
+  }
+  return false;
+}
+
+int HostManager::autoApproveTrusted() {
+  if (!supported() || !installed() || !running()) return 0;
+  int approved = 0;
+  for (const HostPending &request : pendingPairings()) {
+    if (request.pin.isEmpty() || request.address.isEmpty() || !isTrusted(request.address)) continue;
+    const QJsonObject body{{QStringLiteral("pairing_id"), request.id}, {QStringLiteral("pin"), request.pin},
+                           {QStringLiteral("name"), request.name}};
+    const Answer answer = ask(QStringLiteral("/api/pin"), QStringLiteral("POST"), body, 20000);
+    if (answer.ok && answer.data.object().value(QStringLiteral("status")).toBool()) approved += 1;
+  }
+  if (approved > 0) dropDoubles();
+  return approved;
+}
+
+int HostManager::dropDoubles() {
+  QFile file(QDir(engineDir()).filePath(QStringLiteral("config/sunshine_state.json")));
+  if (!file.open(QIODevice::ReadOnly)) return 0;
+  const QJsonArray devices = QJsonDocument::fromJson(file.readAll()).object()
+    .value(QStringLiteral("root")).toObject().value(QStringLiteral("named_devices")).toArray();
+  auto plainCert = [](const QString &cert) { return QString(cert).remove(QRegularExpression(QStringLiteral("\\s+"))); };
+  QHash<QString, int> newest;
+  for (int i = 0; i < devices.size(); ++i) {
+    const QString cert = devices.at(i).toObject().value(QStringLiteral("cert")).toString();
+    if (!cert.isEmpty()) newest.insert(plainCert(cert), i);
+  }
+  int removed = 0;
+  for (int i = 0; i < devices.size(); ++i) {
+    const QJsonObject device = devices.at(i).toObject();
+    const QString cert = device.value(QStringLiteral("cert")).toString();
+    const QString uuid = device.value(QStringLiteral("uuid")).toString();
+    if (cert.isEmpty() || uuid.isEmpty()) continue;
+    if (newest.value(plainCert(cert)) == i) continue;
+    QString message;
+    if (unpairClient(uuid, &message)) removed += 1;
+  }
+  return removed;
+}
+
+QStringList HostManager::gameFolders() const {
+  QStringList out;
+  for (const QJsonValue &value : settings().value(QStringLiteral("gameFolders")).toArray()) {
+    if (value.isString() && !value.toString().trimmed().isEmpty()) out << value.toString();
+  }
+  return out;
+}
+
+bool HostManager::setGameFolder(const QString &folder, bool wanted) {
+  const QString clean = normalizedPath(folder);
+  if (clean.isEmpty()) return false;
+  QStringList kept;
+  for (const QString &one : gameFolders()) {
+    if (one.compare(clean, Qt::CaseInsensitive) != 0) kept << one;
+  }
+  if (wanted) kept << clean;
+  QJsonObject stored = settings();
+  stored.insert(QStringLiteral("gameFolders"), QJsonArray::fromStringList(kept));
+  saveSettings(stored);
+  return true;
+}
+
+QString HostManager::coversDir() const {
+  return QDir(baseDir()).filePath(QStringLiteral("config/covers"));
+}
+
+QString HostManager::saveCoverData(const QString &id, const QByteArray &data, QString *error) {
+  QByteArray png = data;
+  const bool isPng = data.size() > 24 && data.mid(1, 3) == "PNG";
+  if (!isPng) {
+    QImage image = QImage::fromData(data);
+    if (image.isNull()) {
+      if (error) *error = QStringLiteral("it cannot be read");
+      return QString();
+    }
+    if (image.height() > 1200) image = image.scaledToHeight(1200, Qt::SmoothTransformation);
+    QByteArray encoded;
+    QBuffer buffer(&encoded);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    png = encoded;
+  }
+  QString clean = id;
+  clean.replace(QRegularExpression(QStringLiteral("[^\\w.-]+")), QStringLiteral("-"));
+  const QString version = QString::fromLatin1(QCryptographicHash::hash(png, QCryptographicHash::Sha256).toHex().left(8));
+  const QString file = QDir(coversDir()).filePath(QStringLiteral("%1-%2.png").arg(clean, version));
+  QDir().mkpath(coversDir());
+  QFile out(file);
+  if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    if (error) *error = QStringLiteral("the picture could not be saved");
+    return QString();
+  }
+  out.write(png);
+  out.close();
+  return file;
+}
+
+QJsonObject HostManager::appEntryAt(int index) const {
+  const QJsonArray apps = appsFromFile(appsPath());
+  if (index < 0 || index >= apps.size()) return QJsonObject();
+  return apps.at(index).toObject();
+}
+
+bool HostManager::setCoverEntry(int index, const QString &file, QString *message) {
+  if (running() && streaming()) {
+    if (message) *message = QStringLiteral("A Deck is streaming, and changing the games would end that. Try again afterwards.");
+    return false;
+  }
+  const QJsonObject entry = appEntryAt(index);
+  if (entry.isEmpty()) {
+    if (message) *message = QStringLiteral("That game is no longer on offer.");
+    return false;
+  }
+  const QString before = plainValue(entry.value(QStringLiteral("image-path")).toString());
+  QJsonObject body;
+  for (auto it = entry.begin(); it != entry.end(); ++it) {
+    if (it.key() != QLatin1String("image-path")) body.insert(it.key(), it.value());
+  }
+  if (!file.isEmpty()) body.insert(QStringLiteral("image-path"), escapeValue(file));
+  const Answer saved = ask(QStringLiteral("/api/apps"), QStringLiteral("POST"), body, 20000);
+  if (!saved.ok) {
+    if (message) *message = saved.message;
+    return false;
+  }
+  bool used = false;
+  for (const QJsonValue &other : appsFromFile(appsPath())) {
+    if (plainValue(other.toObject().value(QStringLiteral("image-path")).toString()) == before) used = true;
+  }
+  if (!before.isEmpty() && !used && QFileInfo(before).absolutePath() == QFileInfo(coversDir()).absoluteFilePath()) {
+    QFile::remove(before);
+  }
+  return true;
+}
+
+QString HostManager::findCoverFor(const QString &id, const QString &name, const QString &preferred) {
+  const auto steamMatch = QRegularExpression(QStringLiteral("^steam:(\\d+)$")).match(id);
+  QString error;
+  auto saveFromFile = [&](const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return QString();
+    return saveCoverData(id, file.readAll(), &error);
+  };
+  if (steamMatch.hasMatch()) {
+    if (!preferred.isEmpty() && isFile(preferred)) {
+      const QString saved = saveFromFile(preferred);
+      if (!saved.isEmpty()) return saved;
+    }
+    const QByteArray own = steamPicture(steamMatch.captured(1));
+    if (!own.isEmpty()) {
+      const QString saved = saveCoverData(id, own, &error);
+      if (!saved.isEmpty()) return saved;
+    }
+  }
+  QStringList names{name};
+  QString edition = name;
+  edition.remove(QRegularExpression(QStringLiteral("[\\s:\\x{2013}-]+(the )?[\\w' ]*\\bedition$"),
+                                    QRegularExpression::CaseInsensitiveOption));
+  if (!edition.trimmed().isEmpty() && edition != name) names << edition.trimmed();
+  const QString shop = id.section(QLatin1Char(':'), 0, 0);
+  const QString number = id.section(QLatin1Char(':'), 1);
+  int shopId = 0;
+  if (shop == QLatin1String("steam")) shopId = 1;
+  else if (shop == QLatin1String("gog")) shopId = 5;
+  else if (shop == QLatin1String("xbox")) shopId = 11;
+  else if (shop == QLatin1String("epic")) shopId = 26;
+  auto closeText = [](const QString &value) { return QString(value).remove(QLatin1Char(' ')); };
+  for (const QString &wanted : names) {
+    const QString wantedPlain = plainName(wanted);
+    if (wantedPlain.isEmpty()) continue;
+    const QList<DbEntry> listed = dbPart(wanted);
+    QList<DbEntry> same;
+    for (const DbEntry &game : listed) {
+      if (game.plain == wantedPlain) same << game;
+    }
+    if (same.isEmpty()) {
+      for (const DbEntry &game : listed) {
+        if (closeText(game.plain) == closeText(wantedPlain)) same << game;
+      }
+    }
+    if (same.isEmpty()) continue;
+    if (same.size() > 24) same = same.mid(0, 24);
+    const QList<DbDetail> found = dbDetails(same, 24);
+    if (found.isEmpty()) continue;
+    DbDetail best;
+    int bestScore = -1;
+    for (const DbDetail &game : found) {
+      int score = game.shops.size();
+      bool hasShop = false;
+      bool hasNumber = false;
+      for (const auto &entry : game.shops) {
+        if (entry.first == shopId) {
+          hasShop = true;
+          if (!number.isEmpty() && entry.second == number) hasNumber = true;
+        }
+      }
+      if (hasNumber) score += 2000;
+      if (hasShop) score += 1000;
+      if (score > bestScore) {
+        bestScore = score;
+        best = game;
+      }
+    }
+    if (best.url.isEmpty()) continue;
+    const WebResult picture = httpGetText(best.url, 20000, 24 * 1024 * 1024);
+    if (picture.ok) {
+      const QString saved = saveCoverData(id, picture.body, &error);
+      if (!saved.isEmpty()) return saved;
+    }
+  }
+  if (!steamMatch.hasMatch() && !preferred.isEmpty() && isFile(preferred)) {
+    const QString saved = saveFromFile(preferred);
+    if (!saved.isEmpty()) return saved;
+  }
+  return QString();
+}
+
+QList<HostManager::CoverChoice> HostManager::searchCovers(int index, const QString &query, QString *message) {
+  QList<CoverChoice> out;
+  const QJsonObject entry = appEntryAt(index);
+  if (entry.isEmpty()) {
+    if (message) *message = QStringLiteral("That game is no longer on offer.");
+    return out;
+  }
+  QString name;
+  const QString id = coverGameId(entry, &name);
+  const QString typed = query.trimmed().isEmpty() ? name : query.trimmed().left(100);
+  coverUrls_.clear();
+  const auto steamMatch = QRegularExpression(QStringLiteral("^steam:(\\d+)$")).match(id);
+  if (steamMatch.hasMatch() && typed == name) {
+    const QString url = steamPictureUrl(steamMatch.captured(1));
+    const WebResult own = httpGetText(url, 15000, 24 * 1024 * 1024);
+    if (own.ok && !own.body.isEmpty()) {
+      CoverChoice choice;
+      choice.key = QStringLiteral("steam");
+      choice.name = QStringLiteral("From Steam");
+      choice.thumb = url;
+      coverUrls_.insert(choice.key, url);
+      out.append(choice);
+    }
+  }
+  for (const DbDetail &detail : dbSearch(typed)) {
+    CoverChoice choice;
+    choice.key = detail.key;
+    choice.name = detail.name;
+    choice.year = detail.year;
+    choice.thumb = detail.thumb;
+    coverUrls_.insert(detail.key, detail.url);
+    out.append(choice);
+  }
+  return out;
+}
+
+bool HostManager::useCover(int index, const QString &key, QString *message) {
+  const QString url = coverUrls_.value(key);
+  if (url.isEmpty()) {
+    if (message) *message = QStringLiteral("Search again: that cover is no longer listed.");
+    return false;
+  }
+  const QJsonObject entry = appEntryAt(index);
+  if (entry.isEmpty()) {
+    if (message) *message = QStringLiteral("That game is no longer on offer.");
+    return false;
+  }
+  QString name;
+  const QString id = coverGameId(entry, &name);
+  const WebResult picture = httpGetText(url, 20000, 24 * 1024 * 1024);
+  if (!picture.ok) {
+    if (message) *message = QStringLiteral("The picture could not be used: %1.").arg(picture.error);
+    return false;
+  }
+  QString error;
+  const QString file = saveCoverData(id, picture.body, &error);
+  if (file.isEmpty()) {
+    if (message) *message = QStringLiteral("The picture could not be used: %1.").arg(error);
+    return false;
+  }
+  return setCoverEntry(index, file, message);
+}
+
+bool HostManager::setCoverFile(int index, const QString &file, QString *message) {
+  const QJsonObject entry = appEntryAt(index);
+  if (entry.isEmpty()) {
+    if (message) *message = QStringLiteral("That game is no longer on offer.");
+    return false;
+  }
+  QString name;
+  const QString id = coverGameId(entry, &name);
+  QFile picture(file);
+  if (!picture.open(QIODevice::ReadOnly)) {
+    if (message) *message = QStringLiteral("That picture could not be read.");
+    return false;
+  }
+  QString error;
+  const QString saved = saveCoverData(id, picture.readAll(), &error);
+  if (saved.isEmpty()) {
+    if (message) *message = QStringLiteral("The picture could not be used: %1.").arg(error);
+    return false;
+  }
+  return setCoverEntry(index, saved, message);
+}
+
+bool HostManager::clearCover(int index, QString *message) {
+  return setCoverEntry(index, QString(), message);
+}
+
+int HostManager::findMissingCovers(QString *message) {
+  if (running() && streaming()) {
+    if (message) *message = QStringLiteral("A Deck is streaming, and changing the games would end that. Try again afterwards.");
+    return -1;
+  }
+  const QJsonArray apps = appsFromFile(appsPath());
+  int found = 0;
+  for (int i = 0; i < apps.size(); ++i) {
+    const QJsonObject entry = apps.at(i).toObject();
+    const QString image = plainValue(entry.value(QStringLiteral("image-path")).toString());
+    bool hasArt = false;
+    if (!image.isEmpty()) {
+      hasArt = QFileInfo::exists(image) || QFileInfo::exists(QDir(engineDir()).filePath(QStringLiteral("assets/") + image));
+    }
+    if (hasArt) continue;
+    QString name;
+    const QString id = coverGameId(entry, &name);
+    const QString file = findCoverFor(id, name);
+    if (!file.isEmpty() && setCoverEntry(i, file, nullptr)) found += 1;
+  }
+  return found;
 }
 
 void HostManager::parseGames(const QByteArray &raw) {
@@ -1536,6 +2160,26 @@ void HostManager::parseGames(const QByteArray &raw) {
     game.dir = isDir(cwd) ? normalizedPath(cwd) : QFileInfo(cleanTarget).absolutePath();
     game.folder = QFileInfo(cleanTarget).absolutePath();
     seenExecutables.insert(cleanTarget.toLower());
+    add(game);
+  }
+
+  // Programs in the folders the user pointed Solstice at.
+  for (const QJsonValue &value : arrayValue(root.value(QStringLiteral("folderGames")))) {
+    const QJsonObject entry = value.toObject();
+    const QString exe = entry.value(QStringLiteral("exe")).toString();
+    if (exe.isEmpty() || !isFile(exe)) continue;
+    const QString exeName = executableName(exe);
+    if (helperProgram(exeName) || otherProgram(exeName)) continue;
+    HostGame game;
+    game.source = QStringLiteral("This PC");
+    game.name = entry.value(QStringLiteral("name")).toString();
+    if (game.name.trimmed().isEmpty()) game.name = QFileInfo(normalizedPath(exe)).completeBaseName();
+    game.cmd = QStringLiteral("\"%1\"").arg(QDir::toNativeSeparators(normalizedPath(exe)));
+    game.dir = normalizedPath(entry.value(QStringLiteral("dir")).toString());
+    if (game.dir.isEmpty()) game.dir = QFileInfo(normalizedPath(exe)).absolutePath();
+    game.folder = game.dir;
+    game.id = QStringLiteral("pc:") + QString::fromLatin1(QCryptographicHash::hash(game.cmd.toLower().toUtf8(), QCryptographicHash::Sha256).toHex().left(12));
+    game.maybe = true;
     add(game);
   }
 

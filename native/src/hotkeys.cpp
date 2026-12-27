@@ -65,12 +65,19 @@ bool GlobalHotkeys::bind(const QString &name, std::function<void()> callback) {
   }
   XFlush(d->display);
   d->callbacks[static_cast<unsigned int>(code)] = std::move(callback);
+  bound_.insert(name, true);
   return true;
 #else
   Q_UNUSED(name);
   Q_UNUSED(callback);
   return false;
 #endif
+}
+
+QString GlobalHotkeys::shortcut(const QString &name) const {
+  if (name == QLatin1String("overlay")) return QStringLiteral("Ctrl+Shift+S");
+  if (name == QLatin1String("stats")) return QStringLiteral("Ctrl+Shift+P");
+  return QString();
 }
 
 void GlobalHotkeys::poll() {

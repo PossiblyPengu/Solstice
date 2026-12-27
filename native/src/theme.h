@@ -4,6 +4,7 @@
 #include <QColor>
 #include <QDialog>
 #include <QFont>
+#include <QIcon>
 #include <QLabel>
 #include <QPixmap>
 #include <QString>
@@ -49,6 +50,8 @@ QPixmap backdropPixmap(const QString &name, const QString &artPath, const QSize 
 
 QLabel *label(const QString &text, const QString &role = QString(), QWidget *parent = nullptr);
 QPushButton *button(const QString &text, const QString &kind = QString(), QWidget *parent = nullptr);
+// The small line marks the window draws: a pin, a tick, a cross, a chevron.
+QIcon icon(const QString &name, const QColor &color = Text, int size = 18);
 // One line of a settings or host list: what it is, a quiet word about it and
 // the control on the right.
 QWidget *row(const QString &title, const QString &hint, QWidget *control, QWidget *parent = nullptr);
@@ -108,6 +111,9 @@ public:
             int width = 154, QWidget *parent = nullptr);
   QString name() const { return name_; }
   void setTag(const QString &tag);
+  void setHint(const QString &hint);
+  void setSelected(bool selected);
+  bool selected() const { return selected_; }
 protected:
   void paintEvent(QPaintEvent *event) override;
   void keyPressEvent(QKeyEvent *event) override;
@@ -117,9 +123,11 @@ private:
   QString name_;
   QString artPath_;
   QString tag_;
+  QString hint_;
   bool pinned_ = false;
   int width_ = 154;
   bool hover_ = false;
+  bool selected_ = false;
 };
 
 // A panel that opens over the app, as the sheets of the old window did.

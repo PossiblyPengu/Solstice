@@ -12,6 +12,7 @@ namespace {
 const char *kCardStyle = R"(
 QWidget { background: transparent; }
 QLabel#oname { font-family: "Outfit"; font-size: 20px; font-weight: 600; color: #f1f2f7; }
+QLabel#ohost { color: #a7afc8; font-size: 14px; }
 QLabel#elapsed { font-family: "Outfit"; font-size: 18px; font-weight: 600; color: #ffb938; }
 QLabel#quiet { color: #a7afc8; font-size: 13px; }
 QLabel#num { font-family: "Outfit"; font-size: 28px; font-weight: 600; color: #f1f2f7; }
@@ -21,6 +22,8 @@ QPushButton:hover { background: #303a5a; }
 QPushButton:focus { border-color: #f1f2f7; }
 QPushButton#plain { background: transparent; color: #a7afc8; padding: 4px 10px; }
 QPushButton#plain:hover { background: #222a43; color: #f1f2f7; }
+QPushButton#primary { background: #ffb938; color: #251a04; }
+QPushButton#primary:hover { background: #ffc861; }
 QPushButton#danger { background: #ff8566; color: #2b0d05; }
 QPushButton#danger:hover { background: #ff9d84; }
 QPushButton#op { padding: 10px 14px; border-radius: 12px; }
@@ -54,27 +57,30 @@ QString formatElapsed(qint64 seconds) {
 OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
   setAttribute(Qt::WA_TranslucentBackground, true);
-  setFixedSize(480, 322);
+  setFixedSize(500, 366);
   setStyleSheet(QString::fromLatin1(kCardStyle));
   auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(26, 24, 26, 24);
-  layout->setSpacing(10);
+  layout->setContentsMargins(26, 24, 26, 22);
+  layout->setSpacing(9);
   auto *head = new QHBoxLayout();
   head->setSpacing(10);
   title_ = new QLabel(QStringLiteral("Stream"), this);
   title_->setObjectName(QStringLiteral("oname"));
+  host_ = new QLabel(QString(), this);
+  host_->setObjectName(QStringLiteral("ohost"));
   elapsed_ = new QLabel(QStringLiteral("0:00"), this);
   elapsed_->setObjectName(QStringLiteral("elapsed"));
   auto *close = cardButton(QStringLiteral("\u00d7"), QStringLiteral("plain"), this);
   connect(close, &QPushButton::clicked, this, &QWidget::hide);
-  head->addWidget(title_, 1);
+  head->addWidget(title_);
+  head->addWidget(host_);
+  head->addStretch();
   head->addWidget(elapsed_);
   head->addWidget(close);
   layout->addLayout(head);
   status_ = new QLabel(QString(), this);
   status_->setObjectName(QStringLiteral("quiet"));
   layout->addWidget(status_);
-  layout->addSpacing(4);
   auto *presets = new QHBoxLayout();
   presets->setSpacing(10);
   handheld_ = cardButton(QStringLiteral("Handheld"), QStringLiteral("op"), this);
@@ -84,22 +90,67 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   presets->addWidget(docked_, 1);
   presets->addWidget(custom_, 1);
   layout->addLayout(presets);
-  auto *actions = new QHBoxLayout();
-  actions->setSpacing(10);
-  auto *stats = cardButton(QStringLiteral("Stats"), QString(), this);
-  auto *quit = cardButton(QStringLiteral("Quit game"), QStringLiteral("danger"), this);
-  auto *end = cardButton(QStringLiteral("End stream"), QStringLiteral("danger"), this);
-  actions->addWidget(stats);
-  actions->addStretch();
-  actions->addWidget(quit);
-  actions->addWidget(end);
-  layout->addLayout(actions);
+  presetDetail_ = new QLabel(QString(), this);
+  presetDetail_->setObjectName(QStringLiteral("quiet"));
+  presetDetail_->setWordWrap(true);
+  layout->addWidget(presetDetail_);
+  layout->addStretch();
+
+  actions_ = new QWidget(this);
+  actions_->setObjectName(QStringLiteral("transparent"));
+  auto *actionRow = new QHBoxLayout(actions_);
+  actionRow->setContentsMargins(0, 0, 0, 0);
+  actionRow->setSpacing(10);
+  auto *stats = cardButton(QStringLiteral("Stats"), QString(), actions_);
+  auto *quit = cardButton(QStringLiteral("Quit game on PC"), QString(), actions_);
+  auto *end = cardButton(QStringLiteral("End stream"), QStringLiteral("primary"), actions_);
+  actionRow->addWidget(stats);
+  actionRow->addStretch();
+  actionRow->addWidget(quit);
+  actionRow->addWidget(end);
+  layout->addWidget(actions_);
   connect(stats, &QPushButton::clicked, this, &OverlayWindow::statsRequested);
-  connect(quit, &QPushButton::clicked, this, &OverlayWindow::quitRequested);
-  connect(end, &QPushButton::clicked, this, &OverlayWindow::stopRequested);
+  connect(quit, &QPushButton::clicked, this, [this]() {
+    if (confirmQuit_) showConfirm(true);
+    else emit quitRequested();
+  });
+  connect(end, &QPushButton::clicked, this, [this]() {
+    if (confirmQuit_) showConfirm(false);
+    else emit stopRequested();
+  });
   connect(handheld_, &QPushButton::clicked, this, [this]() { emit presetRequested(QStringLiteral("handheld")); });
   connect(docked_, &QPushButton::clicked, this, [this]() { emit presetRequested(QStringLiteral("docked")); });
   connect(custom_, &QPushButton::clicked, this, [this]() { emit presetRequested(QStringLiteral("custom")); });
+
+  confirm_ = new QWidget(this);
+  confirm_->setObjectName(QStringLiteral("transparent"));
+  auto *confirmLayout = new QVBoxLayout(confirm_);
+  confirmLayout->setContentsMargins(0, 0, 0, 0);
+  confirmLayout->setSpacing(8);
+  confirmText_ = new QLabel(QString(), confirm_);
+  confirmText_->setWordWrap(true);
+  confirmLayout->addWidget(confirmText_);
+  auto *confirmRow = new QHBoxLayout();
+  confirmRow->setSpacing(10);
+  confirmRow->addStretch();
+  auto *cancel = cardButton(QStringLiteral("Cancel"), QString(), confirm_);
+  confirmButton_ = cardButton(QStringLiteral("End stream"), QStringLiteral("primary"), confirm_);
+  confirmRow->addWidget(cancel);
+  confirmRow->addWidget(confirmButton_);
+  confirmLayout->addLayout(confirmRow);
+  layout->addWidget(confirm_);
+  confirm_->hide();
+  connect(cancel, &QPushButton::clicked, this, [this]() { hideConfirm(); });
+  connect(confirmButton_, &QPushButton::clicked, this, [this]() {
+    const bool quitting = confirmingQuit_;
+    hideConfirm();
+    if (quitting) emit quitRequested();
+    else emit stopRequested();
+  });
+  shortcutHint_ = new QLabel(QString(), this);
+  shortcutHint_->setObjectName(QStringLiteral("quiet"));
+  shortcutHint_->setWordWrap(true);
+  layout->addWidget(shortcutHint_);
 }
 
 void OverlayWindow::paintEvent(QPaintEvent *) {
@@ -110,16 +161,34 @@ void OverlayWindow::paintEvent(QPaintEvent *) {
   painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 18.0, 18.0);
 }
 
-void OverlayWindow::setSession(const QString &app, const QString &mode) {
+void OverlayWindow::showConfirm(bool quitting) {
+  confirmingQuit_ = quitting;
+  confirmText_->setText(quitting
+    ? QStringLiteral("Quit the game on the PC? The game may not have saved.")
+    : QStringLiteral("End the stream? The game on the PC may not have saved."));
+  confirmButton_->setText(quitting ? QStringLiteral("Quit game on PC") : QStringLiteral("End stream"));
+  confirmButton_->setObjectName(quitting ? QStringLiteral("danger") : QStringLiteral("primary"));
+  repolish(confirmButton_);
+  actions_->hide();
+  confirm_->show();
+}
+
+void OverlayWindow::hideConfirm() {
+  confirm_->hide();
+  actions_->show();
+}
+
+void OverlayWindow::setSession(const QString &app, const QString &host, const QString &mode, const QString &detail) {
+  hideConfirm();
   title_->setText(app);
-  if (mode == QLatin1String("auto")) status_->setText(QStringLiteral("Automatic quality"));
-  else if (mode == QLatin1String("handheld")) status_->setText(QStringLiteral("Handheld preset"));
-  else if (mode == QLatin1String("docked")) status_->setText(QStringLiteral("Docked preset"));
-  else if (mode == QLatin1String("custom")) status_->setText(QStringLiteral("Custom preset"));
-  else status_->setText(QString());
+  host_->setText(host.isEmpty() ? QString() : QStringLiteral("from %1").arg(host));
+  if (mode == QLatin1String("auto")) status_->setText(QStringLiteral("Streaming with the engine's own settings."));
+  else status_->clear();
+  presetDetail_->setText(detail);
   handheld_->setProperty("on", mode == QLatin1String("handheld"));
   docked_->setProperty("on", mode == QLatin1String("docked"));
   custom_->setProperty("on", mode == QLatin1String("custom"));
+  custom_->setVisible(mode == QLatin1String("custom"));
   repolish(handheld_);
   repolish(docked_);
   repolish(custom_);
@@ -131,10 +200,15 @@ void OverlayWindow::setReconnect(int attempt) {
   status_->setText(QStringLiteral("Reconnecting… (%1 of 2)").arg(attempt));
 }
 
+void OverlayWindow::setShortcutHint(const QString &text) { shortcutHint_->setText(text); }
+
 void OverlayWindow::clearSession() {
   title_->setText(QStringLiteral("Stream"));
+  host_->clear();
   elapsed_->setText(QStringLiteral("0:00"));
   status_->clear();
+  presetDetail_->clear();
+  hideConfirm();
 }
 
 void OverlayWindow::mousePressEvent(QMouseEvent *event) {

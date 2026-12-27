@@ -17,8 +17,10 @@ qt_add_executable(solstice
   src/main.cpp
   src/config.cpp src/config.h
   src/engine.cpp src/engine.h
+  src/gamestream.cpp src/gamestream.h
   src/host.cpp src/host.h
   src/mainwindow.cpp src/mainwindow.h
+  src/moonconfig.cpp src/moonconfig.h
   src/overlay.cpp src/overlay.h
   src/hotkeys.cpp src/hotkeys.h
   src/steam.cpp src/steam.h
@@ -33,8 +35,9 @@ target_link_libraries(solstice PRIVATE Qt6::Widgets Qt6::Network)
 if(UNIX AND NOT APPLE)
   find_package(X11 REQUIRED)
   find_package(PkgConfig REQUIRED)
+  find_package(OpenSSL REQUIRED)
   pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
-  target_link_libraries(solstice PRIVATE X11::X11 PkgConfig::SDL2)
+  target_link_libraries(solstice PRIVATE X11::X11 PkgConfig::SDL2 OpenSSL::Crypto)
 endif()
 
 if(WIN32)

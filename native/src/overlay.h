@@ -11,9 +11,11 @@ class OverlayWindow : public QWidget {
   Q_OBJECT
 public:
   explicit OverlayWindow(QWidget *parent = nullptr);
-  void setSession(const QString &app, const QString &mode);
+  void setSession(const QString &app, const QString &host, const QString &mode, const QString &detail);
   void setElapsed(qint64 seconds);
   void setReconnect(int attempt);
+  void setConfirmQuit(bool on) { confirmQuit_ = on; }
+  void setShortcutHint(const QString &text);
   void clearSession();
 
 signals:
@@ -29,12 +31,24 @@ protected:
   void mouseReleaseEvent(QMouseEvent *event) override;
 
 private:
+  void showConfirm(bool quitting);
+  void hideConfirm();
+
   QLabel *title_;
+  QLabel *host_;
   QLabel *elapsed_;
   QLabel *status_;
+  QLabel *presetDetail_;
+  QLabel *shortcutHint_;
   QPushButton *handheld_;
   QPushButton *docked_;
   QPushButton *custom_;
+  QWidget *actions_;
+  QWidget *confirm_;
+  QLabel *confirmText_;
+  QPushButton *confirmButton_;
+  bool confirmQuit_ = true;
+  bool confirmingQuit_ = false;
   QPoint dragOffset_;
   bool dragging_ = false;
 };

@@ -3,6 +3,7 @@
 #include "host.h"
 #include "hotkeys.h"
 #include "mainwindow.h"
+#include "moonconfig.h"
 #include "theme.h"
 #include "version.h"
 
@@ -45,6 +46,18 @@ int selfTest() {
                                                      {QStringLiteral("fps"), 45}}, Preset{});
   if (preset.resolution != QLatin1String("1600x900") || preset.fps != 45) {
     qCritical() << "preset parsing failed";
+    return 1;
+  }
+  // Moonlight's own settings file keeps each value quoted: what Solstice
+  // writes into it has to read back the same, escapes and all.
+  const QByteArray certificate = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n";
+  if (MoonConfig::decode(MoonConfig::encodeBytes(certificate)) != certificate) {
+    qCritical() << "engine settings encoding failed";
+    return 1;
+  }
+  const QByteArray tricky = QByteArray("A \"quoted\" \\ value\nline two");
+  if (MoonConfig::decode(MoonConfig::encode(tricky)) != tricky) {
+    qCritical() << "engine settings quoting failed";
     return 1;
   }
   qInfo() << "self-test passed";

@@ -6,9 +6,12 @@
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
+#include <atomic>
+#include <memory>
 
 class QNetworkAccessManager;
 class QTcpSocket;
+class QUdpSocket;
 
 struct StatsInfo {
   double fps = 0;
@@ -86,9 +89,10 @@ signals:
   void streamEnded(bool failed, const QString &message);
   void reconnecting(int attempt);
   void wakeFinished(bool ok, const QString &message);
-  void discovered(const QString &address, const QString &name, const QString &uid);
+  void discovered(const QString &address, const QString &name, const QString &uid, const QString &mac);
   void discoveryFinished();
   void downloadFinished(bool ok, const QString &message);
+  void errorReported(const QString &source, const QString &message);
 
 private:
   struct Command {
@@ -106,13 +110,18 @@ private:
   QString engineDir() const;
   QString downloadedPath() const;
   QString bundledPath() const;
+  QString engineConfigFile() const;
+  QString artDir() const;
   QString configuredServerInfo(const QString &address) const;
   void launchStream();
+  void runPairInEngineWindow(const QString &address, const QString &pin);
   void feedStats(const QByteArray &chunk);
   void parseStatsLine(const QString &line);
   void stopProcess(QProcess *process, bool force = false);
   void failStream(const QString &message);
   void checkWake();
+  void discoverMulticast(const QStringList &ownAddresses);
+  void discoverSweep(const QStringList &ownAddresses);
 
   mutable bool resolved_ = false;
   mutable Command command_;
@@ -126,8 +135,10 @@ private:
   QTimer *reconnectTimer_ = nullptr;
   QTimer *wakeTimer_ = nullptr;
   QTimer *killTimer_ = nullptr;
+  QTimer *endingTimer_ = nullptr;
   QElapsedTimer wakeClock_;
   QNetworkAccessManager *network_ = nullptr;
+  std::shared_ptr<std::atomic_bool> pairCancel_;
 
   StreamOptions activeOptions_;
   StreamOptions lastOptions_;
@@ -136,11 +147,17 @@ private:
   bool onScreen_ = false;
   bool pendingStop_ = false;
   bool switching_ = false;
+  bool ownWindow_ = false;
+  bool cleanupSeen_ = false;
+  QString cleanupError_;
   StreamOptions switchOptions_;
   int reconnectAttempts_ = 0;
   QString lastStreamError_;
   QString currentAddressForWake_;
   QString outputBuffer_;
+  QString sdlStep_;
+  QString sdlFailure_;
   qint64 startedAt_ = 0;
   StatsInfo stats_;
+  bool discoveryActive_ = false;
 };

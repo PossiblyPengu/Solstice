@@ -46,12 +46,14 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTextEdit>
 #include <QTimer>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -155,6 +157,17 @@ QString systemKeysValue(const QString &label) {
   return QStringLiteral("fullscreen");
 }
 
+QString gamepadLabel(const QString &key) {
+  if (key == QLatin1String("x360")) return QStringLiteral("Xbox 360");
+  if (key == QLatin1String("xone")) return QStringLiteral("Xbox One");
+  if (key == QLatin1String("xseries")) return QStringLiteral("Xbox Series");
+  if (key == QLatin1String("ds4")) return QStringLiteral("DualShock 4");
+  if (key == QLatin1String("ds5")) return QStringLiteral("DualSense");
+  if (key == QLatin1String("switch")) return QStringLiteral("Switch Pro");
+  if (key == QLatin1String("generic")) return QStringLiteral("Generic");
+  return QStringLiteral("Automatic");
+}
+
 bool versionNewer(const QString &candidate, const QString &current) {
   const QStringList a = candidate.trimmed().split(QLatin1Char('.'));
   const QStringList b = current.trimmed().split(QLatin1Char('.'));
@@ -231,8 +244,8 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
 
   overlay_ = new OverlayWindow();
   statsCard_ = new StatsCard();
-  connect(overlay_, &OverlayWindow::stopRequested, this, [this]() { stopStream(); });
-  connect(overlay_, &OverlayWindow::quitRequested, this, [this]() { quitGame(); });
+  connect(overlay_, &OverlayWindow::stopRequested, this, [this]() { stopStream(true); });
+  connect(overlay_, &OverlayWindow::quitRequested, this, [this]() { quitGame(true); });
   connect(overlay_, &OverlayWindow::presetRequested, this, [this](const QString &mode) { switchSessionPreset(mode); });
   connect(overlay_, &OverlayWindow::statsRequested, this, [this]() { toggleStats(); });
 
@@ -349,9 +362,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
   });
   connect(engine_, &Engine::sessionChanged, this, [this]() {
     if (engine_->streaming()) {
-      const QString app = engine_->currentApp();
-      const QString mode = engine_->currentPresetMode();
-      overlay_->setSession(app, mode);
+      refreshOverlaySession();
       if (engine_->onScreen() && isVisible() && !closing_) hide();
       if (engine_->onScreen() && !failedApp_.isEmpty() && reconnectAttempt_ > 0) {
         reconnectAttempt_ = 0;
@@ -439,11 +450,11 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
     }
     wakingHostId_.clear();
   });
-  connect(engine_, &Engine::discovered, this, [this](const QString &address, const QString &name, const QString &uid) {
+  connect(engine_, &Engine::discovered, this, [this](const QString &address, const QString &name, const QString &uid, const QString &mac) {
     for (const FoundHost &found : discovered_) {
       if (found.address == address || (!uid.isEmpty() && found.uid == uid)) return;
     }
-    discovered_.push_back({address, name, uid});
+    discovered_.push_back({address, name, uid, mac});
     if (stack_->currentIndex() == pcsIndex_) rebuildPcs();
     if (stack_->currentIndex() == libraryIndex_) rebuildLibrary();
   });
@@ -475,6 +486,10 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
     }
     rebuildAll();
     if (stack_->currentIndex() == settingsIndex_) rebuildSettingsPane();
+  });
+  connect(engine_, &Engine::errorReported, this, [this](const QString &source, const QString &message) {
+    logError(source, message);
+    notify(message, true);
   });
 
   connect(host_, &HostManager::gamesScanned, this, [this]() { showScannedGames(); });
@@ -511,6 +526,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
   hostTimer_->setInterval(4000);
   connect(hostTimer_, &QTimer::timeout, this, [this]() {
     if (!host_->supported() || stack_->currentIndex() != hostIndex_) return;
+    host_->autoApproveTrusted();
     QWidget *focus = QApplication::focusWidget();
     if (focus && (qobject_cast<QLineEdit *>(focus) || qobject_cast<QComboBox *>(focus)
                   || qobject_cast<QAbstractButton *>(focus))) return;
@@ -579,6 +595,16 @@ QWidget *MainWindow::buildTopBar() {
   chipLayout->addWidget(chipName_);
   connect(pcChip_, &QPushButton::clicked, this, &MainWindow::showPcMenu);
   layout->addWidget(pcChip_);
+  if (!host_->supported()) {
+    auto *quit = Theme::button(QStringLiteral("Quit"), QStringLiteral("plain"), bar);
+    connect(quit, &QPushButton::clicked, this, [this]() {
+      closing_ = true;
+      if (overlay_) overlay_->hide();
+      if (statsCard_) statsCard_->hide();
+      qApp->quit();
+    });
+    layout->addWidget(quit);
+  }
   return bar;
 }
 
@@ -676,6 +702,12 @@ QWidget *MainWindow::buildSettingsPage() {
     entry->setCheckable(false);
     connect(entry, &QPushButton::clicked, this, [this, id = pane.first]() { showSettings(id); });
     paneButtons_.insert(pane.first, entry);
+    navLayout->addWidget(entry);
+  }
+  if (host_->supported()) {
+    auto *entry = Theme::button(QStringLiteral("This PC"), QStringLiteral("pane"), nav);
+    connect(entry, &QPushButton::clicked, this, [this]() { showSettings(QStringLiteral("role")); });
+    paneButtons_.insert(QStringLiteral("role"), entry);
     navLayout->addWidget(entry);
   }
   navLayout->addStretch();
@@ -788,15 +820,6 @@ void MainWindow::refreshSettings() {
     QSignalBlocker blocker(confirmQuit_);
     confirmQuit_->setChecked(config_->confirmQuit);
   }
-  if (controlsSwap_ && controlsAbsolute_ && controlsKeys_) {
-    const InputChoice input = config_->hostInput(config_->hostId);
-    QSignalBlocker a(controlsSwap_);
-    QSignalBlocker b(controlsAbsolute_);
-    QSignalBlocker c(controlsKeys_);
-    controlsSwap_->setChecked(input.swapButtons);
-    controlsAbsolute_->setChecked(input.absoluteMouse);
-    controlsKeys_->setCurrentText(systemKeysLabel(input.captureSystemKeys));
-  }
   refreshDiagnostics();
 }
 
@@ -832,6 +855,36 @@ void MainWindow::refreshDiagnostics() {
     }
     diagnosticsText_->setPlainText(lines.join(QLatin1Char('\n')));
   }
+}
+
+void MainWindow::refreshOverlaySession() {
+  if (!overlay_) return;
+  const QString app = engine_->currentApp();
+  if (app.isEmpty()) {
+    overlay_->clearSession();
+    return;
+  }
+  QString hostName;
+  if (const Host *host = config_->selectedHost()) hostName = host->name;
+  const QString mode = engine_->currentPresetMode();
+  QString detail;
+  if (mode == QLatin1String("auto")) {
+    detail = QStringLiteral("Streaming with the engine's own settings.");
+  } else {
+    const Preset preset = config_->preset(mode);
+    QString resolution = preset.resolution;
+    resolution.replace(QLatin1Char('x'), QStringLiteral(" \u00d7 "));
+    detail = QStringLiteral("%1 · %2 FPS · %3 Mbps · %4")
+      .arg(resolution).arg(preset.fps).arg(qMax(1, qRound(preset.bitrate / 1000.0))).arg(preset.videoCodec);
+    if (isDocked()) detail += QStringLiteral(" · the Deck is docked");
+  }
+  overlay_->setSession(app, hostName, mode, detail);
+  overlay_->setConfirmQuit(config_->confirmQuit);
+  QString hint = QStringLiteral("Show or hide this: %1").arg(hotkeys_ ? hotkeys_->shortcut(QStringLiteral("overlay")) : QString());
+  if (hotkeys_ && !hotkeys_->bound(QStringLiteral("overlay"))) {
+    hint += QStringLiteral(" (not accepted by this system, use the Solstice window)");
+  }
+  overlay_->setShortcutHint(hint);
 }
 
 void MainWindow::refreshPadBar() {
@@ -946,7 +999,7 @@ void MainWindow::rebuildLibrary() {
       const QString savedId = saved ? saved->id : QString();
       connect(add, &QPushButton::clicked, this, [this, entry, savedId]() {
         QString error;
-        if (!config_->upsertHost(savedId, entry.name, entry.address, QString(), entry.uid, &error)) {
+        if (!config_->upsertHost(savedId, entry.name, entry.address, entry.mac, entry.uid, &error)) {
           notify(error, true);
           return;
         }
@@ -1575,7 +1628,7 @@ void MainWindow::rebuildPcs() {
     const QString savedId = saved ? saved->id : QString();
     connect(add, &QPushButton::clicked, this, [this, entry, savedId]() {
       QString error;
-      if (!config_->upsertHost(savedId, entry.name, entry.address, QString(), entry.uid, &error)) {
+      if (!config_->upsertHost(savedId, entry.name, entry.address, entry.mac, entry.uid, &error)) {
         notify(error, true);
         return;
       }
@@ -1794,15 +1847,6 @@ void MainWindow::wakeHost(const QString &hostId) {
   engine_->wake(host->address, host->mac);
 }
 
-void MainWindow::saveControls() {
-  Host *host = config_->selectedHost();
-  if (!host || !controlsSwap_ || !controlsAbsolute_ || !controlsKeys_) return;
-  host->input.swapButtons = controlsSwap_->isChecked();
-  host->input.absoluteMouse = controlsAbsolute_->isChecked();
-  host->input.captureSystemKeys = systemKeysValue(controlsKeys_->currentText());
-  config_->save();
-}
-
 // ---- a game's choices, in sheets ---------------------------------------------------------------
 
 void MainWindow::showGameQualitySheet(const QString &name) {
@@ -1973,20 +2017,147 @@ void MainWindow::askConfirm(const QString &title, const QString &text, const QSt
   sheet->open();
 }
 
+// A list of choices in a sheet, the current one marked, and a field where a
+// value of one's own makes sense.
+void MainWindow::chooseValue(const QString &title, const QList<QPair<QString, QString>> &options, const QString &current,
+                             std::function<void(const QString &)> picked, const QString &customHint,
+                             std::function<QString(const QString &)> parseCustom) {
+  auto *sheet = new Theme::Sheet(this);
+  sheet->setAttribute(Qt::WA_DeleteOnClose);
+  sheet->setSheetTitle(title);
+  QList<QPair<QString, QString>> all;
+  bool listed = false;
+  for (const auto &option : options) {
+    if (option.first == current) listed = true;
+  }
+  if (!listed && !current.isEmpty()) all.append({current, current});
+  all.append(options);
+  for (const auto &option : all) {
+    const bool chosen = option.first == current;
+    auto *button = new QPushButton(sheet);
+    button->setObjectName(QStringLiteral("choice"));
+    button->setProperty("on", chosen);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFocusPolicy(Qt::StrongFocus);
+    button->setMinimumHeight(44);
+    auto *row = new QHBoxLayout(button);
+    row->setContentsMargins(16, 8, 16, 8);
+    auto *text = Theme::label(option.second, chosen ? QStringLiteral("rowTitle") : QString(), button);
+    text->setWordWrap(true);
+    text->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    row->addWidget(text, 1);
+    if (chosen) {
+      auto *mark = new QLabel(button);
+      mark->setPixmap(Theme::icon(QStringLiteral("check"), Theme::Sun, 18).pixmap(18, 18));
+      mark->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+      row->addWidget(mark);
+    }
+    connect(button, &QPushButton::clicked, this, [sheet, option, picked]() {
+      sheet->accept();
+      if (picked) picked(option.first);
+    });
+    sheet->content()->addWidget(button);
+  }
+  if (!customHint.isEmpty() && parseCustom) {
+    auto *own = new QWidget(sheet);
+    own->setObjectName(QStringLiteral("transparent"));
+    auto *line = new QHBoxLayout(own);
+    line->setContentsMargins(0, 8, 0, 0);
+    line->setSpacing(8);
+    auto *edit = new QLineEdit(own);
+    edit->setObjectName(QStringLiteral("rowTitle"));
+    edit->setPlaceholderText(customHint);
+    edit->setAccessibleName(customHint);
+    auto *use = Theme::button(QStringLiteral("Use it"), QString(), own);
+    connect(use, &QPushButton::clicked, this, [this, sheet, edit, parseCustom, picked]() {
+      const QString value = parseCustom(edit->text());
+      if (value.isEmpty()) {
+        notify(QStringLiteral("That value cannot be used here."), true);
+        return;
+      }
+      sheet->accept();
+      if (picked) picked(value);
+    });
+    line->addWidget(edit, 1);
+    line->addWidget(use);
+    sheet->content()->addWidget(own);
+  }
+  auto *close = Theme::button(QStringLiteral("Close"), QString(), sheet);
+  connect(close, &QPushButton::clicked, sheet, &QDialog::reject);
+  sheet->actions()->addWidget(close);
+  sheet->open();
+}
+
+void MainWindow::openQualityPicker(const QString &mode, const QString &field) {
+  const Preset preset = config_->preset(mode);
+  const QString which = presetLabel(mode);
+  auto apply = [this, mode, field](const QString &value) {
+    Preset changed = config_->preset(mode);
+    if (field == QLatin1String("resolution")) changed.resolution = value;
+    else if (field == QLatin1String("fps")) changed.fps = value.toInt();
+    else if (field == QLatin1String("bitrate")) changed.bitrate = value.toInt();
+    else if (field == QLatin1String("videoCodec")) changed.videoCodec = value;
+    config_->presets[mode] = changed;
+    config_->save();
+    rebuildSettingsPane();
+    rebuildLibrary();
+  };
+  if (field == QLatin1String("resolution")) {
+    chooseValue(which + QStringLiteral(" resolution"),
+                {{QStringLiteral("1280x800"), QStringLiteral("1280 \u00d7 800 — The Deck's own screen")},
+                 {QStringLiteral("1920x1080"), QStringLiteral("1920 \u00d7 1080")},
+                 {QStringLiteral("1920x1200"), QStringLiteral("1920 \u00d7 1200")},
+                 {QStringLiteral("2560x1440"), QStringLiteral("2560 \u00d7 1440")},
+                 {QStringLiteral("3840x2160"), QStringLiteral("3840 \u00d7 2160 — 4K")}},
+                preset.resolution, apply, QStringLiteral("1600x900"),
+                [](const QString &text) {
+                  const auto match = QRegularExpression(QStringLiteral("^\\s*(\\d{3,5})\\s*[x\u00d7]\\s*(\\d{3,5})\\s*$"),
+                                                        QRegularExpression::CaseInsensitiveOption).match(text);
+                  return match.hasMatch() ? match.captured(1) + QStringLiteral("x") + match.captured(2) : QString();
+                });
+    return;
+  }
+  if (field == QLatin1String("fps")) {
+    QList<QPair<QString, QString>> options;
+    for (int rate : {30, 40, 60, 90, 120}) options.append({QString::number(rate), QStringLiteral("%1 FPS").arg(rate)});
+    chooseValue(which + QStringLiteral(" frame rate"), options, QString::number(preset.fps), apply, QStringLiteral("75"),
+                [](const QString &text) {
+                  bool ok = false;
+                  const int value = text.trimmed().toInt(&ok);
+                  return ok && value > 0 && value <= 480 ? QString::number(value) : QString();
+                });
+    return;
+  }
+  if (field == QLatin1String("bitrate")) {
+    QList<QPair<QString, QString>> options;
+    for (int mbps : {10, 15, 20, 30, 50, 80, 120, 150}) {
+      options.append({QString::number(mbps * 1000), QStringLiteral("%1 Mbps").arg(mbps)});
+    }
+    chooseValue(which + QStringLiteral(" bitrate"), options, QString::number(preset.bitrate), apply,
+                QStringLiteral("Mbps, for example 25"), [](const QString &text) {
+                  bool ok = false;
+                  const double mbps = text.trimmed().toDouble(&ok);
+                  const int value = ok ? qRound(mbps * 1000) : 0;
+                  return value > 0 ? QString::number(value) : QString();
+                });
+    return;
+  }
+  if (field == QLatin1String("videoCodec")) {
+    chooseValue(which + QStringLiteral(" video codec"),
+                {{QStringLiteral("auto"), QStringLiteral("Automatic")},
+                 {QStringLiteral("H.264"), QStringLiteral("H.264")},
+                 {QStringLiteral("HEVC"), QStringLiteral("HEVC")},
+                 {QStringLiteral("AV1"), QStringLiteral("AV1")}},
+                preset.videoCodec, apply);
+  }
+}
+
 // ---- the settings panes ------------------------------------------------------------------------
 
 void MainWindow::rebuildSettingsPane() {
   if (!settingsBodyLayout_) return;
   settingsBodyLayout_->setAlignment(Qt::AlignTop);
   clearLayout(settingsBodyLayout_);
-  presetResolution_.clear();
-  presetFps_.clear();
-  presetBitrate_.clear();
-  presetCodec_.clear();
-  presetHdr_.clear();
-  controlsSwap_ = nullptr;
-  controlsKeys_ = nullptr;
-  controlsAbsolute_ = nullptr;
   statsOnStart_ = nullptr;
   confirmQuit_ = nullptr;
   diagnosticsText_ = nullptr;
@@ -2031,65 +2202,9 @@ void MainWindow::rebuildSettingsPane() {
     quiet->setWordWrap(true);
     settingsBodyLayout_->addWidget(quiet);
 
-    auto savePreset = [this](const QString &mode) {
-      Preset preset = config_->preset(mode);
-      if (QComboBox *resolution = presetResolution_.value(mode)) {
-        QString value = resolution->isEditable() ? resolution->currentText().trimmed().toLower()
-                                                  : resolution->currentData().toString();
-        value.remove(QLatin1Char(' '));
-        value.replace(QStringLiteral("\u00d7"), QStringLiteral("x"));
-        if (!QRegularExpression(QStringLiteral("^\\d+x\\d+$")).match(value).hasMatch()) {
-          notify(QStringLiteral("The resolution must look like 1920x1080."), true);
-          rebuildSettingsPane();
-          return;
-        }
-        preset.resolution = value;
-      }
-      if (QComboBox *fps = presetFps_.value(mode)) {
-        bool ok = false;
-        int value = 0;
-        if (fps->isEditable()) {
-          QString text = fps->currentText().trimmed();
-          text.remove(QStringLiteral(" FPS"));
-          value = text.toInt(&ok);
-        } else {
-          value = fps->currentData().toInt(&ok);
-        }
-        if (!ok || value < 1 || value > 240) {
-          notify(QStringLiteral("The frame rate must be between 1 and 240."), true);
-          rebuildSettingsPane();
-          return;
-        }
-        preset.fps = value;
-      }
-      if (QComboBox *bitrate = presetBitrate_.value(mode)) {
-        bool ok = false;
-        int value = 0;
-        if (bitrate->isEditable()) {
-          QString text = bitrate->currentText().trimmed();
-          text.remove(QStringLiteral(" kbps"));
-          value = qRound(text.toDouble(&ok));
-        } else {
-          value = bitrate->currentData().toInt(&ok);
-        }
-        if (!ok || value < 100 || value > 500000) {
-          notify(QStringLiteral("The bitrate is in kbps, between 100 and 500000 — 15000 is 15 Mbps."), true);
-          rebuildSettingsPane();
-          return;
-        }
-        preset.bitrate = value;
-      }
-      if (QComboBox *codec = presetCodec_.value(mode)) preset.videoCodec = codec->currentData().toString();
-      if (Theme::Switch *hdr = presetHdr_.value(mode)) preset.hdr = hdr->isChecked();
-      config_->presets[mode] = preset;
-      config_->save();
-      rebuildLibrary();
-    };
-
     auto *grid = new QHBoxLayout();
     grid->setSpacing(28);
     for (const QString &mode : {QStringLiteral("handheld"), QStringLiteral("docked"), QStringLiteral("custom")}) {
-      const bool custom = mode == QLatin1String("custom");
       const Preset preset = config_->preset(mode);
       auto *section = new QVBoxLayout();
       section->setSpacing(0);
@@ -2099,89 +2214,26 @@ void MainWindow::rebuildSettingsPane() {
       auto *rows = new QVBoxLayout(container);
       rows->setContentsMargins(0, 0, 0, 0);
       rows->setSpacing(0);
-
-      auto *resolution = new QComboBox(container);
-      const QStringList resolutions = {QStringLiteral("1280x800"), QStringLiteral("1920x1080"), QStringLiteral("1920x1200"),
-                                       QStringLiteral("2560x1440"), QStringLiteral("3840x2160")};
-      if (custom) {
-        resolution->setEditable(true);
-        resolution->addItems(resolutions);
-        resolution->setCurrentText(preset.resolution);
-      } else {
-        for (const QString &entry : resolutions) resolution->addItem(displayResolution(entry), entry);
-        int index = resolution->findData(preset.resolution);
-        if (index < 0) {
-          resolution->addItem(displayResolution(preset.resolution), preset.resolution);
-          index = resolution->count() - 1;
-        }
-        resolution->setCurrentIndex(index);
-      }
-      presetResolution_.insert(mode, resolution);
-      rows->addWidget(Theme::row(QStringLiteral("Resolution"), custom ? QStringLiteral("Like 1920x1080") : QString(), resolution, container));
-
-      auto *fps = new QComboBox(container);
-      const QList<int> rates = {30, 40, 60, 90, 120};
-      if (custom) {
-        fps->setEditable(true);
-        for (int rate : rates) fps->addItem(QString::number(rate));
-        fps->setCurrentText(QString::number(preset.fps));
-      } else {
-        for (int rate : rates) fps->addItem(QStringLiteral("%1 FPS").arg(rate), rate);
-        int index = fps->findData(preset.fps);
-        if (index < 0) {
-          fps->addItem(QStringLiteral("%1 FPS").arg(preset.fps), preset.fps);
-          index = fps->count() - 1;
-        }
-        fps->setCurrentIndex(index);
-      }
-      presetFps_.insert(mode, fps);
-      rows->addWidget(Theme::row(QStringLiteral("Frame rate"), QString(), fps, container));
-
-      auto *bitrate = new QComboBox(container);
-      const QList<int> bitratesMbps = {10, 15, 20, 30, 50, 80, 120, 150};
-      if (custom) {
-        bitrate->setEditable(true);
-        for (int mbps : bitratesMbps) bitrate->addItem(QString::number(mbps * 1000));
-        bitrate->setCurrentText(QString::number(preset.bitrate));
-      } else {
-        for (int mbps : bitratesMbps) bitrate->addItem(QStringLiteral("%1 Mbps").arg(mbps), mbps * 1000);
-        int index = bitrate->findData(preset.bitrate);
-        if (index < 0) {
-          bitrate->addItem(QStringLiteral("%1 Mbps").arg(qMax(1, preset.bitrate / 1000)), preset.bitrate);
-          index = bitrate->count() - 1;
-        }
-        bitrate->setCurrentIndex(index);
-      }
-      presetBitrate_.insert(mode, bitrate);
-      rows->addWidget(Theme::row(QStringLiteral("Bitrate"), custom ? QStringLiteral("In kbps — 15000 is 15 Mbps") : QString(), bitrate, container));
-
-      auto *codec = new QComboBox(container);
-      codec->addItem(QStringLiteral("Automatic"), QStringLiteral("auto"));
-      codec->addItem(QStringLiteral("H.264"), QStringLiteral("H.264"));
-      codec->addItem(QStringLiteral("HEVC"), QStringLiteral("HEVC"));
-      codec->addItem(QStringLiteral("AV1"), QStringLiteral("AV1"));
-      const int codecIndex = codec->findData(preset.videoCodec);
-      codec->setCurrentIndex(codecIndex >= 0 ? codecIndex : 0);
-      presetCodec_.insert(mode, codec);
-      rows->addWidget(Theme::row(QStringLiteral("Video codec"), QString(), codec, container));
-
+      auto addPick = [&](const QString &title, const QString &value, const QString &field) {
+        auto *pick = Theme::button(value + QStringLiteral("  \u203a"), QStringLiteral("pick"), container);
+        connect(pick, &QPushButton::clicked, this, [this, mode, field]() { openQualityPicker(mode, field); });
+        rows->addWidget(Theme::row(title, QString(), pick, container));
+      };
+      addPick(QStringLiteral("Resolution"), displayResolution(preset.resolution), QStringLiteral("resolution"));
+      addPick(QStringLiteral("Frame rate"), QStringLiteral("%1 FPS").arg(preset.fps), QStringLiteral("fps"));
+      addPick(QStringLiteral("Bitrate"), QStringLiteral("%1 Mbps").arg(qMax(1, qRound(preset.bitrate / 1000.0))), QStringLiteral("bitrate"));
+      addPick(QStringLiteral("Video codec"), preset.videoCodec == QLatin1String("auto") ? QStringLiteral("Automatic") : preset.videoCodec,
+              QStringLiteral("videoCodec"));
       auto *hdr = new Theme::Switch(container);
       hdr->setChecked(preset.hdr);
-      presetHdr_.insert(mode, hdr);
+      connect(hdr, &Theme::Switch::toggled, this, [this, mode](bool on) {
+        Preset changed = config_->preset(mode);
+        changed.hdr = on;
+        config_->presets[mode] = changed;
+        config_->save();
+        rebuildLibrary();
+      });
       rows->addWidget(Theme::row(QStringLiteral("HDR"), QString(), hdr, container));
-
-      connect(resolution, QOverload<int>::of(&QComboBox::activated), this, [savePreset, mode](int) { savePreset(mode); });
-      connect(fps, QOverload<int>::of(&QComboBox::activated), this, [savePreset, mode](int) { savePreset(mode); });
-      connect(bitrate, QOverload<int>::of(&QComboBox::activated), this, [savePreset, mode](int) { savePreset(mode); });
-      connect(codec, QOverload<int>::of(&QComboBox::activated), this, [savePreset, mode](int) { savePreset(mode); });
-      connect(hdr, &Theme::Switch::toggled, this, [savePreset, mode](bool) { savePreset(mode); });
-      if (custom) {
-        for (QComboBox *editable : {resolution, fps, bitrate}) {
-          if (editable->lineEdit()) {
-            connect(editable->lineEdit(), &QLineEdit::editingFinished, this, [savePreset, mode]() { savePreset(mode); });
-          }
-        }
-      }
       section->addWidget(container);
       grid->addLayout(section, 1);
     }
@@ -2203,22 +2255,43 @@ void MainWindow::rebuildSettingsPane() {
     lead->setWordWrap(true);
     settingsBodyLayout_->addWidget(lead);
     const InputChoice input = config_->hostInput(host->id);
-    controlsSwap_ = new Theme::Switch(body);
-    controlsSwap_->setChecked(input.swapButtons);
-    connect(controlsSwap_, &Theme::Switch::toggled, this, [this](bool) { saveControls(); });
+    const QString hostId = host->id;
+    auto *swap = new Theme::Switch(body);
+    swap->setChecked(input.swapButtons);
+    connect(swap, &Theme::Switch::toggled, this, [this, hostId](bool on) {
+      Host *target = config_->hostById(hostId);
+      if (!target) return;
+      target->input.swapButtons = on;
+      config_->save();
+    });
     settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Swap A and B, X and Y"),
-                                               QStringLiteral("For games that show the buttons the other way round."), controlsSwap_, body));
-    controlsKeys_ = new QComboBox(body);
-    controlsKeys_->addItems({QStringLiteral("In fullscreen"), QStringLiteral("Always"), QStringLiteral("Never")});
-    controlsKeys_->setCurrentText(systemKeysLabel(input.captureSystemKeys));
-    connect(controlsKeys_, QOverload<int>::of(&QComboBox::activated), this, [this](int) { saveControls(); });
+                                               QStringLiteral("For games that show the buttons the other way round."), swap, body));
+    auto *keys = Theme::button(systemKeysLabel(input.captureSystemKeys) + QStringLiteral("  \u203a"), QStringLiteral("pick"), body);
+    connect(keys, &QPushButton::clicked, this, [this, hostId, current = input.captureSystemKeys]() {
+      chooseValue(QStringLiteral("Send system keys"),
+                  {{QStringLiteral("fullscreen"), QStringLiteral("In fullscreen")},
+                   {QStringLiteral("always"), QStringLiteral("Always")},
+                   {QStringLiteral("never"), QStringLiteral("Never")}},
+                  current, [this, hostId](const QString &value) {
+                    Host *target = config_->hostById(hostId);
+                    if (!target) return;
+                    target->input.captureSystemKeys = value;
+                    config_->save();
+                    rebuildSettingsPane();
+                  });
+    });
     settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Send system keys"),
-                                               QStringLiteral("Alt + Tab and the like go to the PC."), controlsKeys_, body));
-    controlsAbsolute_ = new Theme::Switch(body);
-    controlsAbsolute_->setChecked(input.absoluteMouse);
-    connect(controlsAbsolute_, &Theme::Switch::toggled, this, [this](bool) { saveControls(); });
+                                               QStringLiteral("Alt + Tab and the like go to the PC."), keys, body));
+    auto *absolute = new Theme::Switch(body);
+    absolute->setChecked(input.absoluteMouse);
+    connect(absolute, &Theme::Switch::toggled, this, [this, hostId](bool on) {
+      Host *target = config_->hostById(hostId);
+      if (!target) return;
+      target->input.absoluteMouse = on;
+      config_->save();
+    });
     settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Absolute mouse"),
-                                               QStringLiteral("Better for desktops, worse for shooters."), controlsAbsolute_, body));
+                                               QStringLiteral("Better for desktops, worse for shooters."), absolute, body));
     auto *test = Theme::button(QStringLiteral("Test connection"), QString(), body);
     connect(test, &QPushButton::clicked, this, [this, address = host->address]() { testConnection(address); });
     settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Test connection"),
@@ -2236,6 +2309,8 @@ void MainWindow::rebuildSettingsPane() {
       QStringLiteral("The game stays open on the PC, to resume or quit from here."), Theme::kbd(QStringLiteral("Start + Select + L1 + R1"), body), body));
     settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Detailed stats"),
       QStringLiteral("Frame rate, delays and lost frames, drawn by the engine."), Theme::kbd(QStringLiteral("Select + L1 + R1 + X"), body), body));
+    settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Use the stick as a mouse"),
+      QStringLiteral("Hold the button for a second, and again to go back."), Theme::kbd(QStringLiteral("Start"), body), body));
     statsOnStart_ = new Theme::Switch(body);
     statsOnStart_->setChecked(config_->statsOnStart);
     connect(statsOnStart_, &Theme::Switch::toggled, this, [this](bool on) { config_->statsOnStart = on; config_->save(); });
@@ -2247,10 +2322,22 @@ void MainWindow::rebuildSettingsPane() {
     settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Confirm before quitting"),
       QStringLiteral("Ask before ending a stream or quitting the game on the PC, since the game may not have saved."), confirmQuit_, body));
     settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("With a keyboard"), QStringLiteral("subhead"), body));
-    settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Stream menu"),
-      QStringLiteral("End the stream, quit the game or change the quality."), Theme::kbd(QStringLiteral("Ctrl+Shift+S"), body), body));
-    settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Stats card"),
-      QStringLiteral("Bitrate and delay, measured on this Deck."), Theme::kbd(QStringLiteral("Ctrl+Shift+P"), body), body));
+    auto addHotkeyRow = [&](const QString &title, const QString &hint, const QString &name) {
+      auto *control = new QWidget(body);
+      control->setObjectName(QStringLiteral("transparent"));
+      auto *line = new QHBoxLayout(control);
+      line->setContentsMargins(0, 0, 0, 0);
+      line->setSpacing(8);
+      line->addWidget(Theme::kbd(hotkeys_->shortcut(name), control));
+      if (!hotkeys_->bound(name)) {
+        line->addWidget(Theme::label(QStringLiteral("Not accepted by this system"), QStringLiteral("muted"), control));
+      }
+      settingsBodyLayout_->addWidget(Theme::row(title, hint, control, body));
+    };
+    addHotkeyRow(QStringLiteral("Stream menu"),
+                 QStringLiteral("End the stream, quit the game or change the quality."), QStringLiteral("overlay"));
+    addHotkeyRow(QStringLiteral("Stats card"),
+                 QStringLiteral("Bitrate and delay, measured on this Deck."), QStringLiteral("stats"));
     settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("Streaming engine"), QStringLiteral("subhead"), body));
     if (engine_->available()) {
       settingsBodyLayout_->addWidget(Theme::row(engine_->label(), QStringLiteral("Solstice runs it for you."), nullptr, body));
@@ -2401,6 +2488,39 @@ void MainWindow::rebuildSettingsPane() {
     settingsBodyLayout_->addWidget(card);
     return;
   }
+
+  if (settingsPane_ == QLatin1String("role")) {
+    settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("This PC"), QStringLiteral("section"), body));
+    if (!host_->supported()) {
+      auto *hint = Theme::label(QStringLiteral("Hosting needs Windows. This machine can only receive streams. Install Solstice on the Windows PC that runs your games."),
+                                QStringLiteral("muted"), body);
+      hint->setWordWrap(true);
+      settingsBodyLayout_->addWidget(hint);
+      return;
+    }
+    if (config_->role == QLatin1String("host")) {
+      auto *switchRole = Theme::button(QStringLiteral("Switch"), QString(), body);
+      connect(switchRole, &QPushButton::clicked, this, [this]() {
+        config_->role = QStringLiteral("client");
+        config_->save();
+        rebuildAll();
+        showLibrary();
+      });
+      settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Stream to this PC instead"),
+        QStringLiteral("Solstice shows the library a Deck shows."), switchRole, body));
+    } else {
+      auto *hostRole = Theme::button(QStringLiteral("Host from this PC"), QString(), body);
+      connect(hostRole, &QPushButton::clicked, this, [this]() {
+        config_->role = QStringLiteral("host");
+        config_->save();
+        rebuildAll();
+        showHost();
+      });
+      settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Let a Deck stream from this PC"),
+        QStringLiteral("Solstice becomes the host: this library makes way for the host's screens."), hostRole, body));
+    }
+    return;
+  }
 }
 
 // ---- showing pages -----------------------------------------------------------------------------
@@ -2458,18 +2578,160 @@ void MainWindow::showHost() {
   refreshPadBar();
 }
 
-// ---- the host's overview -----------------------------------------------------------------------
+// ---- the host's screens ------------------------------------------------------------------------
 
 void MainWindow::rebuildHost() {
   if (!hostLayout_ || !hostPage_) return;
   if (!host_->supported()) return;
   clearLayout(hostLayout_);
-  const bool installed = host_->installed();
+  if (!host_->installed()) {
+    rebuildHostSetup();
+    return;
+  }
+  if (hostScreen_ != QLatin1String("overview") && hostScreen_ != QLatin1String("games")
+      && hostScreen_ != QLatin1String("devices") && hostScreen_ != QLatin1String("settings")) {
+    hostScreen_ = QStringLiteral("overview");
+  }
+  auto *nav = new QHBoxLayout();
+  nav->setSpacing(6);
+  const QList<QPair<QString, QString>> screens = {
+    {QStringLiteral("overview"), QStringLiteral("Overview")},
+    {QStringLiteral("games"), QStringLiteral("Games")},
+    {QStringLiteral("devices"), QStringLiteral("Devices")},
+    {QStringLiteral("settings"), QStringLiteral("Settings")},
+  };
+  for (const auto &entry : screens) {
+    auto *tab = Theme::button(entry.second, QStringLiteral("tab"), hostContent_);
+    tab->setProperty("on", hostScreen_ == entry.first);
+    connect(tab, &QPushButton::clicked, this, [this, id = entry.first]() { showHostScreen(id); });
+    nav->addWidget(tab);
+  }
+  nav->addStretch();
+  auto *refresh = Theme::button(QStringLiteral("Refresh"), QStringLiteral("small"), hostContent_);
+  connect(refresh, &QPushButton::clicked, this, [this]() { rebuildHost(); });
+  nav->addWidget(refresh);
+  hostLayout_->addLayout(nav);
+  if (hostScreen_ == QLatin1String("games")) rebuildHostGames();
+  else if (hostScreen_ == QLatin1String("devices")) rebuildHostDevices();
+  else if (hostScreen_ == QLatin1String("settings")) rebuildHostSettings();
+  else rebuildHostOverview();
+}
+
+void MainWindow::showHostScreen(const QString &screen) {
+  hostScreen_ = screen;
+  rebuildHost();
+}
+
+void MainWindow::rebuildHostSetup() {
+  auto *welcome = new QWidget(hostContent_);
+  welcome->setObjectName(QStringLiteral("transparent"));
+  auto *row = new QHBoxLayout(welcome);
+  row->setContentsMargins(0, 0, 0, 0);
+  row->setSpacing(44);
+  auto *sky = new Theme::Sky(welcome);
+  sky->setRadius(20);
+  sky->setState(host_->operationBusy() ? QStringLiteral("rising") : QStringLiteral("down"));
+  sky->setMinimumWidth(320);
+  auto *text = new QVBoxLayout();
+  text->setSpacing(14);
+  const bool upgrade = host_->upgradeAvailable();
+  text->addStretch();
+  auto *heading = Theme::label(upgrade ? QStringLiteral("Hosting now runs as administrator") : QStringLiteral("Stream from this PC"),
+                               QStringLiteral("welcome"), welcome);
+  heading->setWordWrap(true);
+  auto *lead = Theme::label(upgrade
+    ? QStringLiteral("That keeps a stream smooth when a game takes all of the graphics card. Your games and paired Decks stay. Windows asks once for permission, in the name of Windows PowerShell.")
+    : QStringLiteral("Solstice sets up everything a Deck needs: the host engine that comes with it, which runs as administrator, and the ports in Windows Firewall. Windows asks once for permission, in the name of Windows PowerShell."),
+    QStringLiteral("muted"), welcome);
+  lead->setWordWrap(true);
+  lead->setStyleSheet(QStringLiteral("font-size: 17px;"));
+  text->addWidget(heading);
+  text->addWidget(lead);
+  auto *actions = new QHBoxLayout();
+  const bool busy = host_->operationBusy();
+  auto *setup = Theme::button(busy ? QStringLiteral("Setting up…") : (upgrade ? QStringLiteral("Continue") : QStringLiteral("Set up this PC")),
+                              QStringLiteral("primary bigPrimary"), welcome);
+  setup->setEnabled(!busy);
+  connect(setup, &QPushButton::clicked, this, [this]() { host_->install(); });
+  actions->addWidget(setup);
+  actions->addStretch();
+  text->addLayout(actions);
+  text->addStretch();
+  row->addWidget(sky, 5);
+  row->addLayout(text, 6);
+  hostLayout_->addWidget(welcome, 1);
+}
+
+void MainWindow::addPairingRequests(QVBoxLayout *into) {
+  QString pendingMessage;
+  const QList<HostPending> pending = host_->pendingPairings(&pendingMessage);
+  if (!pendingMessage.isEmpty() && !pendingMessage.contains(QStringLiteral("Start hosting"))) {
+    into->addWidget(Theme::label(pendingMessage, QStringLiteral("muted"), hostContent_));
+  }
+  if (pending.isEmpty()) {
+    into->addWidget(Theme::label(QStringLiteral("No Deck is asking to pair right now."), QStringLiteral("muted"), hostContent_));
+    return;
+  }
+  for (const HostPending &request : pending) {
+    auto *card = new QFrame(hostContent_);
+    card->setObjectName(QStringLiteral("request"));
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(22, 16, 22, 16);
+    layout->setSpacing(8);
+    layout->addWidget(Theme::label(request.address.isEmpty() ? request.name : QStringLiteral("%1 · %2").arg(request.name, request.address),
+                                   QStringLiteral("subhead"), card));
+    layout->addWidget(Theme::label(request.address.isEmpty() ? QStringLiteral("Type the PIN this Deck is showing.")
+      : QStringLiteral("Type the PIN it shows. It is asking from %1.").arg(request.address), QStringLiteral("muted"), card));
+    auto *pinRow = new QHBoxLayout();
+    pinRow->setSpacing(10);
+    auto *pin = new QLineEdit(card);
+    pin->setPlaceholderText(QStringLiteral("0000"));
+    pin->setMaximumWidth(140);
+    pin->setText(request.pin);
+    auto *approve = Theme::button(QStringLiteral("Approve"), QStringLiteral("primary"), card);
+    auto *deny = Theme::button(QStringLiteral("Deny"), QString(), card);
+    const bool known = !request.address.isEmpty() && host_->isTrusted(request.address);
+    auto *trust = new Theme::Switch(card);
+    connect(approve, &QPushButton::clicked, this, [this, request, pin, trust, known]() {
+      QString message;
+      if (!host_->approvePairing(request.id, pin->text().trimmed(), request.name, !known && trust->isChecked(), &message)) {
+        notify(message.isEmpty() ? QStringLiteral("The PIN did not match, or the Deck gave up waiting.") : message, true);
+      } else {
+        notify(QStringLiteral("%1 paired.").arg(request.name));
+      }
+      rebuildHost();
+    });
+    connect(deny, &QPushButton::clicked, this, [this, request]() {
+      QString message;
+      host_->cancelPairing(request.id, &message);
+      rebuildHost();
+    });
+    pinRow->addWidget(pin);
+    pinRow->addWidget(approve);
+    pinRow->addWidget(deny);
+    pinRow->addStretch();
+    layout->addLayout(pinRow);
+    if (!known) {
+      auto *trustLine = new QHBoxLayout();
+      trustLine->setSpacing(8);
+      trustLine->addWidget(trust);
+      trustLine->addWidget(Theme::label(QStringLiteral("Pair without asking next time"), QString(), card));
+      trustLine->addStretch();
+      layout->addLayout(trustLine);
+    }
+    into->addWidget(card);
+  }
+}
+
+void MainWindow::rebuildHostOverview() {
   const bool running = host_->running();
   const bool busy = host_->operationBusy();
   const bool streaming = running && host_->streaming();
   const QString installedVersion = host_->installedVersion();
   const QString bundledVersion = host_->bundledVersion();
+  const QList<HostDevice> clients = host_->pairedClients();
+  const QList<HostApp> offers = host_->offers();
+  const QList<HostDevice> trusted = host_->trustedDevices();
 
   auto *header = new QHBoxLayout();
   header->setSpacing(14);
@@ -2484,39 +2746,23 @@ void MainWindow::rebuildHost() {
   auto *titles = new QVBoxLayout();
   titles->setSpacing(1);
   titles->addWidget(Theme::label(QStringLiteral("This PC is a host"), QStringLiteral("title"), hostContent_));
-  titles->addWidget(Theme::label(installed
-      ? QStringLiteral("Solstice Host %1 · %2").arg(installedVersion,
-          host_->localAddress().isEmpty() ? QStringLiteral("no address") : host_->localAddress())
-      : (host_->upgradeAvailable() ? QStringLiteral("Old hosting files found") : QStringLiteral("Not set up yet")),
+  titles->addWidget(Theme::label(QStringLiteral("Engine %1%2").arg(installedVersion.isEmpty() ? QStringLiteral("installed") : installedVersion,
+      host_->localAddress().isEmpty() ? QString() : QStringLiteral(" · this PC is %1").arg(host_->localAddress())),
       QStringLiteral("muted"), hostContent_));
   header->addLayout(titles);
   header->addStretch();
-  if (installed) {
-    auto *startStop = Theme::button(busy ? QStringLiteral("Working…") : (running ? QStringLiteral("Stop hosting") : QStringLiteral("Start hosting")),
-      running ? QStringLiteral("danger") : QStringLiteral("primary"), hostContent_);
-    startStop->setEnabled(!busy);
-    connect(startStop, &QPushButton::clicked, this, [this, running]() {
-      if (running) host_->stop();
-      else host_->start();
-    });
-    header->addWidget(startStop);
-    auto *web = Theme::button(QStringLiteral("Web UI"), QString(), hostContent_);
-    connect(web, &QPushButton::clicked, this, [this]() { QDesktopServices::openUrl(QUrl(host_->webUiUrl())); });
-    header->addWidget(web);
-    if (host_->needsRestart() && !streaming) {
-      auto *restart = Theme::button(QStringLiteral("Restart engine"), QString(), hostContent_);
-      connect(restart, &QPushButton::clicked, this, [this]() { host_->restart(); });
-      header->addWidget(restart);
-    }
-  } else {
-    auto *setup = Theme::button(busy ? QStringLiteral("Setting up…") : QStringLiteral("Set up this PC"), QStringLiteral("primary"), hostContent_);
-    setup->setEnabled(!busy);
-    connect(setup, &QPushButton::clicked, this, [this]() { host_->install(); });
-    header->addWidget(setup);
-  }
-  auto *refresh = Theme::button(QStringLiteral("Refresh"), QString(), hostContent_);
-  connect(refresh, &QPushButton::clicked, this, [this]() { rebuildHost(); });
-  header->addWidget(refresh);
+  auto *startStop = Theme::button(busy ? QStringLiteral("Working…") : (running ? QStringLiteral("Stop hosting") : QStringLiteral("Start hosting")),
+    running ? QStringLiteral("danger") : QStringLiteral("primary"), hostContent_);
+  startStop->setEnabled(!busy);
+  connect(startStop, &QPushButton::clicked, this, [this, running]() {
+    if (running) host_->stop();
+    else host_->start();
+  });
+  header->addWidget(startStop);
+  auto *web = Theme::button(QStringLiteral("Web UI"), QString(), hostContent_);
+  web->setEnabled(!host_->webUiUser().isEmpty());
+  connect(web, &QPushButton::clicked, this, [this]() { QDesktopServices::openUrl(QUrl(host_->webUiUrl())); });
+  header->addWidget(web);
   hostLayout_->addLayout(header);
 
   QString stateText;
@@ -2525,8 +2771,7 @@ void MainWindow::rebuildHost() {
   if (busy) { stateText = QStringLiteral("Getting ready"); stateHint = QStringLiteral("The host engine is starting or stopping."); skyState = QStringLiteral("rising"); }
   else if (streaming) { stateText = QStringLiteral("Streaming now"); stateHint = QStringLiteral("A Deck is playing from this PC."); skyState = QStringLiteral("high"); }
   else if (running) { stateText = QStringLiteral("Waiting for a Deck"); stateHint = QStringLiteral("The host engine is running on this network."); skyState = QStringLiteral("up"); }
-  else if (installed) { stateText = QStringLiteral("Host stopped"); stateHint = QStringLiteral("Start hosting when a Deck is ready to connect."); skyState = QStringLiteral("down"); }
-  else { stateText = QStringLiteral("Not set up"); stateHint = QStringLiteral("Set up this PC to install the bundled Sunshine host engine."); skyState = QStringLiteral("down"); }
+  else { stateText = QStringLiteral("Host stopped"); stateHint = QStringLiteral("Start hosting so a Deck on this network can find and pair with this PC."); skyState = QStringLiteral("down"); }
 
   auto *hero = new Theme::Sky(hostContent_);
   hero->setFixedHeight(196);
@@ -2556,8 +2801,6 @@ void MainWindow::rebuildHost() {
 
   auto *facts = new QHBoxLayout();
   facts->setSpacing(12);
-  const QList<HostDevice> clients = installed ? host_->pairedClients() : QList<HostDevice>{};
-  const QList<HostApp> offers = installed ? host_->offers() : QList<HostApp>{};
   auto addFact = [this, &facts](const QString &caption, const QString &value, const QString &note) {
     auto *card = new QFrame(hostContent_);
     card->setObjectName(QStringLiteral("card"));
@@ -2569,218 +2812,320 @@ void MainWindow::rebuildHost() {
     if (!note.isEmpty()) box->addWidget(Theme::label(note, QStringLiteral("muted"), card));
     facts->addWidget(card, 1);
   };
-  addFact(QStringLiteral("Stream"), streaming ? QStringLiteral("Streaming") : (running ? QStringLiteral("Ready") : QStringLiteral("Stopped")),
-          streaming ? QStringLiteral("A Deck is playing") : (running ? QStringLiteral("Waiting for a Deck") : QStringLiteral("Start hosting to connect")));
+  addFact(QStringLiteral("Stream"), streaming ? QStringLiteral("Running") : QStringLiteral("Idle"),
+          streaming ? QStringLiteral("A Deck is connected") : QStringLiteral("Nothing streaming"));
   addFact(QStringLiteral("Devices"), QString::number(clients.size()),
-          QStringLiteral("%1 trusted").arg(host_->trustedDevices().size()));
-  addFact(QStringLiteral("Games"), QString::number(offers.size()), QStringLiteral("On offer"));
-  addFact(QStringLiteral("Web UI"), host_->webUiAddress().isEmpty() ? QStringLiteral("—") : host_->webUiAddress(),
-          QStringLiteral("Address"));
+          clients.isEmpty() ? QStringLiteral("No Deck paired yet")
+            : (trusted.isEmpty() ? QStringLiteral("%1 paired").arg(clients.size())
+                                 : QStringLiteral("%1 paired · %2 trusted").arg(clients.size()).arg(trusted.size())));
+  addFact(QStringLiteral("Games"), QString::number(offers.size()), QStringLiteral("on offer"));
+  addFact(QStringLiteral("Web UI"), QStringLiteral("Ready"), host_->webUiAddress());
   hostLayout_->addLayout(facts);
 
-  if (installed) {
-    if (host_->updateAvailable() && bundledVersion != installedVersion) {
-      auto *updateCard = new QFrame(hostContent_);
-      updateCard->setObjectName(QStringLiteral("card"));
-      auto *row = new QHBoxLayout(updateCard);
-      row->setContentsMargins(20, 12, 20, 12);
-      row->addWidget(Theme::label(QStringLiteral("Bundled host engine %1 is newer than %2.").arg(bundledVersion, installedVersion), QString(), updateCard), 1);
-      auto *update = Theme::button(QStringLiteral("Update engine"), QStringLiteral("primary"), updateCard);
-      connect(update, &QPushButton::clicked, this, [this]() { host_->install(); });
-      row->addWidget(update);
-      hostLayout_->addWidget(updateCard);
-    }
-    if (!host_->firewallOpen() || !host_->startAtLogin()) {
-      auto *warnCard = new QFrame(hostContent_);
-      warnCard->setObjectName(QStringLiteral("card"));
-      auto *row = new QHBoxLayout(warnCard);
-      row->setContentsMargins(20, 12, 20, 12);
-      row->setSpacing(10);
-      if (!host_->firewallOpen()) {
-        row->addWidget(Theme::label(QStringLiteral("The firewall rules for the Deck are not in place."), QString(), warnCard), 1);
-        auto *open = Theme::button(QStringLiteral("Open firewall"), QString(), warnCard);
-        connect(open, &QPushButton::clicked, this, [this]() { host_->openFirewall(); });
-        row->addWidget(open);
-      }
-      if (!host_->startAtLogin()) {
-        auto *autoStart = Theme::button(QStringLiteral("Start with Windows"), QString(), warnCard);
-        connect(autoStart, &QPushButton::clicked, this, [this]() { host_->setStartAtLogin(true); });
-        row->addWidget(autoStart);
-      }
-      hostLayout_->addWidget(warnCard);
-    }
-
+  QString pendingMessage;
+  const QList<HostPending> pending = host_->pendingPairings(&pendingMessage);
+  if (!pending.isEmpty()) {
     hostLayout_->addWidget(Theme::label(QStringLiteral("Pairing requests"), QStringLiteral("subhead"), hostContent_));
-    QString pendingMessage;
-    const QList<HostPending> pending = host_->pendingPairings(&pendingMessage);
-    if (!pendingMessage.isEmpty() && !pendingMessage.contains(QStringLiteral("Start hosting"))) {
-      hostLayout_->addWidget(Theme::label(pendingMessage, QStringLiteral("muted"), hostContent_));
-    }
-    if (pending.isEmpty()) {
-      hostLayout_->addWidget(Theme::label(QStringLiteral("No Deck is asking to pair right now."), QStringLiteral("muted"), hostContent_));
-    }
-    for (const HostPending &request : pending) {
-      auto *card = new QFrame(hostContent_);
-      card->setObjectName(QStringLiteral("request"));
-      auto *layout = new QVBoxLayout(card);
-      layout->setContentsMargins(22, 16, 22, 16);
-      layout->setSpacing(8);
-      layout->addWidget(Theme::label(request.address.isEmpty() ? request.name : QStringLiteral("%1 · %2").arg(request.name, request.address),
-                                     QStringLiteral("subhead"), card));
-      layout->addWidget(Theme::label(QStringLiteral("Type the PIN this Deck is showing."), QStringLiteral("muted"), card));
-      auto *pinRow = new QHBoxLayout();
-      pinRow->setSpacing(10);
-      auto *pin = new QLineEdit(card);
-      pin->setPlaceholderText(QStringLiteral("PIN"));
-      pin->setMaximumWidth(140);
-      pin->setText(request.pin);
-      auto *trustLabel = Theme::label(QStringLiteral("Trust this Deck"), QString(), card);
-      auto *trust = new Theme::Switch(card);
-      auto *approve = Theme::button(QStringLiteral("Approve"), QStringLiteral("primary"), card);
-      auto *deny = Theme::button(QStringLiteral("Deny"), QString(), card);
-      connect(approve, &QPushButton::clicked, this, [this, request, pin, trust]() {
-        QString message;
-        if (!host_->approvePairing(request.id, pin->text().trimmed(), request.name, trust->isChecked(), &message)) {
-          notify(message.isEmpty() ? QStringLiteral("The PIN did not match, or the Deck gave up waiting.") : message, true);
-        } else {
-          notify(QStringLiteral("%1 paired.").arg(request.name));
-        }
-        rebuildHost();
-      });
-      connect(deny, &QPushButton::clicked, this, [this, request]() {
-        QString message;
-        host_->cancelPairing(request.id, &message);
-        rebuildHost();
-      });
-      pinRow->addWidget(pin);
-      pinRow->addWidget(trustLabel);
-      pinRow->addWidget(trust);
-      pinRow->addStretch();
-      pinRow->addWidget(deny);
-      pinRow->addWidget(approve);
-      layout->addLayout(pinRow);
-      hostLayout_->addWidget(card);
-    }
+    addPairingRequests(hostLayout_);
+  }
 
-    hostLayout_->addWidget(Theme::label(QStringLiteral("Paired Decks"), QStringLiteral("subhead"), hostContent_));
+  int addedGames = 0;
+  for (const HostApp &app : offers) if (!app.id.isEmpty()) addedGames += 1;
+  const bool needsRestartNow = host_->needsRestart() && !busy && !streaming;
+  const bool driverMissing = host_->controllerDriver().isEmpty();
+  const bool firewallMissing = !host_->firewallOpen();
+  const bool updateOffered = host_->updateAvailable() && bundledVersion != installedVersion;
+  const bool noGames = addedGames == 0;
+  const bool noAccount = host_->webUiUser().isEmpty();
+  if (needsRestartNow || driverMissing || firewallMissing || updateOffered || noGames || noAccount || clients.isEmpty()) {
+    hostLayout_->addWidget(Theme::label(QStringLiteral("To do"), QStringLiteral("subhead"), hostContent_));
+    if (needsRestartNow) {
+      auto *restart = Theme::button(QStringLiteral("Restart"), QStringLiteral("primary"), hostContent_);
+      connect(restart, &QPushButton::clicked, this, [this]() { host_->restart(); });
+      hostLayout_->addWidget(Theme::row(QStringLiteral("Restart hosting"),
+        QStringLiteral("Settings or drivers changed since it started. This ends the running stream."), restart, hostContent_));
+    }
+    if (driverMissing) {
+      auto *driver = Theme::button(QStringLiteral("Get the driver"), QStringLiteral("primary"), hostContent_);
+      connect(driver, &QPushButton::clicked, this, []() {
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/nefarius/ViGEmBus/releases/latest")));
+      });
+      hostLayout_->addWidget(Theme::row(QStringLiteral("Controllers do not work in games yet"),
+        QStringLiteral("The Deck's buttons reach Windows games through a free driver, ViGEmBus. Run its setup, then come back here."), driver, hostContent_));
+    }
+    if (firewallMissing) {
+      auto *allow = Theme::button(QStringLiteral("Allow"), QStringLiteral("primary"), hostContent_);
+      allow->setEnabled(!busy);
+      connect(allow, &QPushButton::clicked, this, [this]() { host_->openFirewall(); });
+      hostLayout_->addWidget(Theme::row(QStringLiteral("Windows Firewall blocks the Deck"),
+        QStringLiteral("Windows asks once for permission to open the ports."), allow, hostContent_));
+    }
+    if (updateOffered) {
+      auto *update = Theme::button(QStringLiteral("Update"), QString(), hostContent_);
+      update->setEnabled(!busy);
+      connect(update, &QPushButton::clicked, this, [this]() { host_->install(); });
+      hostLayout_->addWidget(Theme::row(QStringLiteral("A newer host engine came with Solstice"),
+        QStringLiteral("Windows asks for permission. Updating stops a running stream."), update, hostContent_));
+    }
+    if (noGames) {
+      auto *find = Theme::button(QStringLiteral("Find games"), QStringLiteral("primary"), hostContent_);
+      connect(find, &QPushButton::clicked, this, [this]() { findGamesOnThisPc(); });
+      hostLayout_->addWidget(Theme::row(QStringLiteral("No games added yet"),
+        QStringLiteral("Find the games installed on this PC and offer them to your Deck."), find, hostContent_));
+    }
+    if (noAccount) {
+      auto *create = Theme::button(QStringLiteral("Create account"), QStringLiteral("primary"), hostContent_);
+      create->setEnabled(!busy);
+      connect(create, &QPushButton::clicked, this, [this]() { host_->install(); });
+      hostLayout_->addWidget(Theme::row(QStringLiteral("No Web UI account yet"),
+        QStringLiteral("The host engine needs an account before its web page can be opened."), create, hostContent_));
+    }
     if (clients.isEmpty()) {
-      hostLayout_->addWidget(Theme::label(QStringLiteral("No Deck is paired yet."), QStringLiteral("muted"), hostContent_));
+      hostLayout_->addWidget(Theme::row(QStringLiteral("No Deck paired yet"),
+        QStringLiteral("On the Deck, open Solstice and add this PC. Its request appears here."), nullptr, hostContent_));
     }
-    for (const HostDevice &client : clients) {
-      auto *row = new QWidget(hostContent_);
-      row->setObjectName(QStringLiteral("transparent"));
-      auto *line = new QHBoxLayout(row);
-      line->setContentsMargins(0, 8, 0, 8);
-      line->addWidget(Theme::label(client.name, QStringLiteral("rowTitle"), row), 1);
-      auto *unpair = Theme::button(QStringLiteral("Unpair"), QStringLiteral("small"), row);
-      unpair->setEnabled(!client.uuid.isEmpty());
-      connect(unpair, &QPushButton::clicked, this, [this, client]() {
-        QString message;
-        if (!host_->unpairClient(client.uuid, &message)) notify(message, true);
-        else notify(QStringLiteral("%1 unpaired.").arg(client.name));
-        rebuildHost();
-      });
-      line->addWidget(unpair);
-      hostLayout_->addWidget(row);
-      hostLayout_->addWidget(Theme::divider(hostContent_));
-    }
+  }
 
-    auto *gamesHeader = new QHBoxLayout();
-    gamesHeader->addWidget(Theme::label(QStringLiteral("Games on offer"), QStringLiteral("subhead"), hostContent_));
-    gamesHeader->addStretch();
-    auto *findGames = Theme::button(host_->scanBusy() ? QStringLiteral("Looking for games…") : QStringLiteral("Find games on this PC"),
-                                    QStringLiteral("primary"), hostContent_);
-    findGames->setEnabled(!host_->scanBusy());
-    connect(findGames, &QPushButton::clicked, this, [this]() { findGamesOnThisPc(); });
-    auto *addProgram = Theme::button(QStringLiteral("Add program…"), QString(), hostContent_);
-    addProgram->setEnabled(running);
-    connect(addProgram, &QPushButton::clicked, this, [this]() {
-      const QString file = QFileDialog::getOpenFileName(this, QStringLiteral("Add a program"), QString(), QStringLiteral("Programs (*.exe)"));
-      if (file.isEmpty()) return;
+  hostLayout_->addWidget(Theme::label(QStringLiteral("This PC"), QStringLiteral("subhead"), hostContent_));
+  auto *addressValue = Theme::label(host_->localAddress().isEmpty() ? QStringLiteral("No network") : host_->webUiAddress(),
+                                    QStringLiteral("rowTitle"), hostContent_);
+  hostLayout_->addWidget(Theme::row(QStringLiteral("Address"),
+    QStringLiteral("A Deck on the same network finds this PC by itself."), addressValue, hostContent_));
+  auto *gamesCount = Theme::button(QString::number(offers.size()), QStringLiteral("small"), hostContent_);
+  connect(gamesCount, &QPushButton::clicked, this, [this]() { showHostScreen(QStringLiteral("games")); });
+  hostLayout_->addWidget(Theme::row(QStringLiteral("Games on offer"), QString(), gamesCount, hostContent_));
+  auto *devicesCount = Theme::button(QString::number(clients.size()), QStringLiteral("small"), hostContent_);
+  connect(devicesCount, &QPushButton::clicked, this, [this]() { showHostScreen(QStringLiteral("devices")); });
+  hostLayout_->addWidget(Theme::row(QStringLiteral("Paired devices"), QString(), devicesCount, hostContent_));
+  auto *autoStart = new Theme::Switch(hostContent_);
+  autoStart->setChecked(host_->startAtLogin());
+  connect(autoStart, &Theme::Switch::toggled, this, [this](bool on) { host_->setStartAtLogin(on); });
+  hostLayout_->addWidget(Theme::row(QStringLiteral("Start with Windows"),
+    QStringLiteral("The PC is ready for a Deck as soon as you log in."), autoStart, hostContent_));
+  if (!noAccount) {
+    auto *creds = Theme::label(QStringLiteral("%1 · %2").arg(host_->webUiUser(), host_->webUiPassword()),
+                               QStringLiteral("rowTitle"), hostContent_);
+    creds->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    hostLayout_->addWidget(Theme::row(QStringLiteral("Web UI account"),
+      QStringLiteral("For what Solstice does not cover, such as adding a program by hand."), creds, hostContent_));
+  } else {
+    auto *create = Theme::button(QStringLiteral("Create account"), QStringLiteral("primary"), hostContent_);
+    connect(create, &QPushButton::clicked, this, [this]() { host_->install(); });
+    hostLayout_->addWidget(Theme::row(QStringLiteral("Web UI account"),
+      QStringLiteral("It needs an account before its web page can be opened."), create, hostContent_));
+  }
+  hostLayout_->addStretch(1);
+}
+
+void MainWindow::rebuildHostGames() {
+  const QList<HostApp> offers = host_->offers();
+  auto *titleRow = new QHBoxLayout();
+  auto *titles = new QVBoxLayout();
+  titles->addWidget(Theme::label(QStringLiteral("Games on offer"), QStringLiteral("section"), hostContent_));
+  auto *sub = Theme::label(offers.isEmpty() ? QStringLiteral("What a paired Deck can start on this PC.")
+    : QStringLiteral("What a paired Deck can start on this PC. Pick one to change its cover."), QStringLiteral("muted"), hostContent_);
+  sub->setWordWrap(true);
+  titles->addWidget(sub);
+  titleRow->addLayout(titles, 1);
+  auto *buttons = new QHBoxLayout();
+  buttons->setSpacing(10);
+  auto *addProgram = Theme::button(QStringLiteral("Add a program…"), QString(), hostContent_);
+  addProgram->setEnabled(host_->running());
+  connect(addProgram, &QPushButton::clicked, this, [this]() {
+    const QString file = QFileDialog::getOpenFileName(this, QStringLiteral("Add a program"), QString(), QStringLiteral("Programs (*.exe)"));
+    if (file.isEmpty()) return;
+    QString message;
+    if (!host_->addProgram(file, &message)) {
+      notify(message, true);
+      rebuildHost();
+    } else {
+      notify(QStringLiteral("%1 added.").arg(QFileInfo(file).completeBaseName()));
+      doFindMissingCovers();
+    }
+  });
+  auto *findGames = Theme::button(host_->scanBusy() ? QStringLiteral("Looking for games…") : QStringLiteral("Find games on this PC"),
+                                  QStringLiteral("primary"), hostContent_);
+  findGames->setEnabled(!host_->scanBusy());
+  connect(findGames, &QPushButton::clicked, this, [this]() { findGamesOnThisPc(); });
+  buttons->addWidget(addProgram);
+  buttons->addWidget(findGames);
+  titleRow->addLayout(buttons);
+  hostLayout_->addLayout(titleRow);
+
+  int bare = 0;
+  for (const HostApp &app : offers) if (app.art.isEmpty()) bare += 1;
+  if (bare > 0) {
+    auto *findCovers = Theme::button(QStringLiteral("Find covers"), QString(), hostContent_);
+    connect(findCovers, &QPushButton::clicked, this, [this]() { doFindMissingCovers(); });
+    hostLayout_->addWidget(Theme::row(bare == 1 ? QStringLiteral("One game has no cover") : QStringLiteral("%1 games have no cover").arg(bare),
+      QStringLiteral("Solstice can look %1 up by name.").arg(bare == 1 ? QStringLiteral("it") : QStringLiteral("them")), findCovers, hostContent_));
+  }
+  if (offers.isEmpty()) {
+    auto *none = Theme::label(QStringLiteral("Nothing yet."), QStringLiteral("muted"), hostContent_);
+    hostLayout_->addWidget(none);
+  } else {
+    auto *grid = new QWidget(hostContent_);
+    grid->setObjectName(QStringLiteral("transparent"));
+    auto *flow = new FlowLayout(grid, 0, 14, 16);
+    for (const HostApp &app : offers) {
+      auto *box = new QWidget(grid);
+      box->setObjectName(QStringLiteral("transparent"));
+      auto *overlap = new QGridLayout(box);
+      overlap->setContentsMargins(0, 0, 0, 0);
+      auto *tile = new Theme::CoverTile(app.name, app.art, QString(), false, 126, box);
+      connect(tile, &QAbstractButton::clicked, this, [this, app]() { showCoverSheet(app.index, app.name); });
+      overlap->addWidget(tile, 0, 0);
+      if (!app.id.isEmpty()) {
+        auto *remove = Theme::button(QString(), QStringLiteral("remove"), box);
+        remove->setIcon(Theme::icon(QStringLiteral("close"), Theme::Text, 14));
+        remove->setIconSize(QSize(14, 14));
+        remove->setFixedSize(28, 28);
+        remove->setToolTip(QStringLiteral("Stop offering %1").arg(app.name));
+        connect(remove, &QPushButton::clicked, this, [this, app]() {
+          QString message;
+          if (!host_->removeGame(app.id, &message)) notify(message, true);
+          else notify(QStringLiteral("%1 removed from the list.").arg(app.name));
+          rebuildHost();
+        });
+        overlap->addWidget(remove, 0, 0, Qt::AlignTop | Qt::AlignRight);
+      }
+      flow->addWidget(box);
+    }
+    hostLayout_->addWidget(grid);
+  }
+  hostLayout_->addStretch(1);
+}
+
+void MainWindow::rebuildHostDevices() {
+  hostLayout_->addWidget(Theme::label(QStringLiteral("Pairing requests"), QStringLiteral("subhead"), hostContent_));
+  addPairingRequests(hostLayout_);
+  hostLayout_->addWidget(Theme::label(QStringLiteral("Paired devices"), QStringLiteral("subhead"), hostContent_));
+  const QList<HostDevice> clients = host_->pairedClients();
+  if (clients.isEmpty()) {
+    hostLayout_->addWidget(Theme::label(QStringLiteral("None yet. On the Deck, open Solstice and add this PC: its request appears here."),
+                                        QStringLiteral("muted"), hostContent_));
+  }
+  for (const HostDevice &client : clients) {
+    auto *unpair = Theme::button(QStringLiteral("Unpair"), QStringLiteral("small"), hostContent_);
+    unpair->setEnabled(!client.uuid.isEmpty());
+    connect(unpair, &QPushButton::clicked, this, [this, client]() {
       QString message;
-      if (!host_->addProgram(file, &message)) notify(message, true);
-      else notify(QStringLiteral("%1 added.").arg(QFileInfo(file).completeBaseName()));
+      if (!host_->unpairClient(client.uuid, &message)) notify(message, true);
+      else notify(QStringLiteral("%1 unpaired.").arg(client.name));
       rebuildHost();
     });
-    gamesHeader->addWidget(findGames);
-    gamesHeader->addWidget(addProgram);
-    hostLayout_->addLayout(gamesHeader);
-    if (offers.isEmpty()) {
-      auto *none = Theme::label(QStringLiteral("No games on offer yet. Add a program here or add games in the Web UI."), QStringLiteral("muted"), hostContent_);
-      none->setWordWrap(true);
-      hostLayout_->addWidget(none);
-    } else {
-      auto *grid = new QWidget(hostContent_);
-      grid->setObjectName(QStringLiteral("transparent"));
-      auto *flow = new FlowLayout(grid, 0, 12, 12);
-      for (const HostApp &app : offers) {
-        auto *box = new QWidget(grid);
-        box->setObjectName(QStringLiteral("transparent"));
-        auto *boxLayout = new QVBoxLayout(box);
-        boxLayout->setContentsMargins(0, 0, 0, 0);
-        boxLayout->setSpacing(4);
-        auto *tile = new Theme::CoverTile(app.name, app.art, QString(), false, 126, box);
-        tile->setFocusPolicy(Qt::NoFocus);
-        boxLayout->addWidget(tile);
-        if (!app.id.isEmpty()) {
-          auto *remove = Theme::button(QStringLiteral("Remove"), QStringLiteral("small"), box);
-          connect(remove, &QPushButton::clicked, this, [this, app]() {
-            QString message;
-            if (!host_->removeGame(app.id, &message)) notify(message, true);
-            else notify(QStringLiteral("%1 removed from the list.").arg(app.name));
-            rebuildHost();
-          });
-          boxLayout->addWidget(remove);
-        }
-        flow->addWidget(box);
-      }
-      hostLayout_->addWidget(grid);
+    hostLayout_->addWidget(Theme::row(client.name, QStringLiteral("Can stream from this PC."), unpair, hostContent_));
+  }
+  const QList<HostDevice> trusted = host_->trustedDevices();
+  if (!trusted.isEmpty()) {
+    hostLayout_->addWidget(Theme::label(QStringLiteral("Paired without asking"), QStringLiteral("subhead"), hostContent_));
+    for (const HostDevice &entry : trusted) {
+      auto *again = Theme::button(QStringLiteral("Ask again"), QStringLiteral("small"), hostContent_);
+      connect(again, &QPushButton::clicked, this, [this, address = entry.address]() {
+        host_->untrustDevice(address);
+        rebuildHost();
+      });
+      hostLayout_->addWidget(Theme::row(entry.name, entry.address, again, hostContent_));
     }
+  }
+  hostLayout_->addStretch(1);
+}
 
-    HostOptions hostOptions = host_->options();
-    auto *optionsCard = new QFrame(hostContent_);
-    optionsCard->setObjectName(QStringLiteral("card"));
-    auto *optionsLayout = new QVBoxLayout(optionsCard);
-    optionsLayout->setContentsMargins(22, 16, 22, 16);
-    optionsLayout->setSpacing(0);
-    optionsLayout->addWidget(Theme::label(QStringLiteral("Host settings"), QStringLiteral("subhead"), optionsCard));
-    auto *matchScreen = new Theme::Switch(optionsCard);
-    matchScreen->setChecked(hostOptions.matchScreen);
-    auto *gamepad = new QComboBox(optionsCard);
-    gamepad->addItems(hostOptions.gamepads);
-    gamepad->setCurrentText(hostOptions.gamepad);
-    auto applyOptions = [this, matchScreen, gamepad]() {
+void MainWindow::rebuildHostSettings() {
+  const bool busy = host_->operationBusy();
+  const HostOptions options = host_->options();
+  auto *hostingCard = new QFrame(hostContent_);
+  hostingCard->setObjectName(QStringLiteral("card"));
+  auto *hostingLayout = new QVBoxLayout(hostingCard);
+  hostingLayout->setContentsMargins(22, 16, 22, 16);
+  hostingLayout->setSpacing(0);
+  hostingLayout->addWidget(Theme::label(QStringLiteral("Hosting"), QStringLiteral("subhead"), hostingCard));
+  auto *autoStart = new Theme::Switch(hostingCard);
+  autoStart->setChecked(host_->startAtLogin());
+  connect(autoStart, &Theme::Switch::toggled, this, [this](bool on) { host_->setStartAtLogin(on); });
+  hostingLayout->addWidget(Theme::row(QStringLiteral("Start with Windows"),
+    QStringLiteral("The PC is ready for a Deck as soon as you log in."), autoStart, hostingCard));
+  auto *matchScreen = new Theme::Switch(hostingCard);
+  matchScreen->setChecked(options.matchScreen);
+  connect(matchScreen, &Theme::Switch::toggled, this, [this, options](bool on) {
+    QString message;
+    if (!host_->setOptions(on, options.gamepad, &message)) {
+      notify(message.isEmpty() ? QStringLiteral("The host settings could not be saved.") : message, true);
+    }
+    rebuildHost();
+  });
+  hostingLayout->addWidget(Theme::row(QStringLiteral("Match the Deck's screen"),
+    QStringLiteral("While streaming, this PC's screen takes the size, frame rate and HDR of the stream, and goes back afterwards. A size it cannot show is left alone."),
+    matchScreen, hostingCard));
+  auto *gamepad = Theme::button(gamepadLabel(options.gamepad) + QStringLiteral("  \u203a"), QStringLiteral("pick"), hostingCard);
+  connect(gamepad, &QPushButton::clicked, this, [this, options, match = options.matchScreen]() {
+    QList<QPair<QString, QString>> choices;
+    for (const QString &key : options.gamepads) choices.append({key, gamepadLabel(key)});
+    chooseValue(QStringLiteral("Controller type"), choices, options.gamepad, [this, match](const QString &value) {
       QString message;
-      if (!host_->setOptions(matchScreen->isChecked(), gamepad->currentText(), &message)) {
+      if (!host_->setOptions(match, value, &message)) {
         notify(message.isEmpty() ? QStringLiteral("The host settings could not be saved.") : message, true);
       }
-    };
-    connect(matchScreen, &Theme::Switch::toggled, this, [applyOptions](bool) { applyOptions(); });
-    connect(gamepad, QOverload<int>::of(&QComboBox::activated), this, [applyOptions](int) { applyOptions(); });
-    optionsLayout->addWidget(Theme::row(QStringLiteral("Match the Deck's screen while streaming"),
-      QStringLiteral("The PC's screen takes the stream's resolution, frame rate and HDR while streaming and goes back afterwards."),
-      matchScreen, optionsCard));
-    optionsLayout->addWidget(Theme::row(QStringLiteral("Controller type"),
-      QStringLiteral("Which controller games on this PC see."), gamepad, optionsCard));
-    const QString driver = host_->controllerDriver();
-    auto *vigem = Theme::button(QStringLiteral("Open ViGEmBus"), QStringLiteral("small"), optionsCard);
-    connect(vigem, &QPushButton::clicked, this, []() {
-      QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/nefarius/ViGEmBus/releases/latest")));
+      rebuildHost();
     });
-    optionsLayout->addWidget(Theme::row(QStringLiteral("Controllers"),
-      driver == QLatin1String("virtualhid")
-        ? QStringLiteral("Virtual HID Driver found — every controller type is available.")
-        : (driver == QLatin1String("vigembus")
-           ? QStringLiteral("ViGEmBus found — Xbox 360 and DualShock 4 controllers are available.")
-           : QStringLiteral("No controller driver found. Install ViGEmBus for Xbox 360 and DualShock 4 controllers.")),
-      vigem, optionsCard));
-    auto *autoStart = new Theme::Switch(optionsCard);
-    autoStart->setChecked(host_->startAtLogin());
-    connect(autoStart, &Theme::Switch::toggled, this, [this](bool on) { host_->setStartAtLogin(on); });
-    optionsLayout->addWidget(Theme::row(QStringLiteral("Start hosting with Windows"),
-      QStringLiteral("Brings the host up at login, so a Deck finds the PC without opening a window."), autoStart, optionsCard));
-    hostLayout_->addWidget(optionsCard);
+  });
+  hostingLayout->addWidget(Theme::row(QStringLiteral("Controller type"),
+    QStringLiteral("What games believe the Deck is."), gamepad, hostingCard));
+  const QString driver = host_->controllerDriver();
+  auto *vigem = Theme::button(QStringLiteral("Open ViGEmBus"), QStringLiteral("small"), hostingCard);
+  connect(vigem, &QPushButton::clicked, this, []() {
+    QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/nefarius/ViGEmBus/releases/latest")));
+  });
+  hostingLayout->addWidget(Theme::row(QStringLiteral("Controllers"),
+    driver == QLatin1String("virtualhid")
+      ? QStringLiteral("Virtual HID Driver found — every controller type is available.")
+      : (driver == QLatin1String("vigembus")
+         ? QStringLiteral("ViGEmBus found — Xbox 360 and DualShock 4 controllers are available.")
+         : QStringLiteral("No controller driver found. Install ViGEmBus for Xbox 360 and DualShock 4 controllers.")),
+    vigem, hostingCard));
+  auto *switchRole = Theme::button(QStringLiteral("Switch"), QString(), hostingCard);
+  connect(switchRole, &QPushButton::clicked, this, [this]() {
+    config_->role = QStringLiteral("client");
+    config_->save();
+    rebuildAll();
+    showLibrary();
+  });
+  hostingLayout->addWidget(Theme::row(QStringLiteral("Stream to this PC instead"),
+    QStringLiteral("Solstice shows the library a Deck shows."), switchRole, hostingCard));
+  hostLayout_->addWidget(hostingCard);
+
+  auto *engineCard = new QFrame(hostContent_);
+  engineCard->setObjectName(QStringLiteral("card"));
+  auto *engineLayout = new QVBoxLayout(engineCard);
+  engineLayout->setContentsMargins(22, 16, 22, 16);
+  engineLayout->setSpacing(0);
+  engineLayout->addWidget(Theme::label(QStringLiteral("Engine"), QStringLiteral("subhead"), engineCard));
+  auto *reinstall = Theme::button(busy ? QStringLiteral("Setting up…") : QStringLiteral("Set up again"), QString(), engineCard);
+  reinstall->setEnabled(!busy);
+  connect(reinstall, &QPushButton::clicked, this, [this]() { host_->install(); });
+  const QString installedVersion = host_->installedVersion();
+  engineLayout->addWidget(Theme::row(QStringLiteral("Sunshine %1").arg(installedVersion).trimmed(),
+    QStringLiteral("Runs as administrator. Games start without those rights. If something is wrong with it, setting it up again keeps your games and paired Decks."),
+    reinstall, engineCard));
+  const bool hasAccount = !host_->webUiUser().isEmpty();
+  auto *webPage = Theme::button(hasAccount ? QStringLiteral("Open") : QStringLiteral("Create account"),
+                                hasAccount ? QString() : QStringLiteral("primary"), engineCard);
+  webPage->setEnabled(hasAccount || !busy);
+  connect(webPage, &QPushButton::clicked, this, [this, hasAccount]() {
+    if (hasAccount) QDesktopServices::openUrl(QUrl(host_->webUiUrl()));
+    else host_->install();
+  });
+  engineLayout->addWidget(Theme::row(QStringLiteral("Web page"),
+    hasAccount ? QStringLiteral("For what Solstice does not cover, such as adding a program by hand. Log in with this account.")
+               : QStringLiteral("It needs an account before it can be opened."), webPage, engineCard));
+  if (hasAccount) {
+    auto *creds = Theme::label(QStringLiteral("%1 · %2").arg(host_->webUiUser(), host_->webUiPassword()),
+                               QStringLiteral("rowTitle"), engineCard);
+    creds->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    engineLayout->addWidget(Theme::row(QStringLiteral("Account"), QString(), creds, engineCard));
   }
+  hostLayout_->addWidget(engineCard);
+  hostLayout_->addStretch(1);
 }
 
 void MainWindow::findGamesOnThisPc() {
@@ -2803,60 +3148,322 @@ void MainWindow::showScannedGames() {
   }
   auto *sheet = new Theme::Sheet(this, true);
   sheet->setAttribute(Qt::WA_DeleteOnClose);
-  sheet->setSheetTitle(QStringLiteral("Games on this PC"));
-  auto *intro = Theme::label(QStringLiteral("Pick the games to offer to your Deck."), QStringLiteral("muted"), sheet);
-  intro->setWordWrap(true);
-  sheet->content()->addWidget(intro);
+  int fresh = 0;
+  int onOffer = 0;
+  for (const HostGame &game : games) {
+    if (game.added) onOffer += 1;
+    else fresh += 1;
+  }
+  sheet->setSheetTitle(fresh > 0 ? QStringLiteral("Pick the games to offer") : QStringLiteral("Every game is on offer"));
+  auto *lead = Theme::label(fresh > 0
+    ? QStringLiteral("%1 game%2 on this PC, %3 already on offer. Pick the ones to offer to your Deck.")
+        .arg(games.size()).arg(games.size() == 1 ? QString() : QStringLiteral("s")).arg(onOffer)
+    : QStringLiteral("No games are left to add. Show Solstice where your games are below."),
+    QStringLiteral("muted"), sheet);
+  lead->setWordWrap(true);
+  sheet->content()->addWidget(lead);
   if (!errors.isEmpty()) {
     auto *warning = Theme::label(errors.join(QStringLiteral("  ")), QString(), sheet);
     warning->setWordWrap(true);
     warning->setStyleSheet(QStringLiteral("color: #ffbe7a;"));
     sheet->content()->addWidget(warning);
   }
-  auto *list = new QListWidget(sheet);
-  for (const HostGame &game : games) {
-    auto *item = new QListWidgetItem(QStringLiteral("%1  ·  %2").arg(game.name, game.source), list);
-    item->setData(Qt::UserRole, game.id);
-    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-    if (game.added) {
-      item->setCheckState(Qt::Unchecked);
-      item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
-      item->setText(game.name + QStringLiteral("  ·  ") + game.source + QStringLiteral("  ·  On offer"));
-    } else {
-      item->setCheckState(game.maybe ? Qt::Unchecked : Qt::Checked);
+  auto *scroll = new QScrollArea(sheet);
+  scroll->setWidgetResizable(true);
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  auto *scrollBody = new QWidget(scroll);
+  scrollBody->setObjectName(QStringLiteral("transparent"));
+  auto *bodyLayout = new QVBoxLayout(scrollBody);
+  bodyLayout->setContentsMargins(0, 0, 10, 0);
+  bodyLayout->setSpacing(10);
+  scroll->setWidget(scrollBody);
+  sheet->content()->addWidget(scroll, 1);
+
+  auto picked = std::make_shared<QSet<QString>>();
+  auto tiles = std::make_shared<QHash<QString, QPointer<Theme::CoverTile>>>();
+  auto updater = std::make_shared<std::function<void()>>([]() {});
+  auto addSection = [&](const QString &title, const QString &hint, const QList<HostGame> &list) {
+    if (list.isEmpty()) return;
+    bool anyFree = false;
+    bool allPicked = true;
+    for (const HostGame &game : list) {
+      if (game.added) continue;
+      anyFree = true;
+      if (!picked->contains(game.id)) allPicked = false;
     }
+    auto *head = new QHBoxLayout();
+    auto *texts = new QVBoxLayout();
+    if (!title.isEmpty()) texts->addWidget(Theme::label(title, QStringLiteral("subhead"), scrollBody));
+    if (!hint.isEmpty()) {
+      auto *hintLabel = Theme::label(hint, QStringLiteral("muted"), scrollBody);
+      hintLabel->setWordWrap(true);
+      texts->addWidget(hintLabel);
+    }
+    head->addLayout(texts, 1);
+    if (anyFree) {
+      auto *toggle = Theme::button(allPicked ? QStringLiteral("Clear all") : QStringLiteral("Pick all"),
+                                   QStringLiteral("small"), scrollBody);
+      connect(toggle, &QPushButton::clicked, this, [picked, tiles, list, allPicked, updater]() {
+        for (const HostGame &game : list) {
+          if (game.added) continue;
+          if (allPicked) picked->remove(game.id);
+          else picked->insert(game.id);
+          if (auto *tile = tiles->value(game.id).data()) tile->setSelected(picked->contains(game.id));
+        }
+        (*updater)();
+      });
+      head->addWidget(toggle);
+    }
+    bodyLayout->addLayout(head);
+    auto *grid = new QWidget(scrollBody);
+    grid->setObjectName(QStringLiteral("transparent"));
+    auto *flow = new FlowLayout(grid, 0, 12, 14);
+    for (const HostGame &game : list) {
+      auto *tile = new Theme::CoverTile(game.name, game.cover, QString(), false, 126, grid);
+      tile->setHint(game.added ? QStringLiteral("On offer") : game.source);
+      if (game.added) {
+        tile->setEnabled(false);
+      } else {
+        connect(tile, &QAbstractButton::clicked, this, [picked, tiles, updater, id = game.id]() {
+          if (picked->contains(id)) picked->remove(id);
+          else picked->insert(id);
+          if (auto *t = tiles->value(id).data()) t->setSelected(picked->contains(id));
+          (*updater)();
+        });
+        tiles->insert(game.id, tile);
+      }
+      flow->addWidget(tile);
+    }
+    bodyLayout->addWidget(grid);
+  };
+  QList<HostGame> mainGames;
+  QList<HostGame> maybeGames;
+  for (const HostGame &game : games) {
+    if (game.maybe) maybeGames << game;
+    else mainGames << game;
   }
-  sheet->content()->addWidget(list, 1);
-  auto *count = Theme::label(QStringLiteral("%1 found").arg(games.size()), QStringLiteral("muted"), sheet);
-  auto *close = Theme::button(QStringLiteral("Close"), QString(), sheet);
-  connect(close, &QPushButton::clicked, sheet, &QDialog::reject);
-  auto *offer = Theme::button(QStringLiteral("Offer selected"), QStringLiteral("primary"), sheet);
-  connect(offer, &QPushButton::clicked, this, [this, sheet, list]() {
+  addSection(QString(), QString(), mainGames);
+  addSection(QStringLiteral("Maybe games"), QStringLiteral("Solstice isn't sure about these. Pick the ones that are."), maybeGames);
+
+  bodyLayout->addWidget(Theme::label(QStringLiteral("Something missing?"), QStringLiteral("subhead"), scrollBody));
+  for (const QString &folder : host_->gameFolders()) {
+    auto *remove = Theme::button(QStringLiteral("Remove"), QString(), scrollBody);
+    connect(remove, &QPushButton::clicked, this, [this, sheet, folder]() {
+      host_->setGameFolder(folder, false);
+      sheet->accept();
+      QTimer::singleShot(0, this, [this]() { showScannedGames(); });
+    });
+    bodyLayout->addWidget(Theme::row(folder, QStringLiteral("Solstice always looks here."), remove, scrollBody));
+  }
+  auto *chooseFolder = Theme::button(QStringLiteral("Choose a folder…"), QString(), scrollBody);
+  connect(chooseFolder, &QPushButton::clicked, this, [this, sheet]() {
+    const QString dir = QFileDialog::getExistingDirectory(sheet, QStringLiteral("Choose a folder to look for games in"));
+    if (dir.isEmpty()) return;
+    host_->setGameFolder(dir, true);
+    sheet->accept();
+    QTimer::singleShot(0, this, [this]() { showScannedGames(); });
+  });
+  bodyLayout->addWidget(Theme::row(QStringLiteral("Look in another folder"), QStringLiteral("For games in an unusual place."),
+                                   chooseFolder, scrollBody));
+  auto *chooseProgram = Theme::button(QStringLiteral("Choose a program…"), QString(), scrollBody);
+  connect(chooseProgram, &QPushButton::clicked, this, [this, sheet]() {
+    const QString file = QFileDialog::getOpenFileName(sheet, QStringLiteral("Add a program"), QString(), QStringLiteral("Programs (*.exe)"));
+    if (file.isEmpty()) return;
+    QString message;
+    if (!host_->addProgram(file, &message)) {
+      notify(message, true);
+      sheet->accept();
+      hostScreen_ = QStringLiteral("games");
+      rebuildHost();
+      return;
+    }
+    notify(QStringLiteral("%1 added.").arg(QFileInfo(file).completeBaseName()));
+    sheet->accept();
+    hostScreen_ = QStringLiteral("games");
+    rebuildHost();
+    QTimer::singleShot(0, this, [this]() { doFindMissingCovers(); });
+  });
+  bodyLayout->addWidget(Theme::row(QStringLiteral("Add a program yourself"), QStringLiteral("Anything that starts on this PC can be on offer."),
+                                   chooseProgram, scrollBody));
+  bodyLayout->addStretch(1);
+
+  auto *cancel = Theme::button(fresh > 0 ? QStringLiteral("Cancel") : QStringLiteral("Back"), QString(), sheet);
+  connect(cancel, &QPushButton::clicked, sheet, &QDialog::reject);
+  auto *offer = Theme::button(QStringLiteral("Offer games"), QStringLiteral("primary bigPrimary"), sheet);
+  *updater = [offer, picked]() {
+    const int count = picked->size();
+    offer->setText(count > 0 ? QStringLiteral("Offer %1 game%2").arg(count).arg(count == 1 ? QString() : QStringLiteral("s"))
+                             : QStringLiteral("Offer games"));
+    offer->setEnabled(count > 0);
+  };
+  (*updater)();
+  connect(offer, &QPushButton::clicked, this, [this, sheet, picked]() {
     int added = 0;
     QStringList failed;
-    for (int i = 0; i < list->count(); ++i) {
-      const QListWidgetItem *item = list->item(i);
-      if (!(item->flags() & Qt::ItemIsEnabled) || item->checkState() != Qt::Checked) continue;
-      const QString id = item->data(Qt::UserRole).toString();
-      for (const HostGame &game : host_->scannedGames()) {
-        if (game.id != id) continue;
-        QString message;
-        if (host_->offerGame(game, &message)) added += 1;
-        else failed << QStringLiteral("%1: %2").arg(game.name, message);
-        break;
-      }
+    const QList<HostGame> all = host_->scannedGames();
+    for (const HostGame &game : all) {
+      if (!picked->contains(game.id)) continue;
+      QString message;
+      if (host_->offerGame(game, &message)) added += 1;
+      else failed << QStringLiteral("%1: %2").arg(game.name, message);
+    }
+    if (added > 0) {
+      QString coverMessage;
+      host_->findMissingCovers(&coverMessage);
     }
     QString summary = added > 0 ? QStringLiteral("Added %1 game%2 to the list on offer.").arg(added).arg(added == 1 ? QString() : QStringLiteral("s"))
                                 : QStringLiteral("No games were added.");
     if (!failed.isEmpty()) summary += QLatin1Char('\n') + failed.join(QLatin1Char('\n'));
     notify(summary, added == 0);
     sheet->accept();
+    hostScreen_ = QStringLiteral("games");
+    rebuildHost();
   });
-  sheet->actions()->insertWidget(0, count);
-  sheet->actions()->addWidget(close);
+  sheet->actions()->addWidget(cancel);
   sheet->actions()->addWidget(offer);
   sheet->open();
   rebuildHost();
+}
+
+void MainWindow::doFindMissingCovers() {
+  notify(QStringLiteral("Looking for covers…"));
+  QApplication::setOverrideCursor(Qt::WaitCursor);
+  QString message;
+  const int found = host_->findMissingCovers(&message);
+  QApplication::restoreOverrideCursor();
+  if (found < 0) notify(message, true);
+  else if (found > 0) notify(QStringLiteral("Found covers for %1 game%2.").arg(found).arg(found == 1 ? QString() : QStringLiteral("s")));
+  else notify(QStringLiteral("No covers were found."), true);
+  rebuildHost();
+}
+
+void MainWindow::showCoverSheet(int index, const QString &name) {
+  auto *sheet = new Theme::Sheet(this, true);
+  sheet->setAttribute(Qt::WA_DeleteOnClose);
+  sheet->setSheetTitle(QStringLiteral("A cover for %1").arg(name));
+  auto *searchRow = new QWidget(sheet);
+  searchRow->setObjectName(QStringLiteral("transparent"));
+  auto *searchLayout = new QHBoxLayout(searchRow);
+  searchLayout->setContentsMargins(0, 0, 0, 0);
+  searchLayout->setSpacing(8);
+  auto *query = new QLineEdit(searchRow);
+  query->setText(name);
+  query->setPlaceholderText(name);
+  auto *search = Theme::button(QStringLiteral("Search"), QStringLiteral("primary"), searchRow);
+  searchLayout->addWidget(query, 1);
+  searchLayout->addWidget(search);
+  sheet->content()->addWidget(searchRow);
+  auto *status = Theme::label(QStringLiteral("Search by name, or choose a picture from this PC."), QStringLiteral("muted"), sheet);
+  status->setWordWrap(true);
+  sheet->content()->addWidget(status);
+  auto *scroll = new QScrollArea(sheet);
+  scroll->setWidgetResizable(true);
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  auto *results = new QWidget(scroll);
+  results->setObjectName(QStringLiteral("transparent"));
+  auto *flow = new FlowLayout(results, 0, 12, 14);
+  scroll->setWidget(results);
+  sheet->content()->addWidget(scroll, 1);
+
+  auto busy = std::make_shared<bool>(false);
+  QPointer<Theme::Sheet> sheetPtr(sheet);
+  QPointer<QLabel> statusPtr(status);
+  QPointer<QWidget> resultsPtr(results);
+  auto perform = [this, index, sheetPtr, resultsPtr, statusPtr, busy](const QString &text) {
+    if (*busy || !sheetPtr || !resultsPtr || !statusPtr) return;
+    *busy = true;
+    statusPtr->setText(QStringLiteral("Looking for covers…"));
+    QLayout *layout = resultsPtr->layout();
+    while (QLayoutItem *item = layout->takeAt(0)) {
+      if (QWidget *widget = item->widget()) widget->deleteLater();
+      delete item;
+    }
+    QApplication::processEvents();
+    QString message;
+    const QList<HostManager::CoverChoice> found = host_->searchCovers(index, text, &message);
+    *busy = false;
+    if (!sheetPtr || !resultsPtr || !statusPtr) return;
+    if (found.isEmpty()) {
+      statusPtr->setText(message.isEmpty() ? QStringLiteral("No covers were found. Try another name, or choose a picture from this PC.") : message);
+      return;
+    }
+    statusPtr->setText(QStringLiteral("Pick the cover to use."));
+    for (const HostManager::CoverChoice &choice : found) {
+      auto *tile = new QToolButton(resultsPtr);
+      tile->setObjectName(QStringLiteral("coverchoice"));
+      tile->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+      tile->setIconSize(QSize(112, 168));
+      tile->setFixedSize(132, 228);
+      tile->setText(choice.name + (choice.year.isEmpty() ? QString() : QStringLiteral("\n%1").arg(choice.year)));
+      tile->setToolTip(choice.name);
+      tile->setCursor(Qt::PointingHandCursor);
+      QPointer<QToolButton> guard(tile);
+      QNetworkRequest request{QUrl(choice.thumb)};
+      request.setRawHeader("User-Agent", "solstice-native");
+      QNetworkReply *reply = network_->get(request);
+      connect(reply, &QNetworkReply::finished, this, [reply, guard]() {
+        reply->deleteLater();
+        if (!guard || reply->error() != QNetworkReply::NoError) return;
+        QPixmap pixmap;
+        if (pixmap.loadFromData(reply->readAll())) {
+          guard->setIcon(QIcon(pixmap.scaled(QSize(112, 168), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation)));
+        }
+      });
+      connect(tile, &QToolButton::clicked, this, [this, sheetPtr, index, key = choice.key]() {
+        QString failure;
+        if (host_->useCover(index, key, &failure)) {
+          notify(QStringLiteral("Cover saved."));
+          if (sheetPtr) sheetPtr->accept();
+          rebuildHost();
+        } else {
+          notify(failure.isEmpty() ? QStringLiteral("The cover could not be used.") : failure, true);
+        }
+      });
+      layout->addWidget(tile);
+    }
+  };
+  connect(search, &QPushButton::clicked, this, [perform, query]() { perform(query->text().trimmed()); });
+  connect(query, &QLineEdit::returnPressed, this, [perform, query]() { perform(query->text().trimmed()); });
+
+  auto *chooseFile = Theme::button(QStringLiteral("Choose a file…"), QString(), sheet);
+  connect(chooseFile, &QPushButton::clicked, this, [this, sheet, index]() {
+    const QString file = QFileDialog::getOpenFileName(sheet, QStringLiteral("Choose a cover"), QString(),
+                                                      QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.bmp)"));
+    if (file.isEmpty()) return;
+    QString failure;
+    if (host_->setCoverFile(index, file, &failure)) {
+      notify(QStringLiteral("Cover saved."));
+      sheet->accept();
+      rebuildHost();
+    } else {
+      notify(failure.isEmpty() ? QStringLiteral("That picture could not be used.") : failure, true);
+    }
+  });
+  sheet->actions()->addWidget(chooseFile);
+  bool hasCover = false;
+  for (const HostApp &app : host_->offers()) {
+    if (app.index == index && !app.art.isEmpty()) hasCover = true;
+  }
+  if (hasCover) {
+    auto *remove = Theme::button(QStringLiteral("Remove cover"), QString(), sheet);
+    QPointer<Theme::Sheet> sheetGuard(sheet);
+    connect(remove, &QPushButton::clicked, this, [this, sheetGuard, index]() {
+      QString failure;
+      if (host_->clearCover(index, &failure)) {
+        notify(QStringLiteral("Cover removed."));
+        if (sheetGuard) sheetGuard->accept();
+        rebuildHost();
+      } else {
+        notify(failure.isEmpty() ? QStringLiteral("The cover could not be removed.") : failure, true);
+      }
+    });
+    sheet->actions()->addWidget(remove);
+  }
+  auto *close = Theme::button(QStringLiteral("Close"), QString(), sheet);
+  connect(close, &QPushButton::clicked, sheet, &QDialog::reject);
+  sheet->actions()->addWidget(close);
+  sheet->open();
+  QTimer::singleShot(0, this, [perform, name]() { perform(name); });
 }
 
 // ---- the tray and closing ----------------------------------------------------------------------
@@ -3003,7 +3610,7 @@ void MainWindow::startStreamNow(const QString &hostId, const QString &name) {
   }
   engine_->startStream(options);
   sessionTimer_->start();
-  overlay_->setSession(name, mode);
+  refreshOverlaySession();
   overlay_->setElapsed(0);
   if (config_->statsOnStart) {
     if (!statsCard_->isVisible()) toggleStats();
@@ -3027,7 +3634,7 @@ void MainWindow::switchSessionPreset(const QString &mode) {
   options.launchName = config_->launchName(host->id, app);
   options.performanceOverlay = config_->statsOnStart;
   engine_->switchStreamPreset(options);
-  overlay_->setSession(app, mode);
+  refreshOverlaySession();
 }
 
 void MainWindow::stopStream(bool confirmed) {
@@ -3065,7 +3672,7 @@ void MainWindow::toggleOverlay() {
   }
   updateOverlayGeometry();
   if (engine_->streaming()) {
-    overlay_->setSession(engine_->currentApp(), engine_->currentPresetMode());
+    refreshOverlaySession();
     const qint64 elapsed = qMax<qint64>(0, (QDateTime::currentMSecsSinceEpoch() - engine_->startedAt()) / 1000);
     overlay_->setElapsed(elapsed);
   }

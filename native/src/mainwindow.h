@@ -10,6 +10,7 @@
 #include <QMap>
 #include <QPixmap>
 #include <QPointer>
+#include <QStringList>
 #include <QVector>
 #include <functional>
 
@@ -58,6 +59,7 @@ private:
     QString address;
     QString name;
     QString uid;
+    QString mac;
   };
   struct ErrorEntry {
     qint64 at = 0;
@@ -78,11 +80,19 @@ private:
   void rebuildDetail();
   void rebuildPcs();
   void rebuildHost();
+  void rebuildHostSetup();
+  void rebuildHostOverview();
+  void rebuildHostGames();
+  void rebuildHostDevices();
+  void rebuildHostSettings();
+  void addPairingRequests(QVBoxLayout *into);
+  void showHostScreen(const QString &screen);
   void rebuildSettingsPane();
   void refreshTopBar();
   void refreshSettings();
   void refreshDiagnostics();
   void refreshPadBar();
+  void refreshOverlaySession();
   void setActiveTab(QPushButton *active);
   void openGame(const QString &name);
   void showLibrary();
@@ -97,6 +107,12 @@ private:
   void quitGame(bool confirmed = false);
   void askConfirm(const QString &title, const QString &text, const QString &label, bool danger,
                   std::function<void()> accept);
+  void chooseValue(const QString &title, const QList<QPair<QString, QString>> &options, const QString &current,
+                   std::function<void(const QString &)> picked, const QString &customHint = QString(),
+                   std::function<QString(const QString &)> parseCustom = nullptr);
+  void openQualityPicker(const QString &mode, const QString &field);
+  void showCoverSheet(int index, const QString &name);
+  void doFindMissingCovers();
   void addHostDialog();
   void editHostDialog(const QString &hostId);
   void discoverHosts();
@@ -106,7 +122,6 @@ private:
   void pairHost(const QString &hostId);
   void testConnection(const QString &address);
   void wakeHost(const QString &hostId);
-  void saveControls();
   void showGameQualitySheet(const QString &name);
   void showGameInputSheet(const QString &name);
   void showGameCommandSheet(const QString &name);
@@ -173,14 +188,6 @@ private:
   QVBoxLayout *settingsBodyLayout_ = nullptr;
   QMap<QString, QPushButton *> paneButtons_;
   QString settingsPane_ = QStringLiteral("quality");
-  QMap<QString, QComboBox *> presetResolution_;
-  QMap<QString, QComboBox *> presetFps_;
-  QMap<QString, QComboBox *> presetBitrate_;
-  QMap<QString, QComboBox *> presetCodec_;
-  QMap<QString, Theme::Switch *> presetHdr_;
-  Theme::Switch *controlsSwap_ = nullptr;
-  QComboBox *controlsKeys_ = nullptr;
-  Theme::Switch *controlsAbsolute_ = nullptr;
   Theme::Switch *statsOnStart_ = nullptr;
   Theme::Switch *confirmQuit_ = nullptr;
   QTextEdit *diagnosticsText_ = nullptr;
@@ -193,8 +200,11 @@ private:
   QWidget *hostPage_ = nullptr;
   QWidget *hostContent_ = nullptr;
   QVBoxLayout *hostLayout_ = nullptr;
+  QString hostScreen_ = QStringLiteral("overview");
   QTimer *hostTimer_ = nullptr;
   QSystemTrayIcon *tray_ = nullptr;
+  QHash<QString, QString> coverUrls_;
+  QStringList coverChoices_; // keys of the last cover search, in the order shown
 
   OverlayWindow *overlay_ = nullptr;
   StatsCard *statsCard_ = nullptr;

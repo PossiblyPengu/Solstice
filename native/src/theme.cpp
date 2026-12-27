@@ -82,6 +82,12 @@ QPushButton#mode[on="true"] { border-color: #ffb938; }
 QPushButton#choice { background: #222a43; text-align: left; padding: 11px 16px; border-radius: 12px; }
 QPushButton#choice:hover { background: #303a5a; }
 QPushButton#choice[on="true"] { border-color: #ffb938; }
+QPushButton#pick { padding: 8px 14px; }
+QPushButton#remove { background: rgba(14, 18, 32, 230); border-radius: 14px; padding: 0; }
+QPushButton#remove:hover { background: #ff8566; }
+QToolButton#coverchoice { background: #222a43; color: #f1f2f7; border: 2px solid transparent; border-radius: 12px; padding: 8px 4px; font-weight: 600; font-size: 13px; }
+QToolButton#coverchoice:hover { background: #303a5a; }
+QToolButton#coverchoice:focus { border-color: #f1f2f7; }
 QPushButton#pcmenuitem { background: transparent; text-align: left; padding: 9px 12px; border: none; border-radius: 10px; font-weight: 500; }
 QPushButton#pcmenuitem:hover { background: #222a43; }
 QLineEdit, QComboBox, QSpinBox, QTextEdit, QPlainTextEdit, QListWidget { background: #0e1220; color: #f1f2f7; border: 1px solid #303a5a; border-radius: 9px; padding: 8px 12px; selection-background-color: #ffb938; selection-color: #251a04; }
@@ -110,6 +116,40 @@ QColor mixColor(const QColor &a, const QColor &b, qreal t) {
   return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
                           a.greenF() + (b.greenF() - a.greenF()) * t,
                           a.blueF() + (b.blueF() - a.blueF()) * t);
+}
+
+QPainterPath iconPath(const QString &name) {
+  QPainterPath path;
+  if (name == QLatin1String("pin")) {
+    path.moveTo(9, 4);
+    path.lineTo(15, 4);
+    path.moveTo(10, 4);
+    path.lineTo(10, 9);
+    path.lineTo(7, 12);
+    path.lineTo(17, 12);
+    path.lineTo(14, 9);
+    path.lineTo(14, 4);
+    path.moveTo(12, 12);
+    path.lineTo(12, 20);
+  } else if (name == QLatin1String("check")) {
+    path.moveTo(5, 12.5);
+    path.lineTo(9.5, 17);
+    path.lineTo(19, 7.5);
+  } else if (name == QLatin1String("close")) {
+    path.moveTo(6, 6);
+    path.lineTo(18, 18);
+    path.moveTo(18, 6);
+    path.lineTo(6, 18);
+  } else if (name == QLatin1String("next")) {
+    path.moveTo(9, 5);
+    path.lineTo(16, 12);
+    path.lineTo(9, 19);
+  } else if (name == QLatin1String("back")) {
+    path.moveTo(15, 5);
+    path.lineTo(8, 12);
+    path.lineTo(15, 19);
+  }
+  return path;
 }
 
 } // namespace
@@ -222,6 +262,19 @@ QPushButton *button(const QString &text, const QString &kind, QWidget *parent) {
   widget->setCursor(Qt::PointingHandCursor);
   widget->setFocusPolicy(Qt::StrongFocus);
   return widget;
+}
+
+QIcon icon(const QString &name, const QColor &color, int size) {
+  QPixmap pixmap(size, size);
+  pixmap.fill(Qt::transparent);
+  QPainter painter(&pixmap);
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  painter.scale(size / 24.0, size / 24.0);
+  painter.setPen(QPen(color, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.setBrush(Qt::NoBrush);
+  painter.drawPath(iconPath(name));
+  painter.end();
+  return QIcon(pixmap);
 }
 
 QFrame *divider(QWidget *parent) {
@@ -437,17 +490,44 @@ void Theme::CoverTile::setTag(const QString &tag) {
   update();
 }
 
+void Theme::CoverTile::setHint(const QString &hint) {
+  if (hint_ == hint) return;
+  hint_ = hint;
+  const int coverHeight = (width_ - 8) * 3 / 2;
+  setFixedSize(width_, 4 + coverHeight + 8 + 22 + (hint_.isEmpty() ? 0 : 18) + 2);
+  update();
+}
+
+void Theme::CoverTile::setSelected(bool selected) {
+  if (selected_ == selected) return;
+  selected_ = selected;
+  update();
+}
+
 void Theme::CoverTile::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
   const int coverHeight = (width_ - 8) * 3 / 2;
   const QRect cover(4, 4, width_ - 8, coverHeight);
-  if (hasFocus() || hover_) {
+  if (hasFocus() || hover_ || selected_) {
     painter.setPen(QPen(hasFocus() ? Theme::Text : Theme::Sun, 3.0));
     painter.setBrush(Qt::NoBrush);
     painter.drawRoundedRect(QRectF(cover).adjusted(-1.5, -1.5, 1.5, 1.5), 11.0, 11.0);
   }
   Theme::paintCover(painter, cover, name_, artPath_, true);
+  if (selected_) {
+    const QPointF center(cover.right() - 16, cover.top() + 16);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Theme::Sun);
+    painter.drawEllipse(center, 12.0, 12.0);
+    painter.save();
+    painter.translate(center.x() - 8.0, center.y() - 8.0);
+    painter.scale(16.0 / 24.0, 16.0 / 24.0);
+    painter.setPen(QPen(Theme::SunInk, 2.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(iconPath(QStringLiteral("check")));
+    painter.restore();
+  }
   if (!tag_.isEmpty()) {
     QFont font(QStringLiteral("Figtree"));
     font.setPixelSize(12);
@@ -465,23 +545,12 @@ void Theme::CoverTile::paintEvent(QPaintEvent *) {
   const int nameTop = cover.bottom() + 10;
   int textLeft = 4;
   if (pinned_) {
-    const qreal scale = 16.0 / 24.0;
-    QPainterPath pin;
-    pin.moveTo(9 * scale, 4 * scale);
-    pin.lineTo(15 * scale, 4 * scale);
-    pin.moveTo(10 * scale, 4 * scale);
-    pin.lineTo(10 * scale, 9 * scale);
-    pin.lineTo(7 * scale, 12 * scale);
-    pin.lineTo(17 * scale, 12 * scale);
-    pin.lineTo(14 * scale, 9 * scale);
-    pin.lineTo(14 * scale, 4 * scale);
-    pin.moveTo(12 * scale, 12 * scale);
-    pin.lineTo(12 * scale, 20 * scale);
     painter.save();
-    painter.translate(6, nameTop + 2);
-    painter.setPen(QPen(Theme::Sun, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.translate(5, nameTop + 2);
+    painter.scale(16.0 / 24.0, 16.0 / 24.0);
+    painter.setPen(QPen(Theme::Sun, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.setBrush(Qt::NoBrush);
-    painter.drawPath(pin);
+    painter.drawPath(iconPath(QStringLiteral("pin")));
     painter.restore();
     textLeft = 27;
   }
@@ -494,6 +563,16 @@ void Theme::CoverTile::paintEvent(QPaintEvent *) {
   const QRect nameRect(textLeft, nameTop, width_ - textLeft - 4, 22);
   painter.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter,
                    metrics.elidedText(name_, Qt::ElideRight, nameRect.width()));
+  if (!hint_.isEmpty()) {
+    QFont hintFont(QStringLiteral("Figtree"));
+    hintFont.setPixelSize(12);
+    painter.setFont(hintFont);
+    painter.setPen(Theme::Quiet);
+    const QFontMetrics hintMetrics(hintFont);
+    const QRect hintRect(textLeft, nameTop + 20, width_ - textLeft - 4, 16);
+    painter.drawText(hintRect, Qt::AlignLeft | Qt::AlignVCenter,
+                     hintMetrics.elidedText(hint_, Qt::ElideRight, hintRect.width()));
+  }
 }
 
 void Theme::CoverTile::keyPressEvent(QKeyEvent *event) {
@@ -543,7 +622,7 @@ Theme::Sheet::Sheet(QWidget *parent, bool wide) : QDialog(parent) {
   actions_->setSpacing(10);
   actions_->addStretch();
   layout->addLayout(actions_);
-  if (wide) resize(640, 560);
+  if (wide) resize(980, 700);
   else setMinimumWidth(440);
 }
 
