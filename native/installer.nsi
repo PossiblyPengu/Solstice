@@ -27,9 +27,7 @@ Section "Solstice" SecMain
   File /r "dist\windows\*"
 
   CreateShortcut "$DESKTOP\Solstice.lnk" "$INSTDIR\solstice.exe"
-  CreateDirectory "$SMPROGRAMS\Solstice"
-  CreateShortcut "$SMPROGRAMS\Solstice\Solstice.lnk" "$INSTDIR\solstice.exe"
-  CreateShortcut "$SMPROGRAMS\Solstice\Uninstall Solstice.lnk" "$INSTDIR\Uninstall Solstice.exe"
+  CreateShortcut "$SMPROGRAMS\Solstice.lnk" "$INSTDIR\solstice.exe"
 
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Solstice" "DisplayName" "Solstice"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Solstice" "DisplayVersion" "${VERSION}"
@@ -52,6 +50,7 @@ Section "Uninstall"
   no_host:
 
   Delete "$DESKTOP\Solstice.lnk"
+  Delete "$SMPROGRAMS\Solstice.lnk"
   Delete "$SMPROGRAMS\Solstice\Solstice.lnk"
   Delete "$SMPROGRAMS\Solstice\Uninstall Solstice.lnk"
   RMDir "$SMPROGRAMS\Solstice"
