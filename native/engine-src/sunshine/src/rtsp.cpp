@@ -640,6 +640,20 @@ namespace rtsp_stream {
       return (int) _session_slots->size();
     }
 
+    /**
+     * @brief Take a snapshot of all active streaming sessions.
+     * @return Details of each active session.
+     */
+    std::vector<session_info_t> active_sessions() {
+      auto lg = _session_slots.lock();
+      std::vector<session_info_t> out;
+      out.reserve(_session_slots->size());
+      for (const auto &session : *_session_slots) {
+        out.push_back(stream::session::info(*session));
+      }
+      return out;
+    }
+
     safe::event_t<std::shared_ptr<launch_session_t>> launch_event;  ///< Launch event.
 
     /**
@@ -755,6 +769,15 @@ namespace rtsp_stream {
     server.clear(false);
 
     return server.session_count();
+  }
+
+  /**
+   * @brief Take a snapshot of all active streaming sessions.
+   *
+   * @return Details of each active session.
+   */
+  std::vector<session_info_t> active_sessions() {
+    return server.active_sessions();
   }
 
   void terminate_sessions() {

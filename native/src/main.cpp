@@ -37,6 +37,7 @@ int selfTest() {
   options.input.swapButtons = true;
   options.input.captureSystemKeys = QStringLiteral("never");
   options.input.absoluteMouse = true;
+  options.statusEvents = true;
   const QStringList args = Engine::streamArgs(options);
   const QStringList expected = {
     QStringLiteral("stream"), QStringLiteral("--no-quit-after"), QStringLiteral("--game-optimization"),
@@ -45,6 +46,11 @@ int selfTest() {
     QStringLiteral("--bitrate"), QStringLiteral("15000"), QStringLiteral("--video-codec"), QStringLiteral("HEVC"),
     QStringLiteral("--no-hdr"), QStringLiteral("--swap-gamepad-buttons"), QStringLiteral("--capture-system-keys"),
     QStringLiteral("never"), QStringLiteral("--absolute-mouse"),
+    QStringLiteral("--status-json"), QStringLiteral("--no-yuv444"), QStringLiteral("--no-frame-pacing"),
+    QStringLiteral("--audio-config"), QStringLiteral("stereo"), QStringLiteral("--video-decoder"), QStringLiteral("auto"),
+    QStringLiteral("--no-reverse-scroll-direction"), QStringLiteral("--keep-awake"), QStringLiteral("--multi-controller"),
+    QStringLiteral("--no-mute-on-focus-loss"), QStringLiteral("--no-background-gamepad"),
+    QStringLiteral("--no-touchscreen-trackpad"),
   };
   if (args != expected) {
     qCritical() << "stream args mismatch" << args;

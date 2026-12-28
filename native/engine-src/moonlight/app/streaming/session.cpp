@@ -40,6 +40,9 @@
 #include <QGuiApplication>
 #include <QCursor>
 #include <QScreen>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <cstdio>
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QQuickOpenGLUtils>
@@ -71,7 +74,9 @@ void Session::clStageStarting(int stage)
     // We know this is called on the same thread as LiStartConnection()
     // which happens to be the main thread, so it's cool to interact
     // with the GUI in these callbacks.
-    emit s_ActiveSession->stageStarting(QString::fromLocal8Bit(LiGetStageName(stage)));
+    const QString stageName = QString::fromLocal8Bit(LiGetStageName(stage));
+    s_ActiveSession->emitStatusJson(QStringLiteral("stage"), QJsonObject{{QStringLiteral("stage"), stageName}});
+    emit s_ActiveSession->stageStarting(stageName);
 }
 
 void Session::clStageFailed(int stage, int errorCode)
@@ -80,9 +85,15 @@ void Session::clStageFailed(int stage, int errorCode)
     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
     s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
 
+    const QString stageName = QString::fromLocal8Bit(LiGetStageName(stage));
+    QJsonObject fields;
+    fields[QStringLiteral("stage")] = stageName;
+    fields[QStringLiteral("code")] = errorCode;
+    s_ActiveSession->emitStatusJson(QStringLiteral("stage_failed"), fields);
+
     char failingPorts[128];
     LiStringifyPortFlags(portFlags, ", ", failingPorts, sizeof(failingPorts));
-    emit s_ActiveSession->stageFailed(QString::fromLocal8Bit(LiGetStageName(stage)), errorCode, QString(failingPorts));
+    emit s_ActiveSession->stageFailed(stageName, errorCode, QString(failingPorts));
 }
 
 void Session::clConnectionTerminated(int errorCode)
@@ -90,47 +101,82 @@ void Session::clConnectionTerminated(int errorCode)
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
     s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
 
+    QString message;
+    QString reason = QStringLiteral("error");
+    bool unexpected = false;
+
     // Display the termination dialog if this was not intended
     switch (errorCode) {
     case ML_ERROR_GRACEFUL_TERMINATION:
+        reason = QStringLiteral("graceful");
         break;
 
     case ML_ERROR_NO_VIDEO_TRAFFIC:
-        s_ActiveSession->m_UnexpectedTermination = true;
+        unexpected = true;
+        reason = QStringLiteral("no_video_traffic");
 
-        char ports[128];
-        SDL_assert(portFlags != 0);
-        LiStringifyPortFlags(portFlags, ", ", ports, sizeof(ports));
-        emit s_ActiveSession->displayLaunchError(tr("No video received from host.") + "\n\n"+
-                                                 tr("Check your firewall and port forwarding rules for port(s): %1").arg(ports));
+        {
+            char ports[128];
+            SDL_assert(portFlags != 0);
+            LiStringifyPortFlags(portFlags, ", ", ports, sizeof(ports));
+            message = tr("No video received from host.") + "\n\n"+
+                      tr("Check your firewall and port forwarding rules for port(s): %1").arg(ports);
+        }
         break;
 
     case ML_ERROR_NO_VIDEO_FRAME:
-        s_ActiveSession->m_UnexpectedTermination = true;
-        emit s_ActiveSession->displayLaunchError(tr("Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection."));
+        unexpected = true;
+        reason = QStringLiteral("no_video_frame");
+        message = tr("Your network connection isn't performing well. Reduce your video bitrate setting or try a faster connection.");
         break;
 
     case ML_ERROR_PROTECTED_CONTENT:
+        unexpected = true;
+        reason = QStringLiteral("protected_content");
+        message = tr("Something went wrong on your host PC when starting the stream.") + "\n\n" +
+                  tr("Make sure you don't have any DRM-protected content open on your host PC. You can also try restarting your host PC.");
+        break;
+
     case ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
-        s_ActiveSession->m_UnexpectedTermination = true;
-        emit s_ActiveSession->displayLaunchError(tr("Something went wrong on your host PC when starting the stream.") + "\n\n" +
-                                                 tr("Make sure you don't have any DRM-protected content open on your host PC. You can also try restarting your host PC."));
+        unexpected = true;
+        reason = QStringLiteral("early_termination");
+        message = tr("Something went wrong on your host PC when starting the stream.") + "\n\n" +
+                  tr("Make sure you don't have any DRM-protected content open on your host PC. You can also try restarting your host PC.");
         break;
 
     case ML_ERROR_FRAME_CONVERSION:
-        s_ActiveSession->m_UnexpectedTermination = true;
-        emit s_ActiveSession->displayLaunchError(tr("The host PC reported a fatal video encoding error.") + "\n\n" +
-                                                 tr("Try disabling HDR mode, changing the streaming resolution, or changing your host PC's display resolution."));
+        unexpected = true;
+        reason = QStringLiteral("frame_conversion");
+        message = tr("The host PC reported a fatal video encoding error.") + "\n\n" +
+                  tr("Try disabling HDR mode, changing the streaming resolution, or changing your host PC's display resolution.");
         break;
 
     default:
-        s_ActiveSession->m_UnexpectedTermination = true;
-
-        // We'll assume large errors are hex values
-        bool hexError = qAbs(errorCode) > 1000;
-        emit s_ActiveSession->displayLaunchError(tr("Connection terminated") + "\n\n" +
-                                                 tr("Error code: %1").arg(errorCode, hexError ? 8 : 0, hexError ? 16 : 10, QChar('0')));
+        unexpected = true;
+        {
+            // We'll assume large errors are hex values
+            bool hexError = qAbs(errorCode) > 1000;
+            message = tr("Connection terminated") + "\n\n" +
+                      tr("Error code: %1").arg(errorCode, hexError ? 8 : 0, hexError ? 16 : 10, QChar('0'));
+        }
         break;
+    }
+
+    if (unexpected) {
+        s_ActiveSession->m_UnexpectedTermination = true;
+    }
+
+    QJsonObject fields;
+    fields[QStringLiteral("code")] = errorCode;
+    fields[QStringLiteral("reason")] = reason;
+    fields[QStringLiteral("fatal")] = unexpected;
+    if (!message.isEmpty()) {
+        fields[QStringLiteral("message")] = message;
+    }
+    s_ActiveSession->emitStatusJson(QStringLiteral("ended"), fields);
+
+    if (!message.isEmpty()) {
+        emit s_ActiveSession->displayLaunchError(message);
     }
 
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -564,8 +610,9 @@ bool Session::populateDecoderProperties(SDL_Window* window)
     return true;
 }
 
-Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *preferences)
+Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *preferences, bool statusJson)
     : m_Preferences(preferences ? preferences : StreamingPreferences::get()),
+      m_StatusJson(statusJson),
       m_IsFullScreen(m_Preferences->windowMode != StreamingPreferences::WM_WINDOWED || !WMUtils::isRunningDesktopEnvironment()),
       m_Computer(computer),
       m_App(app),
@@ -586,6 +633,21 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_AudioSampleCount(0),
       m_DropAudioEndTime(0)
 {
+    connect(this, &Session::displayLaunchError, this, [this](const QString &text) {
+        emitStatusJson(QStringLiteral("error"), QJsonObject{{QStringLiteral("message"), text}});
+    }, Qt::DirectConnection);
+}
+
+void Session::emitStatusJson(const QString &event, const QJsonObject &fields)
+{
+    if (!m_StatusJson) {
+        return;
+    }
+    QJsonObject object = fields;
+    object.insert(QStringLiteral("event"), event);
+    const QByteArray line = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    fprintf(stdout, "SOLSTICE_EVENT %s\n", line.constData());
+    fflush(stdout);
 }
 
 Session::~Session()
@@ -1270,6 +1332,12 @@ private:
 
     void run() override
     {
+        {
+            QJsonObject fields;
+            fields[QStringLiteral("port_test_result")] = m_Session->m_PortTestResults;
+            m_Session->emitStatusJson(QStringLiteral("finished"), fields);
+        }
+
         // Only quit the running app if our session terminated gracefully
         bool shouldQuit =
                 !m_Session->m_UnexpectedTermination &&
@@ -1710,6 +1778,16 @@ bool Session::startConnectionAsync()
         // We already displayed an error dialog in the stage failure
         // listener.
         return false;
+    }
+
+    {
+        QJsonObject fields;
+        fields[QStringLiteral("width")] = m_StreamConfig.width;
+        fields[QStringLiteral("height")] = m_StreamConfig.height;
+        fields[QStringLiteral("fps")] = m_StreamConfig.fps;
+        fields[QStringLiteral("bitrate")] = m_StreamConfig.bitrate;
+        fields[QStringLiteral("hdr")] = LiGetCurrentHostDisplayHdrMode();
+        emitStatusJson(QStringLiteral("connected"), fields);
     }
 
     emit connectionStarted();

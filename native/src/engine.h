@@ -36,6 +36,18 @@ struct StreamOptions {
   InputChoice input;
   QString launchName;
   bool performanceOverlay = false;
+  bool statusEvents = false;
+  bool yuv444 = false;
+  bool framePacing = false;
+  QString audioConfig = QStringLiteral("stereo");
+  QString videoDecoder = QStringLiteral("auto");
+  bool reverseScroll = false;
+  bool keepAwake = true;
+  bool multiController = true;
+  bool muteOnFocusLoss = false;
+  bool backgroundGamepad = false;
+  bool touchscreenTrackpad = false;
+  int packetSize = 0;
 };
 
 class Engine : public QObject {
@@ -51,6 +63,7 @@ public:
 
   void refresh();
   bool available() const;
+  bool supportsStatusEvents() const;
   QString label() const;
   QString path() const;
   QString version();
@@ -118,6 +131,7 @@ private:
   void runPairInEngineWindow(const QString &address, const QString &pin);
   void feedStats(const QByteArray &chunk);
   void parseStatsLine(const QString &line);
+  void handleStatusEvent(const QString &json);
   void stopProcess(QProcess *process, bool force = false);
   void failStream(const QString &message);
   void checkWake();

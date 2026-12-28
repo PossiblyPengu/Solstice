@@ -1275,6 +1275,42 @@ namespace confighttp {
   }
 
   /**
+   * @brief Get the active streaming sessions.
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   *
+   * @api_examples{/api/streams| GET| null}
+   */
+  void getStreams(const resp_https_t &response, const req_https_t &request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    nlohmann::json streams = nlohmann::json::array();
+    for (const auto &stream : rtsp_stream::active_sessions()) {
+      nlohmann::json entry;
+      entry["client_name"] = stream.client_name;
+      entry["address"] = stream.address;
+      entry["width"] = stream.width;
+      entry["height"] = stream.height;
+      entry["fps"] = stream.fps;
+      entry["bitrate"] = stream.bitrate;
+      entry["codec"] = stream.codec;
+      entry["hdr"] = stream.hdr;
+      entry["encoder"] = stream.encoder;
+      entry["state"] = stream.state;
+      streams.push_back(std::move(entry));
+    }
+
+    nlohmann::json output_tree;
+    output_tree["streams"] = streams;
+    output_tree["status"] = true;
+    send_response(response, output_tree);
+  }
+
+  /**
    * @brief Enable or disable a client.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
@@ -2360,6 +2396,7 @@ namespace confighttp {
     server.resource["^/api/apps/([0-9]+)$"]["DELETE"] = deleteApp;
     server.resource["^/api/apps/close$"]["POST"] = closeApp;
     server.resource["^/api/clients/list$"]["GET"] = getClients;
+    server.resource["^/api/streams$"]["GET"] = getStreams;
     server.resource["^/api/clients/unpair$"]["POST"] = unpair;
     server.resource["^/api/clients/unpair-all$"]["POST"] = unpairAll;
     server.resource["^/api/clients/update$"]["POST"] = updateClient;

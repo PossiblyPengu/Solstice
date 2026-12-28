@@ -316,6 +316,12 @@ StreamCommandLineParser::StreamCommandLineParser()
         {"software", StreamingPreferences::VDS_FORCE_SOFTWARE},
         {"hardware", StreamingPreferences::VDS_FORCE_HARDWARE},
     };
+    m_RendererMap = {
+        {"auto",    StreamingPreferences::RS_AUTO},
+        {"vulkan",  StreamingPreferences::RS_VULKAN},
+        {"metal",   StreamingPreferences::RS_METAL},
+        {"avsbdl",  StreamingPreferences::RS_AVSBDL},
+    };
     m_CaptureSysKeysModeMap = {
         {"never",      StreamingPreferences::CSK_OFF},
         {"fullscreen", StreamingPreferences::CSK_FULLSCREEN},
@@ -371,6 +377,8 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addChoiceOption("capture-system-keys", "capture system key combos", m_CaptureSysKeysModeMap.keys());
     parser.addChoiceOption("video-codec", "video codec", m_VideoCodecMap.keys());
     parser.addChoiceOption("video-decoder", "video decoder", m_VideoDecoderMap.keys());
+    parser.addChoiceOption("renderer", "video renderer", m_RendererMap.keys());
+    parser.addFlagOption("status-json", "JSON status events on stdout");
 
     if (!parser.parse(args)) {
         parser.showError(parser.errorText());
@@ -506,6 +514,14 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
         preferences->videoDecoderSelection = mapValue(m_VideoDecoderMap, parser.getChoiceOptionValue("video-decoder"));
     }
 
+    // Resolve --renderer option
+    if (parser.isSet("renderer")) {
+        preferences->rendererSelection = mapValue(m_RendererMap, parser.getChoiceOptionValue("renderer"));
+    }
+
+    // Status events are not a streaming preference, they belong to the CLI
+    m_StatusJson = parser.isSet("status-json");
+
     // This method will not return and terminates the process if --version or
     // --help is specified
     parser.handleHelpAndVersionOptions();
@@ -531,6 +547,11 @@ QString StreamCommandLineParser::getHost() const
 QString StreamCommandLineParser::getAppName() const
 {
     return m_AppName;
+}
+
+bool StreamCommandLineParser::isStatusJson() const
+{
+    return m_StatusJson;
 }
 
 ListCommandLineParser::ListCommandLineParser()

@@ -6,12 +6,29 @@
 
 // standard includes
 #include <atomic>
+#include <string>
+#include <vector>
 
 // local includes
 #include "crypto.h"
 #include "thread_safe.h"
 
 namespace rtsp_stream {
+  /**
+   * @brief Description of an active streaming session.
+   */
+  struct session_info_t {
+    std::string client_name;  ///< Friendly client name supplied during pairing.
+    std::string address;  ///< Address of the connected client.
+    int width;  ///< Negotiated stream width in pixels.
+    int height;  ///< Negotiated stream height in pixels.
+    int fps;  ///< Negotiated stream frame rate.
+    int bitrate;  ///< Negotiated video bitrate in kbps.
+    std::string codec;  ///< Video codec name ("h264", "hevc" or "av1").
+    bool hdr;  ///< Whether the client requested HDR.
+    std::string encoder;  ///< Encoder backend in use.
+    std::string state;  ///< Session lifecycle state.
+  };
   constexpr auto RTSP_SETUP_PORT = 21;  ///< GameStream base-port offset used for the RTSP setup listener.
 
   /**
@@ -64,6 +81,12 @@ namespace rtsp_stream {
    * @return Count of active sessions.
    */
   int session_count();
+
+  /**
+   * @brief Take a snapshot of all active streaming sessions.
+   * @return Identifying details of each active session.
+   */
+  std::vector<session_info_t> active_sessions();
 
   /**
    * @brief Terminates all running streaming sessions.

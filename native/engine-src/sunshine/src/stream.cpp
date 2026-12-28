@@ -31,6 +31,7 @@ extern "C" {
 #include "network.h"
 #include "platform/common.h"
 #include "process.h"
+#include "rtsp.h"
 #include "stream.h"
 #include "sync.h"
 #include "system_tray.h"
@@ -553,6 +554,8 @@ namespace stream {
     std::uint32_t launch_session_id;  ///< RTSP launch-session ID associated with this stream.
     std::string client_cert;  ///< PEM certificate for the paired client owning the stream.
     std::string input_session_id;  ///< Stable client identity used to retain input devices across resume.
+    std::string client_name;  ///< Friendly client name supplied during pairing.
+    std::string address;  ///< Address of the connected client.
 
     safe::mail_raw_t::event_t<bool> shutdown_event;  ///< Event raised when the stream should shut down.
     safe::signal_t controlEnd;  ///< Signal raised when the control channel exits.
@@ -2195,6 +2198,47 @@ namespace stream {
     }
 
     /**
+     * @brief Retrieve identifying details for an active streaming session.
+     */
+    rtsp_stream::session_info_t info(session_t &session) {
+      rtsp_stream::session_info_t out;
+      out.client_name = session.client_name;
+      out.address = session.address;
+      out.width = session.config.monitor.width;
+      out.height = session.config.monitor.height;
+      out.fps = session.config.monitor.framerate;
+      out.bitrate = session.config.monitor.bitrate;
+      switch (session.config.monitor.videoFormat) {
+        case 1:
+          out.codec = "hevc";
+          break;
+        case 2:
+          out.codec = "av1";
+          break;
+        default:
+          out.codec = "h264";
+          break;
+      }
+      out.hdr = session.config.monitor.dynamicRange != 0;
+      out.encoder = std::string {video::active_encoder_name()};
+      switch (session.state.load(std::memory_order_relaxed)) {
+        case state_e::RUNNING:
+          out.state = "running";
+          break;
+        case state_e::STARTING:
+          out.state = "starting";
+          break;
+        case state_e::STOPPING:
+          out.state = "stopping";
+          break;
+        case state_e::STOPPED:
+          out.state = "stopped";
+          break;
+      }
+      return out;
+    }
+
+    /**
      * @brief Stop the active streaming session and prevent new packets from being queued.
      */
     void stop(session_t &session) {
@@ -2271,6 +2315,7 @@ namespace stream {
       }
 
       session.control.expected_peer_address = addr_string;
+      session.address = addr_string;
       BOOST_LOG(debug) << "Expecting incoming session connections from "sv << addr_string;
 
       // Insert this session into the session list
@@ -2316,6 +2361,7 @@ namespace stream {
       session->launch_session_id = launch_session.id;
       session->client_cert = launch_session.client_cert;
       session->input_session_id = launch_session.client_cert.empty() ? launch_session.unique_id : launch_session.client_cert;
+      session->client_name = launch_session.client_name;
 
       session->config = config;
 

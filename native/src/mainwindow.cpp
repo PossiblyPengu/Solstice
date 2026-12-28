@@ -2453,6 +2453,92 @@ void MainWindow::rebuildSettingsPane() {
     connect(confirmQuit_, &Theme::Switch::toggled, this, [this](bool on) { config_->confirmQuit = on; config_->save(); });
     settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Confirm before quitting"),
       QStringLiteral("Ask before ending a stream or quitting the game on the PC, since the game may not have saved."), confirmQuit_, body));
+    settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("Stream options"), QStringLiteral("subhead"), body));
+    auto addStreamSwitch = [&](const QString &title, const QString &hint, bool current, std::function<void(bool)> save) {
+      auto *sw = new Theme::Switch(body);
+      sw->setChecked(current);
+      connect(sw, &Theme::Switch::toggled, this, [this, save](bool on) {
+        save(on);
+        config_->save();
+      });
+      settingsBodyLayout_->addWidget(Theme::row(title, hint, sw, body));
+    };
+    addStreamSwitch(QStringLiteral("YUV 4:4:4 colour"),
+      QStringLiteral("Sharper text and colour. Needs a host and GPU that support it."),
+      config_->yuv444, [this](bool on) { config_->yuv444 = on; });
+    addStreamSwitch(QStringLiteral("Frame pacing"),
+      QStringLiteral("Smooth uneven frame times, at the cost of a little delay."),
+      config_->framePacing, [this](bool on) { config_->framePacing = on; });
+    addStreamSwitch(QStringLiteral("Keep the screen awake"),
+      QStringLiteral("Stop the Deck sleeping while streaming."),
+      config_->keepAwake, [this](bool on) { config_->keepAwake = on; });
+    addStreamSwitch(QStringLiteral("Reverse scroll direction"),
+      QStringLiteral("Invert mouse wheel and touchpad scrolling."),
+      config_->reverseScroll, [this](bool on) { config_->reverseScroll = on; });
+    addStreamSwitch(QStringLiteral("Touchscreen as a trackpad"),
+      QStringLiteral("Drag the cursor instead of tapping where you touch."),
+      config_->touchscreenTrackpad, [this](bool on) { config_->touchscreenTrackpad = on; });
+    addStreamSwitch(QStringLiteral("Background gamepad input"),
+      QStringLiteral("Send the controller to the PC even while the stream is not in front."),
+      config_->backgroundGamepad, [this](bool on) { config_->backgroundGamepad = on; });
+    addStreamSwitch(QStringLiteral("Mute when not in focus"),
+      QStringLiteral("Silence a stream while another window is in front."),
+      config_->muteOnFocusLoss, [this](bool on) { config_->muteOnFocusLoss = on; });
+    addStreamSwitch(QStringLiteral("Multiple controllers"),
+      QStringLiteral("Allow more than one controller in the same stream."),
+      config_->multiController, [this](bool on) { config_->multiController = on; });
+    const QString audioLabel = config_->audioConfig == QLatin1String("5.1-surround") ? QStringLiteral("5.1 surround")
+      : config_->audioConfig == QLatin1String("7.1-surround") ? QStringLiteral("7.1 surround") : QStringLiteral("Stereo");
+    auto *audio = Theme::button(audioLabel + QStringLiteral("  \u203a"), QStringLiteral("pick"), body);
+    connect(audio, &QPushButton::clicked, this, [this]() {
+      chooseValue(QStringLiteral("Audio layout"),
+                  {{QStringLiteral("stereo"), QStringLiteral("Stereo")},
+                   {QStringLiteral("5.1-surround"), QStringLiteral("5.1 surround")},
+                   {QStringLiteral("7.1-surround"), QStringLiteral("7.1 surround")}},
+                  config_->audioConfig, [this](const QString &value) {
+                    config_->audioConfig = value;
+                    config_->save();
+                    rebuildSettingsPane();
+                  });
+    });
+    settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Audio"),
+      QStringLiteral("How many channels the PC sends."), audio, body));
+    const QString decoderLabel = config_->videoDecoder == QLatin1String("hardware") ? QStringLiteral("Hardware only")
+      : config_->videoDecoder == QLatin1String("software") ? QStringLiteral("Software only") : QStringLiteral("Automatic");
+    auto *decoder = Theme::button(decoderLabel + QStringLiteral("  \u203a"), QStringLiteral("pick"), body);
+    connect(decoder, &QPushButton::clicked, this, [this]() {
+      chooseValue(QStringLiteral("Video decoder"),
+                  {{QStringLiteral("auto"), QStringLiteral("Automatic")},
+                   {QStringLiteral("hardware"), QStringLiteral("Hardware only")},
+                   {QStringLiteral("software"), QStringLiteral("Software only")}},
+                  config_->videoDecoder, [this](const QString &value) {
+                    config_->videoDecoder = value;
+                    config_->save();
+                    rebuildSettingsPane();
+                  });
+    });
+    settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Video decoder"),
+      QStringLiteral("Hardware is faster; software works on more graphics drivers."), decoder, body));
+    const QString packetLabel = config_->packetSize >= 1024 ? QStringLiteral("%1 bytes").arg(config_->packetSize) : QStringLiteral("Automatic");
+    auto *packet = Theme::button(packetLabel + QStringLiteral("  \u203a"), QStringLiteral("pick"), body);
+    connect(packet, &QPushButton::clicked, this, [this]() {
+      chooseValue(QStringLiteral("Packet size"),
+                  {{QStringLiteral("0"), QStringLiteral("Automatic")},
+                   {QStringLiteral("1024"), QStringLiteral("1024 bytes")},
+                   {QStringLiteral("1392"), QStringLiteral("1392 bytes")},
+                   {QStringLiteral("1472"), QStringLiteral("1472 bytes")}},
+                  QString::number(config_->packetSize), [this](const QString &value) {
+                    config_->packetSize = value.toInt();
+                    config_->save();
+                    rebuildSettingsPane();
+                  }, QStringLiteral("Bytes, 1024 to 65535"), [](const QString &text) {
+                    bool ok = false;
+                    const int value = text.trimmed().toInt(&ok);
+                    return ok && ((value >= 1024 && value <= 65535) || value == 0) ? QString::number(value) : QString();
+                  });
+    });
+    settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Packet size"),
+      QStringLiteral("Smaller packets can help on a poor network."), packet, body));
     settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("With a keyboard"), QStringLiteral("subhead"), body));
     auto addHotkeyRow = [&](const QString &title, const QString &hint, const QString &name) {
       auto *control = new QWidget(body);
@@ -3008,7 +3094,7 @@ void MainWindow::rebuildHostOverview() {
         QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/nefarius/ViGEmBus/releases/latest")));
       });
       hostLayout_->addWidget(Theme::row(QStringLiteral("Controllers do not work in games yet"),
-        QStringLiteral("The Deck's buttons reach Windows games through a free driver, ViGEmBus. Run its setup, then come back here."), driver, hostContent_));
+        QStringLiteral("The Deck's buttons reach Windows games through a virtual controller driver: ViGEmBus (free, Xbox 360 and DualShock 4) or Sunshine's Virtual HID Driver."), driver, hostContent_));
     }
     if (firewallMissing) {
       auto *allow = Theme::button(QStringLiteral("Allow"), QStringLiteral("primary"), hostContent_);
@@ -3206,7 +3292,7 @@ void MainWindow::rebuildHostSettings() {
   matchScreen->setChecked(options.matchScreen);
   connect(matchScreen, &Theme::Switch::toggled, this, [this, options](bool on) {
     QString message;
-    if (!host_->setOptions(on, options.gamepad, &message)) {
+    if (!host_->setOptions(on, options.gamepad, options.gamepadDriver, &message)) {
       notify(message.isEmpty() ? QStringLiteral("The host settings could not be saved.") : message, true);
     }
     rebuildHost();
@@ -3218,9 +3304,9 @@ void MainWindow::rebuildHostSettings() {
   connect(gamepad, &QPushButton::clicked, this, [this, options, match = options.matchScreen]() {
     QList<QPair<QString, QString>> choices;
     for (const QString &key : options.gamepads) choices.append({key, gamepadLabel(key)});
-    chooseValue(QStringLiteral("Controller type"), choices, options.gamepad, [this, match](const QString &value) {
+    chooseValue(QStringLiteral("Controller type"), choices, options.gamepad, [this, match, driver = options.gamepadDriver](const QString &value) {
       QString message;
-      if (!host_->setOptions(match, value, &message)) {
+      if (!host_->setOptions(match, value, driver, &message)) {
         notify(message.isEmpty() ? QStringLiteral("The host settings could not be saved.") : message, true);
       }
       rebuildHost();
@@ -3228,8 +3314,27 @@ void MainWindow::rebuildHostSettings() {
   });
   hostingLayout->addWidget(Theme::row(QStringLiteral("Controller type"),
     QStringLiteral("What games believe the Deck is."), gamepad, hostingCard));
+  const QString driverPolicy = options.gamepadDriver == QLatin1String("virtualhid") ? QStringLiteral("Virtual HID Driver only")
+    : options.gamepadDriver == QLatin1String("vigembus") ? QStringLiteral("ViGEmBus only") : QStringLiteral("Automatic");
+  auto *driverPick = Theme::button(driverPolicy + QStringLiteral("  \u203a"), QStringLiteral("pick"), hostingCard);
+  connect(driverPick, &QPushButton::clicked, this, [this, options]() {
+    chooseValue(QStringLiteral("Controller driver"),
+                {{QStringLiteral("all"), QStringLiteral("Automatic (Virtual HID Driver when available, else ViGEmBus)")},
+                 {QStringLiteral("virtualhid"), QStringLiteral("Virtual HID Driver only")},
+                 {QStringLiteral("vigembus"), QStringLiteral("ViGEmBus only")}},
+                options.gamepadDriver, [this, options](const QString &value) {
+                  QString message;
+                  if (!host_->setOptions(options.matchScreen, options.gamepad, value, &message)) {
+                    notify(message.isEmpty() ? QStringLiteral("The host settings could not be saved.") : message, true);
+                  }
+                  rebuildHost();
+                });
+  });
+  hostingLayout->addWidget(Theme::row(QStringLiteral("Controller driver"),
+    QStringLiteral("Virtual HID Driver covers every controller type; ViGEmBus handles Xbox 360 and DualShock 4."),
+    driverPick, hostingCard));
   const QString driver = host_->controllerDriver();
-  auto *vigem = Theme::button(QStringLiteral("Open ViGEmBus"), QStringLiteral("small"), hostingCard);
+  auto *vigem = Theme::button(QStringLiteral("Get ViGEmBus"), QStringLiteral("small"), hostingCard);
   connect(vigem, &QPushButton::clicked, this, []() {
     QDesktopServices::openUrl(QUrl(QStringLiteral("https://github.com/nefarius/ViGEmBus/releases/latest")));
   });
@@ -3237,8 +3342,8 @@ void MainWindow::rebuildHostSettings() {
     driver == QLatin1String("virtualhid")
       ? QStringLiteral("Virtual HID Driver found — every controller type is available.")
       : (driver == QLatin1String("vigembus")
-         ? QStringLiteral("ViGEmBus found — Xbox 360 and DualShock 4 controllers are available.")
-         : QStringLiteral("No controller driver found. Install ViGEmBus for Xbox 360 and DualShock 4 controllers.")),
+         ? QStringLiteral("ViGEmBus found — Xbox 360 and DualShock 4 work. Virtual HID Driver adds the rest.")
+         : QStringLiteral("No controller driver found. ViGEmBus is free and covers Xbox 360 and DualShock 4; Virtual HID Driver covers every type.")),
     vigem, hostingCard));
   auto *switchRole = Theme::button(QStringLiteral("Switch"), QString(), hostingCard);
   connect(switchRole, &QPushButton::clicked, this, [this]() {
@@ -3758,6 +3863,18 @@ void MainWindow::startStreamNow(const QString &hostId, const QString &name) {
   options.input = config_->streamingInput(host->id, name);
   options.launchName = config_->launchName(host->id, name);
   options.performanceOverlay = config_->statsOnStart;
+  options.statusEvents = engine_->supportsStatusEvents();
+  options.yuv444 = config_->yuv444;
+  options.framePacing = config_->framePacing;
+  options.audioConfig = config_->audioConfig;
+  options.videoDecoder = config_->videoDecoder;
+  options.reverseScroll = config_->reverseScroll;
+  options.keepAwake = config_->keepAwake;
+  options.multiController = config_->multiController;
+  options.muteOnFocusLoss = config_->muteOnFocusLoss;
+  options.backgroundGamepad = config_->backgroundGamepad;
+  options.touchscreenTrackpad = config_->touchscreenTrackpad;
+  options.packetSize = config_->packetSize;
   config_->recordStreamed(host->id, name);
   focusGame_ = name;
   lastDocked_ = isDocked();
@@ -3790,6 +3907,18 @@ void MainWindow::switchSessionPreset(const QString &mode) {
   options.input = config_->streamingInput(host->id, app);
   options.launchName = config_->launchName(host->id, app);
   options.performanceOverlay = config_->statsOnStart;
+  options.statusEvents = engine_->supportsStatusEvents();
+  options.yuv444 = config_->yuv444;
+  options.framePacing = config_->framePacing;
+  options.audioConfig = config_->audioConfig;
+  options.videoDecoder = config_->videoDecoder;
+  options.reverseScroll = config_->reverseScroll;
+  options.keepAwake = config_->keepAwake;
+  options.multiController = config_->multiController;
+  options.muteOnFocusLoss = config_->muteOnFocusLoss;
+  options.backgroundGamepad = config_->backgroundGamepad;
+  options.touchscreenTrackpad = config_->touchscreenTrackpad;
+  options.packetSize = config_->packetSize;
   engine_->switchStreamPreset(options);
   refreshOverlaySession();
 }

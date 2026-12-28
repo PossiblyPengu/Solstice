@@ -58,6 +58,17 @@ public:
   QHash<QString, QHash<QString, QString>> gameCommands;
   bool statsOnStart = false;
   bool confirmQuit = true;
+  bool yuv444 = false;
+  bool framePacing = false;
+  QString audioConfig = QStringLiteral("stereo");
+  QString videoDecoder = QStringLiteral("auto");
+  bool reverseScroll = false;
+  bool keepAwake = true;
+  bool multiController = true;
+  bool muteOnFocusLoss = false;
+  bool backgroundGamepad = false;
+  bool touchscreenTrackpad = false;
+  int packetSize = 0;
   QString role;
 
   Host *selectedHost();

@@ -273,6 +273,21 @@ void Config::fromJson(const QJsonObject &object) {
   }
   statsOnStart = object.value(QStringLiteral("statsOnStart")).toBool(false);
   confirmQuit = !object.contains(QStringLiteral("confirmQuit")) || object.value(QStringLiteral("confirmQuit")).toBool(true);
+  yuv444 = object.value(QStringLiteral("yuv444")).toBool(false);
+  framePacing = object.value(QStringLiteral("framePacing")).toBool(false);
+  const QString storedAudio = object.value(QStringLiteral("audioConfig")).toString(QStringLiteral("stereo"));
+  audioConfig = QStringList{QStringLiteral("stereo"), QStringLiteral("5.1-surround"), QStringLiteral("7.1-surround")}.contains(storedAudio)
+    ? storedAudio : QStringLiteral("stereo");
+  const QString storedDecoder = object.value(QStringLiteral("videoDecoder")).toString(QStringLiteral("auto"));
+  videoDecoder = QStringList{QStringLiteral("auto"), QStringLiteral("hardware"), QStringLiteral("software")}.contains(storedDecoder)
+    ? storedDecoder : QStringLiteral("auto");
+  reverseScroll = object.value(QStringLiteral("reverseScroll")).toBool(false);
+  keepAwake = object.contains(QStringLiteral("keepAwake")) ? object.value(QStringLiteral("keepAwake")).toBool(true) : true;
+  multiController = object.contains(QStringLiteral("multiController")) ? object.value(QStringLiteral("multiController")).toBool(true) : true;
+  muteOnFocusLoss = object.value(QStringLiteral("muteOnFocusLoss")).toBool(false);
+  backgroundGamepad = object.value(QStringLiteral("backgroundGamepad")).toBool(false);
+  touchscreenTrackpad = object.value(QStringLiteral("touchscreenTrackpad")).toBool(false);
+  packetSize = qBound(0, object.value(QStringLiteral("packetSize")).toInt(0), 65535);
   const QString storedRole = object.value(QStringLiteral("role")).toString();
   role = (storedRole == QLatin1String("host") || storedRole == QLatin1String("client")) ? storedRole : QString();
 }
@@ -328,6 +343,17 @@ QJsonObject Config::toJson() const {
 
   out.insert(QStringLiteral("statsOnStart"), statsOnStart);
   out.insert(QStringLiteral("confirmQuit"), confirmQuit);
+  out.insert(QStringLiteral("yuv444"), yuv444);
+  out.insert(QStringLiteral("framePacing"), framePacing);
+  out.insert(QStringLiteral("audioConfig"), audioConfig);
+  out.insert(QStringLiteral("videoDecoder"), videoDecoder);
+  out.insert(QStringLiteral("reverseScroll"), reverseScroll);
+  out.insert(QStringLiteral("keepAwake"), keepAwake);
+  out.insert(QStringLiteral("multiController"), multiController);
+  out.insert(QStringLiteral("muteOnFocusLoss"), muteOnFocusLoss);
+  out.insert(QStringLiteral("backgroundGamepad"), backgroundGamepad);
+  out.insert(QStringLiteral("touchscreenTrackpad"), touchscreenTrackpad);
+  out.insert(QStringLiteral("packetSize"), packetSize);
   if (role.isEmpty()) out.insert(QStringLiteral("role"), QJsonValue::Null);
   else out.insert(QStringLiteral("role"), role);
   return out;

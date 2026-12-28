@@ -36,6 +36,7 @@ struct HostOptions {
   bool matchScreen = false;
   QString gamepad = QStringLiteral("auto");
   QStringList gamepads;
+  QString gamepadDriver = QStringLiteral("all");
 };
 
 struct HostGame {
@@ -87,7 +88,7 @@ public:
   bool startAtLogin() const;
   void setStartAtLogin(bool enabled);
   HostOptions options();
-  bool setOptions(bool matchScreen, const QString &gamepad, QString *message = nullptr);
+  bool setOptions(bool matchScreen, const QString &gamepad, const QString &gamepadDriver, QString *message = nullptr);
   bool engineCanChangeGames(bool streamingNow);
 
   QList<HostDevice> pairedClients();

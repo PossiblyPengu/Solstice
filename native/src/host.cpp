@@ -1411,16 +1411,22 @@ HostOptions HostManager::options() {
     ? QStringList{QStringLiteral("auto"), QStringLiteral("x360"), QStringLiteral("ds4"), QStringLiteral("xone"), QStringLiteral("xseries"), QStringLiteral("ds5"), QStringLiteral("switch"), QStringLiteral("generic")}
     : QStringList{QStringLiteral("auto"), QStringLiteral("x360"), QStringLiteral("ds4")};
   out.gamepad = out.gamepads.contains(stored) ? stored : QStringLiteral("auto");
+  const QString storedDriver = configValue(QStringLiteral("gamepad_driver"));
+  out.gamepadDriver = QStringList{QStringLiteral("all"), QStringLiteral("virtualhid"), QStringLiteral("vigembus")}.contains(storedDriver)
+    ? storedDriver : QStringLiteral("all");
   const QString screen = configValue(QStringLiteral("dd_configuration_option"));
   out.matchScreen = !screen.isEmpty() && screen != QLatin1String("disabled");
   return out;
 }
 
-bool HostManager::setOptions(bool matchScreen, const QString &gamepad, QString *message) {
+bool HostManager::setOptions(bool matchScreen, const QString &gamepad, const QString &gamepadDriver, QString *message) {
   QJsonObject lines;
   lines.insert(QStringLiteral("dd_configuration_option"), matchScreen ? QStringLiteral("verify_only") : QStringLiteral("disabled"));
   lines.insert(QStringLiteral("dd_config_revert_on_disconnect"), QStringLiteral("enabled"));
   lines.insert(QStringLiteral("gamepad"), gamepad);
+  lines.insert(QStringLiteral("gamepad_driver"),
+               QStringList{QStringLiteral("all"), QStringLiteral("virtualhid"), QStringLiteral("vigembus")}.contains(gamepadDriver)
+                 ? gamepadDriver : QStringLiteral("all"));
   if (!changeConfig(lines, message)) return false;
   if (needsRestart() && !streaming()) restart();
   return true;

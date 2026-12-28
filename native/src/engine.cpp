@@ -298,6 +298,18 @@ QStringList Engine::streamArgs(const StreamOptions &options) {
   args << (options.input.swapButtons ? QStringLiteral("--swap-gamepad-buttons") : QStringLiteral("--no-swap-gamepad-buttons"));
   args << QStringLiteral("--capture-system-keys") << options.input.captureSystemKeys;
   args << (options.input.absoluteMouse ? QStringLiteral("--absolute-mouse") : QStringLiteral("--no-absolute-mouse"));
+  if (options.statusEvents) args << QStringLiteral("--status-json");
+  args << (options.yuv444 ? QStringLiteral("--yuv444") : QStringLiteral("--no-yuv444"));
+  args << (options.framePacing ? QStringLiteral("--frame-pacing") : QStringLiteral("--no-frame-pacing"));
+  args << QStringLiteral("--audio-config") << options.audioConfig;
+  args << QStringLiteral("--video-decoder") << options.videoDecoder;
+  args << (options.reverseScroll ? QStringLiteral("--reverse-scroll-direction") : QStringLiteral("--no-reverse-scroll-direction"));
+  args << (options.keepAwake ? QStringLiteral("--keep-awake") : QStringLiteral("--no-keep-awake"));
+  args << (options.multiController ? QStringLiteral("--multi-controller") : QStringLiteral("--no-multi-controller"));
+  args << (options.muteOnFocusLoss ? QStringLiteral("--mute-on-focus-loss") : QStringLiteral("--no-mute-on-focus-loss"));
+  args << (options.backgroundGamepad ? QStringLiteral("--background-gamepad") : QStringLiteral("--no-background-gamepad"));
+  args << (options.touchscreenTrackpad ? QStringLiteral("--touchscreen-trackpad") : QStringLiteral("--no-touchscreen-trackpad"));
+  if (options.packetSize >= 1024) args << QStringLiteral("--packet-size") << QString::number(options.packetSize);
   return args;
 }
 
@@ -447,6 +459,13 @@ Engine::Command Engine::commandFor(const QStringList &args, const QHash<QString,
 
 bool Engine::available() const {
   return !resolve().program.isEmpty();
+}
+
+bool Engine::supportsStatusEvents() const {
+  const Command command = resolve();
+  if (command.program.isEmpty() || command.flatpak) return false;
+  const QString bundled = bundledPath();
+  return !bundled.isEmpty() && command.program == bundled;
 }
 
 QString Engine::label() const {
@@ -986,6 +1005,11 @@ void Engine::feedStats(const QByteArray &chunk) {
     const QString line = outputBuffer_.left(newline).trimmed();
     outputBuffer_ = outputBuffer_.mid(newline + 1);
     if (line.isEmpty()) continue;
+    static const QString eventPrefix = QStringLiteral("SOLSTICE_EVENT ");
+    if (line.startsWith(eventPrefix)) {
+      handleStatusEvent(line.mid(eventPrefix.size()));
+      continue;
+    }
     if (line.startsWith(QStringLiteral("Video stream:")) || line.startsWith(QStringLiteral("Bitrate:"))
         || line.startsWith(QStringLiteral("Average network latency:")) || line.startsWith(QStringLiteral("Host processing latency"))
         || line.startsWith(QStringLiteral("Frames dropped by your network connection:"))
@@ -1040,6 +1064,79 @@ void Engine::feedStats(const QByteArray &chunk) {
     }
   }
   if (outputBuffer_.size() > MAX_FRAME) outputBuffer_ = outputBuffer_.right(MAX_FRAME);
+}
+
+void Engine::handleStatusEvent(const QString &json) {
+  const QJsonObject event = QJsonDocument::fromJson(json.toUtf8()).object();
+  const QString name = event.value(QStringLiteral("event")).toString();
+  if (name == QLatin1String("stats")) {
+    if (event.contains(QStringLiteral("fps"))) {
+      stats_.fps = event.value(QStringLiteral("fps")).toDouble();
+      stats_.hasFps = stats_.fps > 0;
+    }
+    if (event.contains(QStringLiteral("mbps"))) {
+      stats_.mbps = event.value(QStringLiteral("mbps")).toDouble();
+      stats_.hasMbps = true;
+    }
+    if (event.contains(QStringLiteral("rtt_ms"))) {
+      const double rtt = event.value(QStringLiteral("rtt_ms")).toDouble();
+      if (rtt > 0) {
+        stats_.ms = rtt;
+        stats_.hasMs = true;
+      }
+    }
+    if (!stats_.hasMs && event.contains(QStringLiteral("host_latency_ms"))) {
+      const double host = event.value(QStringLiteral("host_latency_ms")).toDouble();
+      if (host > 0) {
+        stats_.ms = host;
+        stats_.hasMs = true;
+      }
+    }
+    if (event.contains(QStringLiteral("loss_percent"))) {
+      stats_.loss = event.value(QStringLiteral("loss_percent")).toDouble();
+      stats_.hasLoss = true;
+    }
+    const QString codec = event.value(QStringLiteral("codec")).toString();
+    if (!codec.isEmpty()) stats_.codec = codec;
+    stats_.reportedAt = QDateTime::currentMSecsSinceEpoch();
+    const double received = event.value(QStringLiteral("received_fps")).toDouble();
+    if (!onScreen_ && (received > 0 || stats_.fps > 0)) {
+      onScreen_ = true;
+      emit sessionChanged();
+    }
+    emit statsChanged(stats_);
+    return;
+  }
+  if (name == QLatin1String("stage_failed")) {
+    if (!stopping_ && lastStreamError_.isEmpty()) {
+      lastStreamError_ = QStringLiteral("Starting the stream failed at %1 (error %2).")
+        .arg(event.value(QStringLiteral("stage")).toString()).arg(event.value(QStringLiteral("code")).toInt());
+      emit sessionChanged();
+    }
+    // The engine's own error dialog would otherwise wait for someone to close it.
+    if (streamProc_ && !endingTimer_->isActive()) endingTimer_->start(600);
+    return;
+  }
+  if (name == QLatin1String("error")) {
+    const QString message = event.value(QStringLiteral("message")).toString().trimmed();
+    if (!stopping_ && !message.isEmpty()) {
+      lastStreamError_ = message.left(400);
+      cleanupError_ = lastStreamError_;
+      emit sessionChanged();
+    }
+    if (streamProc_ && !endingTimer_->isActive()) endingTimer_->start(600);
+    return;
+  }
+  if (name == QLatin1String("ended")) {
+    const QString message = event.value(QStringLiteral("message")).toString().trimmed();
+    const bool fatal = event.value(QStringLiteral("fatal")).toBool();
+    if (!stopping_ && fatal && !message.isEmpty()) {
+      lastStreamError_ = message.left(400);
+      cleanupError_ = lastStreamError_;
+      emit sessionChanged();
+    }
+    return;
+  }
 }
 
 void Engine::parseStatsLine(const QString &line) {

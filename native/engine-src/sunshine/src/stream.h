@@ -5,6 +5,7 @@
 #pragma once
 
 // standard includes
+#include <string>
 #include <utility>
 
 // lib includes
@@ -14,6 +15,11 @@
 #include "audio.h"
 #include "crypto.h"
 #include "video.h"
+
+namespace rtsp_stream {
+  struct launch_session_t;
+  struct session_info_t;
+}  // namespace rtsp_stream
 
 namespace stream {
   constexpr auto VIDEO_STREAM_PORT = 9;  ///< GameStream base-port offset used for the video UDP stream.
@@ -94,5 +100,12 @@ namespace stream {
      * @return PEM certificate associated with the session's client.
      */
     const std::string &client_cert(session_t &session);
+    /**
+     * @brief Retrieve identifying details for an active streaming session.
+     *
+     * @param session Active streaming session to describe.
+     * @return Snapshot of the session's client, stream configuration, encoder and state.
+     */
+    rtsp_stream::session_info_t info(session_t &session);
   }  // namespace session
 }  // namespace stream

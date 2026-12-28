@@ -184,16 +184,17 @@ namespace audio {
     }
 
     // Order of priority:
-    // 1. Virtual sink
-    // 2. Audio sink
+    // 1. Audio sink (captured in place, without touching the system default)
+    // 2. Virtual sink (when host playback is disabled or there's no other sink)
     // 3. Host
     std::string *sink = &ref->sink.host;
-    if (!config::audio.sink.empty()) {
+    const bool configured_sink = !config::audio.sink.empty();
+    if (configured_sink) {
       sink = &config::audio.sink;
     }
 
     // Prefer the virtual sink if host playback is disabled or there's no other sink
-    if (ref->sink.null && (!config.flags[config_t::HOST_AUDIO] || sink->empty())) {
+    if (!configured_sink && ref->sink.null && (!config.flags[config_t::HOST_AUDIO] || sink->empty())) {
       auto &null = *ref->sink.null;
       switch (stream.channelCount) {
         case 2:
@@ -208,10 +209,12 @@ namespace audio {
       }
     }
 
-    // Only the first to start a session may change the default sink
+    // Only the first to start a session may change the default sink.
+    // A configured audio sink is captured directly (or through its monitor
+    // source), so it does not need to become the system default output.
     if (!ref->sink_flag->exchange(true, std::memory_order_acquire)) {
       // If the selected sink is different than the current one, change sinks.
-      ref->restore_sink = ref->sink.host != *sink;
+      ref->restore_sink = !configured_sink && ref->sink.host != *sink;
       if (ref->restore_sink) {
         if (control->set_sink(*sink)) {
           return;

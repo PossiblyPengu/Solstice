@@ -2120,6 +2120,61 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
 
     // Flip stats windows roughly every second
     if (LiGetMicroseconds() > m_ActiveWndVideoStats.measurementStartUs + 1000000) {
+        if (Session::get() != nullptr) {
+            VIDEO_STATS snapshot = {};
+            addVideoStats(m_ActiveWndVideoStats, snapshot);
+
+            const char* codecName = "unknown";
+            switch (m_VideoFormat) {
+            case VIDEO_FORMAT_H264:
+            case VIDEO_FORMAT_H264_HIGH8_444:
+                codecName = "H.264";
+                break;
+            case VIDEO_FORMAT_H265:
+            case VIDEO_FORMAT_H265_REXT8_444:
+            case VIDEO_FORMAT_H265_MAIN10:
+            case VIDEO_FORMAT_H265_REXT10_444:
+                codecName = "HEVC";
+                break;
+            case VIDEO_FORMAT_AV1_MAIN8:
+            case VIDEO_FORMAT_AV1_HIGH8_444:
+            case VIDEO_FORMAT_AV1_MAIN10:
+            case VIDEO_FORMAT_AV1_HIGH10_444:
+                codecName = "AV1";
+                break;
+            default:
+                break;
+            }
+
+            QJsonObject fields;
+            fields[QStringLiteral("fps")] = snapshot.totalFps;
+            fields[QStringLiteral("received_fps")] = snapshot.receivedFps;
+            fields[QStringLiteral("decoded_fps")] = snapshot.decodedFps;
+            fields[QStringLiteral("rendered_fps")] = snapshot.renderedFps;
+            fields[QStringLiteral("mbps")] = m_BwTracker.GetAverageMbps();
+            fields[QStringLiteral("peak_mbps")] = m_BwTracker.GetPeakMbps();
+            if (m_VideoDecoderCtx != nullptr) {
+                fields[QStringLiteral("width")] = m_VideoDecoderCtx->width;
+                fields[QStringLiteral("height")] = m_VideoDecoderCtx->height;
+            }
+            fields[QStringLiteral("codec")] = QString::fromLatin1(codecName);
+            fields[QStringLiteral("hdr")] = LiGetCurrentHostDisplayHdrMode() != 0;
+            fields[QStringLiteral("loss_percent")] = snapshot.totalFrames ?
+                (double) snapshot.networkDroppedFrames * 100.0 / snapshot.totalFrames : 0.0;
+            fields[QStringLiteral("jitter_loss_percent")] = snapshot.decodedFrames ?
+                (double) snapshot.pacerDroppedFrames * 100.0 / snapshot.decodedFrames : 0.0;
+            fields[QStringLiteral("rtt_ms")] = (int) snapshot.lastRtt;
+            fields[QStringLiteral("decode_ms")] = snapshot.decodedFrames ?
+                (double) (snapshot.totalDecodeTimeUs / 1000.0) / snapshot.decodedFrames : 0.0;
+            fields[QStringLiteral("render_ms")] = snapshot.renderedFrames ?
+                (double) (snapshot.totalRenderTimeUs / 1000.0) / snapshot.renderedFrames : 0.0;
+            if (snapshot.framesWithHostProcessingLatency > 0) {
+                fields[QStringLiteral("host_latency_ms")] =
+                    (double) snapshot.totalHostProcessingLatency / 10.0 / snapshot.framesWithHostProcessingLatency;
+            }
+            Session::get()->emitStatusJson(QStringLiteral("stats"), fields);
+        }
+
         // Update overlay stats if it's enabled
         if (Session::get()->getOverlayManager().isOverlayEnabled(Overlay::OverlayDebug)) {
             VIDEO_STATS lastTwoWndStats = {};

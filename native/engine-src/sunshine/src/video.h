@@ -55,6 +55,13 @@ namespace video {
   }  // namespace amf
 
   /**
+   * @brief Name of the encoder backend currently selected for streaming.
+   *
+   * @return Encoder backend name (for example "nvenc" or "vaapi"), or an empty view when none is selected yet.
+   */
+  std::string_view active_encoder_name();
+
+  /**
    * @brief Select the effective FFmpeg H.264 profile for an encoder configuration.
    *
    * @param encoder_name FFmpeg encoder name selected for the stream.
