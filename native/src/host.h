@@ -185,6 +185,10 @@ private:
   mutable qint64 otherCheckedAt_ = 0;
   mutable QString cachedState_;
   mutable qint64 cachedStateAt_ = 0;
+  mutable QString driverCache_;
+  mutable qint64 driverCheckedAt_ = 0;
+  mutable bool firewallCache_ = false;
+  mutable qint64 firewallCheckedAt_ = 0;
   QStringList errors_;
   QProcess *scanProc_ = nullptr;
   QString scanScriptPath_;

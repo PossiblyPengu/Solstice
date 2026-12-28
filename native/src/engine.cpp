@@ -273,6 +273,10 @@ Engine::Engine(QObject *parent) : QObject(parent) {
 }
 
 Engine::~Engine() {
+  {
+    std::lock_guard<std::mutex> lock(workers_->mutex);
+    workers_->alive = false;
+  }
   stopping_ = true;
   if (streamProc_) {
     stopProcess(streamProc_, true);
@@ -494,7 +498,7 @@ void Engine::listApps(const QString &address) {
   }
   const Command listing = commandFor(listingArgs(address));
   const QString configFile = engineConfigFile();
-  QThread *worker = QThread::create([this, address, listing, configFile]() {
+  QThread *worker = QThread::create([this, workers = workers_, address, listing, configFile]() {
     QStringList apps;
     QString error;
 #ifndef Q_OS_WIN
@@ -542,8 +546,11 @@ void Engine::listApps(const QString &address) {
       }
     }
     const bool ok = error.isEmpty() && !apps.isEmpty();
-    QMetaObject::invokeMethod(this, [this, address, ok, apps, error]() {
-      emit appsListed(address, ok, apps, ok ? QString() : (error.isEmpty() ? QStringLiteral("The PC offered no apps.") : error));
+    const QString failure = ok ? QString() : (error.isEmpty() ? QStringLiteral("The PC offered no apps.") : error);
+    std::lock_guard<std::mutex> lock(workers->mutex);
+    if (!workers->alive) return;
+    QMetaObject::invokeMethod(this, [this, address, ok, apps, failure]() {
+      emit appsListed(address, ok, apps, failure);
     }, Qt::QueuedConnection);
   });
   connect(worker, &QThread::finished, worker, &QObject::deleteLater);
@@ -559,7 +566,7 @@ void Engine::listArt(const QString &address, const QString &hostId) {
   const Command listing = commandFor(listingArgs(address, true));
   const QString configFile = engineConfigFile();
   const QString folder = artDir();
-  QThread *worker = QThread::create([this, address, hostId, listing, configFile, folder]() {
+  QThread *worker = QThread::create([this, workers = workers_, address, hostId, listing, configFile, folder]() {
     QHash<QString, QString> art;
     QHash<QString, int> ids;
     bool fetched = false;
@@ -660,6 +667,8 @@ void Engine::listArt(const QString &address, const QString &hostId) {
         }
       }
     }
+    std::lock_guard<std::mutex> lock(workers->mutex);
+    if (!workers->alive) return;
     QMetaObject::invokeMethod(this, [this, address, hostId, art, ids]() {
       emit artListed(address, hostId, art, ids);
     }, Qt::QueuedConnection);
@@ -690,7 +699,7 @@ void Engine::pair(const QString &address) {
     auto cancel = std::make_shared<std::atomic_bool>(false);
     pairCancel_ = cancel;
     const Command listCommand = commandFor(listingArgs(address));
-    QThread *worker = QThread::create([this, address, pin, configFile, listCommand, cancel]() {
+    QThread *worker = QThread::create([this, workers = workers_, address, pin, configFile, listCommand, cancel]() {
       // Held from reading the engine's settings to the write that the engine
       // has to agree with, so no other engine run ends in between.
       QMutexLocker locker(&gCliMutex);
@@ -753,6 +762,8 @@ void Engine::pair(const QString &address) {
           }
         }
       }
+      std::lock_guard<std::mutex> lock(workers->mutex);
+      if (!workers->alive) return;
       QMetaObject::invokeMethod(this, [this, ok, needsWindow, message, reason, address, pin]() {
         if (reason == QLatin1String("cli")) {
           runPairInEngineWindow(address, pin);
@@ -1126,7 +1137,7 @@ void Engine::quitGame(const QString &address) {
   if (command.program.isEmpty()) return;
   const Command quit = commandFor(quitArgs(address));
   const QString configFile = engineConfigFile();
-  QThread *worker = QThread::create([this, address, quit, configFile]() {
+  QThread *worker = QThread::create([this, workers = workers_, address, quit, configFile]() {
     QString failure;
     bool ok = false;
     bool usedDirect = false;
@@ -1161,6 +1172,8 @@ void Engine::quitGame(const QString &address) {
           : QStringLiteral("The PC did not quit the game: ") + detail;
       }
     }
+    std::lock_guard<std::mutex> lock(workers->mutex);
+    if (!workers->alive) return;
     QMetaObject::invokeMethod(this, [this, ok, failure]() {
       if (!ok) {
         emit errorReported(QStringLiteral("Engine"),

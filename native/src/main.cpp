@@ -302,6 +302,16 @@ int main(int argc, char **argv) {
     }
   }
 
+  // Listening starts before the window is built: building it asks the host
+  // engine things that can take a moment, and a copy started in that time
+  // has to find this one instead of opening a second window.
+  QLocalServer single;
+  bool listening = false;
+  if (!testRun) {
+    QLocalServer::removeServer(singleName);
+    listening = single.listen(singleName);
+  }
+
   Config config;
   Engine engine;
   HostManager host;
@@ -310,35 +320,34 @@ int main(int argc, char **argv) {
   hotkeys.bind(QStringLiteral("overlay"), [&window]() { window.toggleOverlay(); });
   hotkeys.bind(QStringLiteral("stats"), [&window]() { window.toggleStats(); });
 
-  QLocalServer single;
-  if (!testRun) {
-    QLocalServer::removeServer(singleName);
-    if (single.listen(singleName)) {
-      QObject::connect(&single, &QLocalServer::newConnection, &app, [&single, &window]() {
-        while (QLocalSocket *socket = single.nextPendingConnection()) {
-          QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
-          QPointer<QLocalSocket> guard(socket);
-          auto done = std::make_shared<bool>(false);
-          auto receive = [&window, guard, done]() {
-            if (*done || !guard) return;
-            *done = true;
-            const QStringList forwarded = QString::fromUtf8(guard->readAll())
-              .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-            guard->disconnectFromServer();
-            window.showNormal();
-            window.raise();
-            window.activateWindow();
-            if (!forwarded.isEmpty()) window.handleStartupArgs(forwarded);
-          };
-          QObject::connect(socket, &QLocalSocket::readyRead, &window, receive);
-          QObject::connect(socket, &QLocalSocket::disconnected, &window, receive);
-          // What was written before this side got to the socket is already here.
-          QTimer::singleShot(0, &window, [guard, receive]() {
-            if (guard && (guard->bytesAvailable() > 0 || guard->state() == QLocalSocket::UnconnectedState)) receive();
-          });
-        }
-      });
-    }
+  if (listening) {
+    auto accept = [&single, &window]() {
+      while (QLocalSocket *socket = single.nextPendingConnection()) {
+        QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+        QPointer<QLocalSocket> guard(socket);
+        auto done = std::make_shared<bool>(false);
+        auto receive = [&window, guard, done]() {
+          if (*done || !guard) return;
+          *done = true;
+          const QStringList forwarded = QString::fromUtf8(guard->readAll())
+            .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+          guard->disconnectFromServer();
+          window.showNormal();
+          window.raise();
+          window.activateWindow();
+          if (!forwarded.isEmpty()) window.handleStartupArgs(forwarded);
+        };
+        QObject::connect(socket, &QLocalSocket::readyRead, &window, receive);
+        QObject::connect(socket, &QLocalSocket::disconnected, &window, receive);
+        // What was written before this side got to the socket is already here.
+        QTimer::singleShot(0, &window, [guard, receive]() {
+          if (guard && (guard->bytesAvailable() > 0 || guard->state() == QLocalSocket::UnconnectedState)) receive();
+        });
+      }
+    };
+    QObject::connect(&single, &QLocalServer::newConnection, &app, accept);
+    // A copy that started while the window was being built already waited here.
+    if (single.hasPendingConnections()) accept();
   }
 
   if (smoke || uiTest) {

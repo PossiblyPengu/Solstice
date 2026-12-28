@@ -32,6 +32,7 @@
 #include <QVariantMap>
 #include <algorithm>
 #include <cstring>
+#include <memory>
 
 namespace {
 const QString kServiceName = QStringLiteral("SolsticeHost");
@@ -721,14 +722,20 @@ void HostManager::stopStrayEngines(std::function<void()> done) {
     "for ($i = 0; $i -lt 20 -and (Get-Ours); $i++) { Start-Sleep -Milliseconds 150 }\n"
     "exit 0\n").arg(quoted.join(QLatin1Char(',')));
   auto *process = new QProcess(this);
-  connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [process, done](int, QProcess::ExitStatus) {
-    process->deleteLater();
+  auto once = std::make_shared<bool>(false);
+  auto finish = [once, done]() {
+    if (*once) return;
+    *once = true;
     if (done) done();
+  };
+  connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [process, finish](int, QProcess::ExitStatus) {
+    process->deleteLater();
+    finish();
   });
-  connect(process, &QProcess::errorOccurred, this, [process, done](QProcess::ProcessError error) {
+  connect(process, &QProcess::errorOccurred, this, [process, finish](QProcess::ProcessError error) {
     if (error != QProcess::FailedToStart) return;
     process->deleteLater();
-    if (done) done();
+    finish();
   });
   process->start(QStringLiteral("powershell"), {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
       QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"), QStringLiteral("-Command"), script});
@@ -752,21 +759,21 @@ QStringList HostManager::otherSunshine() {
     "Get-Process sunshine -ErrorAction SilentlyContinue | ForEach-Object {\n"
     "  $p = $_.Path\n"
     "  if (-not $p) { $p = 'sunshine.exe' }\n"
-    "  if (-not ($folders | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { $p }\n"
+    "  if (-not ($folders | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { 'proc|' + $p }\n"
     "}\n"
+    "$s = Get-Service -Name 'SunshineService'\n"
+    "if ($s -and $s.Status -eq 'Running') { 'service|Sunshine Service' }\n"
     "exit 0\n").arg(quoted.join(QLatin1Char(',')));
   const QString output = powerShellOutput(script, 5000);
   for (const QString &line : output.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts)) {
-    const QString path = line.trimmed();
+    const QString entry = line.trimmed();
+    if (entry.startsWith(QLatin1String("service|"))) {
+      if (!otherCache_.contains(QStringLiteral("Sunshine Service"))) otherCache_ << QStringLiteral("Sunshine Service");
+      continue;
+    }
+    const QString path = entry.startsWith(QLatin1String("proc|")) ? entry.mid(5) : entry;
     if (!path.isEmpty() && !otherCache_.contains(path)) otherCache_ << path;
   }
-  const QString serviceScript = QStringLiteral(
-    "$ErrorActionPreference = 'SilentlyContinue'\n"
-    "$s = Get-Service -Name 'SunshineService'\n"
-    "if ($s -and $s.Status -eq 'Running') { 'Sunshine Service' }\n"
-    "exit 0\n");
-  const QString service = powerShellOutput(serviceScript, 5000).trimmed();
-  if (!service.isEmpty() && !otherCache_.contains(service)) otherCache_ << service;
   return otherCache_;
 }
 
@@ -827,12 +834,21 @@ bool HostManager::streaming() {
 
 QString HostManager::controllerDriver() const {
   if (!supported()) return QString();
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  if (now - driverCheckedAt_ < 10000) return driverCache_;
+  driverCheckedAt_ = now;
+  driverCache_.clear();
   QProcess reg;
   reg.start(QStringLiteral("reg"), {QStringLiteral("query"), QStringLiteral("HKLM\\SYSTEM\\CurrentControlSet\\Enum\\ROOT\\LIBVIRTUALHID")});
-  if (reg.waitForFinished(1500) && reg.exitCode() == 0) return QStringLiteral("virtualhid");
+  if (reg.waitForFinished(1500) && reg.exitCode() == 0) {
+    driverCache_ = QStringLiteral("virtualhid");
+    return driverCache_;
+  }
   const QString root = qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows"));
-  if (QFileInfo::exists(QDir(root).filePath(QStringLiteral("System32/drivers/ViGEmBus.sys")))) return QStringLiteral("vigembus");
-  return QString();
+  if (QFileInfo::exists(QDir(root).filePath(QStringLiteral("System32/drivers/ViGEmBus.sys")))) {
+    driverCache_ = QStringLiteral("vigembus");
+  }
+  return driverCache_;
 }
 
 QString HostManager::localAddress() const {
@@ -1066,10 +1082,20 @@ void HostManager::runElevated(const QString &script, std::function<void(int)> do
   QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
   environment.insert(QStringLiteral("SOLSTICE_SCRIPT"), path);
   process->setProcessEnvironment(environment);
-  connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [this, process, path, done](int code, QProcess::ExitStatus) {
+  auto once = std::make_shared<bool>(false);
+  auto finish = [process, path, done, once](int code) {
+    if (*once) return;
+    *once = true;
     process->deleteLater();
     QFile::remove(path);
     if (done) done(code);
+  };
+  connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [finish](int code, QProcess::ExitStatus) {
+    finish(code);
+  });
+  connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+    if (error != QProcess::FailedToStart) return;
+    finish(1);
   });
   const QString command = QStringLiteral(
     "try { $run = Start-Process -Verb RunAs -Wait -PassThru -WindowStyle Hidden -FilePath powershell "
@@ -1192,6 +1218,8 @@ void HostManager::install() {
   runElevated(script, [this](int code) {
     busy_ = false;
     cachedStateAt_ = 0;
+    driverCheckedAt_ = 0;
+    firewallCheckedAt_ = 0;
     if (code == 0) {
       removeOldEngine();
       emit changed();
@@ -1213,9 +1241,19 @@ void HostManager::install() {
 
 void HostManager::runSc(const QStringList &args, std::function<void(int)> done) {
   auto *process = new QProcess(this);
-  connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [process, done](int code, QProcess::ExitStatus) {
+  auto once = std::make_shared<bool>(false);
+  auto finish = [process, done, once](int code) {
+    if (*once) return;
+    *once = true;
     process->deleteLater();
     if (done) done(code);
+  };
+  connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [finish](int code, QProcess::ExitStatus) {
+    finish(code);
+  });
+  connect(process, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+    if (error != QProcess::FailedToStart) return;
+    finish(-1);
   });
   process->start(QStringLiteral("sc.exe"), args);
 }
@@ -1326,11 +1364,15 @@ void HostManager::pollStop(qint64 startedAt, bool thenStart) {
 
 bool HostManager::firewallOpen() {
   if (!supported()) return false;
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  if (now - firewallCheckedAt_ < 10000) return firewallCache_;
+  firewallCheckedAt_ = now;
   QProcess process;
   process.start(QStringLiteral("netsh"), {QStringLiteral("advfirewall"), QStringLiteral("firewall"), QStringLiteral("show"),
                                           QStringLiteral("rule"), QStringLiteral("name=%1 (TCP)").arg(kFirewallRule)});
-  return process.waitForFinished(3000) && process.exitCode() == 0
+  firewallCache_ = process.waitForFinished(3000) && process.exitCode() == 0
     && QString::fromUtf8(process.readAllStandardOutput()).contains(QStringLiteral("%1 (TCP)").arg(kFirewallRule));
+  return firewallCache_;
 }
 
 void HostManager::openFirewall() {
@@ -1338,6 +1380,7 @@ void HostManager::openFirewall() {
   const QString script = QStringLiteral("$ErrorActionPreference = 'Stop'\ntry {\n  %1\n  exit 0\n} catch {\n  exit 19\n}\n").arg(firewallScript());
   runElevated(script, [this](int code) {
     cachedStateAt_ = 0;
+    firewallCheckedAt_ = 0;
     emit changed();
     emit operationFinished(code == 0, code == 0 ? QString() : QStringLiteral("Opening the firewall failed (error %1).").arg(code));
   });

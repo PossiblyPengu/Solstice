@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <atomic>
 #include <memory>
+#include <mutex>
 
 class QNetworkAccessManager;
 class QTcpSocket;
@@ -123,11 +124,17 @@ private:
   void discoverMulticast(const QStringList &ownAddresses);
   void discoverSweep(const QStringList &ownAddresses);
 
+  struct WorkerState {
+    std::mutex mutex;
+    bool alive = true;
+  };
+
   mutable bool resolved_ = false;
   mutable Command command_;
   mutable bool haveCommand_ = false;
   mutable bool versionLooked_ = false;
   mutable QString version_;
+  std::shared_ptr<WorkerState> workers_ = std::make_shared<WorkerState>();
 
   QProcess *streamProc_ = nullptr;
   QProcess *pairProc_ = nullptr;
