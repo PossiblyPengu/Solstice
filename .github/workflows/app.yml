@@ -37,11 +37,6 @@ jobs:
           xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --self-test
           xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --smoke-test
 
-      - name: Move between the tabs
-        run: |
-          sudo apt-get install -qy gdb
-          xvfb-run -a -s '-screen 0 1280x800x24' gdb -batch -ex run -ex "bt 40" --args native/build/solstice --ui-test || true
-
       - name: Look at the window
         run: |
           sudo apt-get install -qy imagemagick xdotool
@@ -90,6 +85,11 @@ jobs:
             fi
             kill $APP || true
           '
+
+      - name: Move between the tabs
+        run: |
+          sudo apt-get install -qy gdb
+          xvfb-run -a -s '-screen 0 1280x800x24' gdb -batch -ex run -ex "bt 40" --args native/build/solstice --ui-test || true
 
       - uses: actions/upload-artifact@v4
         if: always()
