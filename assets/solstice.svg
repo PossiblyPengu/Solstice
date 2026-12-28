@@ -1,106 +1,36 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- Solstice: the sun and moon as one ring. A gold sun half with tapered
-       rays meets a silver crescent moon, on a midnight tile. -->
   <defs>
-    <clipPath id="tile">
-      <rect width="512" height="512" rx="112"/>
-    </clipPath>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0c1328"/>
-      <stop offset="0.55" stop-color="#0a1020"/>
-      <stop offset="1" stop-color="#050810"/>
-    </linearGradient>
-    <radialGradient id="glowSun" cx="0.3" cy="0.5" r="0.55">
-      <stop offset="0" stop-color="#ffb938" stop-opacity="0.2"/>
-      <stop offset="1" stop-color="#ffb938" stop-opacity="0"/>
+    <radialGradient id="night" cx="40%" cy="22%" r="85%">
+      <stop stop-color="#232c50"/>
+      <stop offset="1" stop-color="#06091a"/>
     </radialGradient>
-    <radialGradient id="glowMoon" cx="0.7" cy="0.5" r="0.55">
-      <stop offset="0" stop-color="#a9c0ff" stop-opacity="0.18"/>
-      <stop offset="1" stop-color="#9fb8ff" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="sunBand" gradientUnits="userSpaceOnUse" x1="80" y1="80" x2="256" y2="432">
-      <stop offset="0" stop-color="#fff0b0"/>
-      <stop offset="0.28" stop-color="#ffd463"/>
-      <stop offset="0.62" stop-color="#ffb938"/>
-      <stop offset="1" stop-color="#ef862d"/>
+    <linearGradient id="day" x1="0" y1="0" x2="0.25" y2="1">
+      <stop stop-color="#fff3a0"/>
+      <stop offset="0.48" stop-color="#ffb52e"/>
+      <stop offset="1" stop-color="#ff5826"/>
     </linearGradient>
-    <linearGradient id="moonBand" gradientUnits="userSpaceOnUse" x1="256" y1="80" x2="432" y2="432">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="0.45" stop-color="#dce5ff"/>
-      <stop offset="0.8" stop-color="#b7c8ee"/>
-      <stop offset="1" stop-color="#93a7dc"/>
+    <linearGradient id="moon" x1="0.8" y1="1" x2="0.3" y2="0">
+      <stop stop-color="#f8ffff"/>
+      <stop offset="0.55" stop-color="#b3dcff"/>
+      <stop offset="1" stop-color="#667bff"/>
     </linearGradient>
-    <linearGradient id="rays" gradientUnits="userSpaceOnUse" x1="32" y1="120" x2="300" y2="460">
-      <stop offset="0" stop-color="#ffe7a1"/>
-      <stop offset="0.55" stop-color="#ffbe45"/>
-      <stop offset="1" stop-color="#ee8730"/>
-    </linearGradient>
-    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="90" y1="70" x2="420" y2="450">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.88"/>
-      <stop offset="0.45" stop-color="#ffffff" stop-opacity="0.5"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0.2"/>
-    </linearGradient>
-    <!-- the sun's left half ring -->
-    <mask id="sunMask">
-      <rect width="512" height="512" fill="#000000"/>
-      <circle cx="256" cy="256" r="172" fill="#ffffff"/>
-      <circle cx="256" cy="256" r="126" fill="#000000"/>
-      <rect x="256" y="0" width="256" height="512" fill="#000000"/>
-    </mask>
-    <!-- the crescent moon: the outer circle with a larger circle cut from the left -->
-    <mask id="moonMask">
-      <rect width="512" height="512" fill="#000000"/>
-      <circle cx="256" cy="256" r="172" fill="#ffffff"/>
-      <circle cx="66" cy="256" r="256.29" fill="#000000"/>
-    </mask>
   </defs>
-
-  <g clip-path="url(#tile)">
-    <rect width="512" height="512" fill="url(#bg)"/>
-    <rect width="512" height="512" fill="url(#glowSun)"/>
-    <rect width="512" height="512" fill="url(#glowMoon)"/>
-
-    <!-- a quiet handful of stars around the ring -->
-    <g fill="#eef3ff">
-      <circle cx="72" cy="84" r="1.7" opacity="0.5"/>
-      <circle cx="446" cy="102" r="1.5" opacity="0.45"/>
-      <circle cx="456" cy="418" r="1.6" opacity="0.4"/>
-      <circle cx="76" cy="426" r="1.4" opacity="0.35"/>
-      <circle cx="106" cy="46" r="1.1" opacity="0.35"/>
-      <circle cx="420" cy="474" r="1.1" opacity="0.3"/>
-    </g>
-    <path d="M420 126 L422 134 L430 136 L422 138 L420 146 L418 138 L410 136 L418 134 Z" fill="#eaf0ff" opacity="0.85"/>
-    <circle cx="444" cy="154" r="1.5" fill="#eaf0ff" opacity="0.55"/>
-
-    <!-- sun rays on the sun's half -->
-    <g fill="url(#rays)">
-      <path transform="translate(256 256) rotate(96)" d="M188 -7.5 Q205 -6.5 216 0 Q205 6.5 188 7.5 Z"/>
-      <path transform="translate(256 256) rotate(124)" d="M188 -8 Q208 -7 224 0 Q208 7 188 8 Z"/>
-      <path transform="translate(256 256) rotate(152)" d="M188 -8.5 Q212 -7.5 230 0 Q212 7.5 188 8.5 Z"/>
-      <path transform="translate(256 256) rotate(180)" d="M188 -9 Q216 -8 236 0 Q216 8 188 9 Z"/>
-      <path transform="translate(256 256) rotate(208)" d="M188 -8.5 Q212 -7.5 230 0 Q212 7.5 188 8.5 Z"/>
-      <path transform="translate(256 256) rotate(236)" d="M188 -8 Q208 -7 224 0 Q208 7 188 8 Z"/>
-      <path transform="translate(256 256) rotate(264)" d="M188 -7.5 Q205 -6.5 216 0 Q205 6.5 188 7.5 Z"/>
-    </g>
-
-    <!-- the sun half -->
-    <g mask="url(#sunMask)">
-      <rect x="0" y="0" width="512" height="512" fill="url(#sunBand)"/>
-      <path d="M 118 190 A 172 172 0 0 1 232 96" fill="none" stroke="#ffffff" stroke-opacity="0.2" stroke-width="10" stroke-linecap="round"/>
-    </g>
-    <!-- the crescent moon -->
-    <g mask="url(#moonMask)">
-      <rect x="0" y="0" width="512" height="512" fill="url(#moonBand)"/>
-      <g fill="#5f77b8" opacity="0.14">
-        <circle cx="386" cy="208" r="13"/>
-        <circle cx="410" cy="286" r="9"/>
-        <circle cx="372" cy="340" r="10"/>
-      </g>
-    </g>
-    <circle cx="256" cy="256" r="172" fill="none" stroke="url(#rim)" stroke-width="7"/>
-    <path d="M 256 130 A 126 126 0 0 0 256 382" fill="none" stroke="#050810" stroke-opacity="0.45" stroke-width="6"/>
-    <path d="M 256 84 A 256.29 256.29 0 0 1 256 428" fill="none" stroke="#050810" stroke-opacity="0.45" stroke-width="6"/>
-
-    <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="5"/>
+  <rect width="512" height="512" rx="116" fill="url(#night)"/>
+  <path fill="url(#day)" d="M338 94 A182 182 0 0 0 131 388 C128 240 202 141 338 94Z"/>
+  <path fill="url(#moon)" d="M174 418 A182 182 0 0 0 381 124 C384 272 310 371 174 418Z"/>
+  <!-- Layered solar filaments and a polished outer lip. -->
+  <path fill="#ff6020" opacity="0.37" d="M131 388 C128 240 202 141 338 94 C195 113 77 224 131 388Z"/>
+  <path fill="#fff6bd" opacity="0.5" d="M80 272 C69 149 196 41 338 94 C195 55 92 171 80 272Z"/>
+  <path fill="none" stroke="#fff6c0" stroke-linecap="round" d="M95 221 Q126 114 249 89 M98 288 Q93 218 159 154 M116 317 Q111 213 208 152 M168 160 Q220 109 292 99" opacity="0.58" stroke-width="1.8"/>
+  <path fill="#fff4af" opacity="0.6" d="M112 302 Q108 186 243 123 Q112 193 112 302Z"/>
+  <!-- Recessed lunar basins and a band of reflected light. -->
+  <path fill="#6075de" opacity="0.36" d="M381 124 C384 272 310 371 174 418 C321 392 427 274 381 124Z"/>
+  <path fill="#fff" opacity="0.68" d="M432 240 C443 363 316 471 174 418 C317 457 420 341 432 240Z"/>
+  <g fill="#546ec6" fill-opacity="0.28" stroke="#eefaff" stroke-opacity="0.55" stroke-width="1.5">
+    <circle cx="397" cy="242" r="14"/><circle cx="415" cy="258" r="4"/>
+    <circle cx="401" cy="210" r="5"/><circle cx="379" cy="283" r="7"/>
+    <circle cx="391" cy="293" r="3"/><circle cx="354" cy="338" r="18"/>
+    <circle cx="332" cy="352" r="5"/><circle cx="367" cy="309" r="3"/>
+    <circle cx="310" cy="389" r="8"/><circle cx="295" cy="395" r="3"/>
   </g>
 </svg>

@@ -1,44 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- assets/solstice.svg for 32 pixels and less: the bold sun half and
-       crescent moon of the ring, without rays, stars and fine outlines. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <clipPath id="tile">
-      <rect width="512" height="512" rx="112"/>
-    </clipPath>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0c1328"/>
-      <stop offset="1" stop-color="#050810"/>
+    <radialGradient id="night" cx="40%" cy="22%" r="85%">
+      <stop stop-color="#232c50"/>
+      <stop offset="1" stop-color="#06091a"/>
+    </radialGradient>
+    <linearGradient id="day" x1="0" y1="0" x2="0.25" y2="1">
+      <stop stop-color="#fff3a0"/>
+      <stop offset="0.48" stop-color="#ffb52e"/>
+      <stop offset="1" stop-color="#ff5826"/>
     </linearGradient>
-    <linearGradient id="sunBand" gradientUnits="userSpaceOnUse" x1="58" y1="58" x2="256" y2="454">
-      <stop offset="0" stop-color="#fff0b0"/>
-      <stop offset="0.28" stop-color="#ffd463"/>
-      <stop offset="0.62" stop-color="#ffb938"/>
-      <stop offset="1" stop-color="#ef862d"/>
+    <linearGradient id="moon" x1="0.8" y1="1" x2="0.3" y2="0">
+      <stop stop-color="#f8ffff"/>
+      <stop offset="0.55" stop-color="#b3dcff"/>
+      <stop offset="1" stop-color="#667bff"/>
     </linearGradient>
-    <linearGradient id="moonBand" gradientUnits="userSpaceOnUse" x1="256" y1="58" x2="454" y2="454">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="0.45" stop-color="#dce5ff"/>
-      <stop offset="0.8" stop-color="#b7c8ee"/>
-      <stop offset="1" stop-color="#93a7dc"/>
-    </linearGradient>
-    <mask id="sunMask">
-      <rect width="512" height="512" fill="#000000"/>
-      <circle cx="256" cy="256" r="194" fill="#ffffff"/>
-      <circle cx="256" cy="256" r="116" fill="#000000"/>
-      <rect x="256" y="0" width="256" height="512" fill="#000000"/>
-    </mask>
-    <mask id="moonMask">
-      <rect width="512" height="512" fill="#000000"/>
-      <circle cx="256" cy="256" r="194" fill="#ffffff"/>
-      <circle cx="41.6" cy="256" r="289.14" fill="#000000"/>
-    </mask>
   </defs>
-  <g clip-path="url(#tile)">
-    <rect width="512" height="512" fill="url(#bg)"/>
-    <rect x="0" y="0" width="512" height="512" fill="url(#sunBand)" mask="url(#sunMask)"/>
-    <rect x="0" y="0" width="512" height="512" fill="url(#moonBand)" mask="url(#moonMask)"/>
-    <circle cx="256" cy="256" r="194" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="8"/>
-    <path d="M 256 140 A 116 116 0 0 0 256 372" fill="none" stroke="#050810" stroke-opacity="0.4" stroke-width="6"/>
-    <path d="M 256 62 A 289.14 289.14 0 0 1 256 450" fill="none" stroke="#050810" stroke-opacity="0.4" stroke-width="6"/>
+  <rect width="512" height="512" rx="116" fill="url(#night)"/>
+  <!-- Broader crescents without the glint at 32 pixels and below. -->
+  <g transform="translate(256 256) scale(1.08) translate(-256 -256)">
+    <path fill="url(#day)" d="M338 94 A182 182 0 0 0 131 388 C171 222 210 158 338 94Z"/>
+    <path fill="url(#moon)" d="M174 418 A182 182 0 0 0 381 124 C341 290 302 354 174 418Z"/>
   </g>
 </svg>
