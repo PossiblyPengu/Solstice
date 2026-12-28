@@ -96,13 +96,13 @@ void ControllerWatcher::tick() {
   }
 #endif
   const bool active = QApplication::activeWindow() != nullptr;
-  const QSet<QString> pressed = pressedNow();
+  const QSet<QString> down = pressedNow();
   const qint64 now = clock_.elapsed();
   for (auto it = held_.begin(); it != held_.end();) {
-    if (pressed.contains(it.key())) ++it;
+    if (down.contains(it.key())) ++it;
     else it = held_.erase(it);
   }
-  for (const QString &name : pressed) {
+  for (const QString &name : down) {
     auto it = held_.find(name);
     if (it == held_.end()) {
       // Buttons already down when Solstice comes forward were meant for
