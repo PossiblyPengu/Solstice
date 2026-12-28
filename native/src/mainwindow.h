@@ -51,6 +51,7 @@ public:
 
 protected:
   void keyPressEvent(QKeyEvent *event) override;
+  bool eventFilter(QObject *watched, QEvent *event) override;
   void resizeEvent(QResizeEvent *event) override;
   void closeEvent(QCloseEvent *event) override;
 
@@ -130,7 +131,14 @@ private:
   void logError(const QString &source, const QString &text);
   void probeHostAnswer(const QString &hostId, bool force = false);
   bool moveFocus(int key);
+  void goBack();
   void jumpFirstLetter(int direction);
+  void focusPageStart();
+  void ensurePadFocus();
+  void noteFocus(QWidget *widget);
+  void scrollIntoView(QWidget *widget);
+  QWidget *navScope() const;
+  QDialog *activeSheet() const;
   void cycleGamePreset(const QString &name);
   void togglePin(const QString &name);
   void updateOverlayGeometry();

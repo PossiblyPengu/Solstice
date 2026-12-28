@@ -35,6 +35,7 @@ jobs:
           cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build native/build
           xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --self-test
+          xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --smoke-test
 
       - name: Look at the window
         run: |
@@ -68,6 +69,8 @@ jobs:
             if [ -n "$WID" ]; then
               eval $(xdotool getwindowgeometry --shell "$WID")
               xdotool windowfocus "$WID" || true
+              xdotool key Down
+              sleep 0.3
               xdotool key Return
               sleep 1
               import -window root shots/game.png

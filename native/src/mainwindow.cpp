@@ -186,18 +186,80 @@ QList<QWidget *> focusableIn(QWidget *root) {
     if (!widget->isVisible() || !widget->isEnabled()) continue;
     if (widget->focusPolicy() == Qt::NoFocus) continue;
     if (qobject_cast<QScrollBar *>(widget)) continue;
+    // A part of the screen that scrolls is not something to land on.
+    if (qobject_cast<QAbstractScrollArea *>(widget)) continue;
     result.append(widget);
   }
   return result;
 }
 
-void focusFirst(QWidget *root) {
+QWidget *focusFirst(QWidget *root) {
   const QList<QWidget *> widgets = focusableIn(root);
-  if (!widgets.isEmpty()) widgets.first()->setFocus(Qt::OtherFocusReason);
+  if (widgets.isEmpty()) return nullptr;
+  QWidget *chosen = widgets.first();
+  for (QWidget *widget : widgets) {
+    if (widget->property("first").toBool()) { chosen = widget; break; }
+  }
+  chosen->setFocus(Qt::OtherFocusReason);
+  return chosen;
 }
 
 bool isTyping(QWidget *widget) {
   return qobject_cast<QLineEdit *>(widget) || qobject_cast<QTextEdit *>(widget);
+}
+
+QScrollArea *scrollerOf(QWidget *widget) {
+  for (QWidget *parent = widget ? widget->parentWidget() : nullptr; parent; parent = parent->parentWidget()) {
+    if (auto *area = qobject_cast<QScrollArea *>(parent)) {
+      if (area->isVisible()) return area;
+    }
+  }
+  return nullptr;
+}
+
+QRect globalArea(QWidget *widget) {
+  return QRect(widget->mapToGlobal(QPoint(0, 0)), widget->size());
+}
+
+// Whether the widget can be seen in the part of the screen that scrolls.
+bool inSight(QWidget *widget) {
+  QScrollArea *area = scrollerOf(widget);
+  if (!area) return true;
+  QWidget *viewport = area->viewport();
+  const QRect around(viewport->mapToGlobal(QPoint(0, 0)), viewport->size());
+  const QRect box = globalArea(widget);
+  return box.bottom() > around.top() && box.top() < around.bottom();
+}
+
+// The nearest thing in a direction: how far away it is that way, and a good
+// deal more for being off to the side. Sideways moves stay in their row.
+QWidget *nearestIn(QWidget *from, int key, const QList<QWidget *> &candidates) {
+  const bool sideways = key == Qt::Key_Left || key == Qt::Key_Right;
+  const QRect a = globalArea(from);
+  QWidget *best = nullptr;
+  double bestScore = 0;
+  for (QWidget *widget : candidates) {
+    if (widget == from) continue;
+    const QRect b = globalArea(widget);
+    double along;
+    if (key == Qt::Key_Left) along = a.left() - b.right();
+    else if (key == Qt::Key_Right) along = b.left() - a.right();
+    else if (key == Qt::Key_Up) along = a.top() - b.bottom();
+    else along = b.top() - a.bottom();
+    const double across = sideways
+      ? qMax(0, qMax(b.top() - a.bottom(), a.top() - b.bottom()))
+      : qMax(0, qMax(b.left() - a.right(), a.left() - b.right()));
+    if (along < -4 || (sideways && across > 0)) continue;
+    const double middle = sideways
+      ? qAbs((a.top() + a.bottom()) - (b.top() + b.bottom())) / 2.0
+      : qAbs((a.left() + a.right()) - (b.left() + b.right())) / 2.0;
+    const double score = along + across * 3 + middle * 0.2;
+    if (!best || score < bestScore) {
+      best = widget;
+      bestScore = score;
+    }
+  }
+  return best;
 }
 
 } // namespace
@@ -210,6 +272,8 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
   setWindowIcon(QIcon(QStringLiteral(":/solstice/resources/solstice.png")));
   resize(1280, 800);
   setMinimumSize(960, 600);
+  // Arrow keys in the sheets, and the mouse taking the controller's hints away.
+  qApp->installEventFilter(this);
 
   auto *root = new QWidget(this);
   root->setObjectName(QStringLiteral("root"));
@@ -323,6 +387,8 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
     sheet->content()->addWidget(hint);
     auto *cancel = Theme::button(QStringLiteral("Cancel"), QString(), sheet);
     connect(cancel, &QPushButton::clicked, this, [this]() { engine_->cancelPairing(); });
+    // Closing it with B or Escape gives up on the pairing too.
+    connect(sheet, &QDialog::rejected, this, [this]() { engine_->cancelPairing(); });
     sheet->actions()->addWidget(cancel);
     pairSheet_ = sheet;
     sheet->open();
@@ -747,13 +813,19 @@ QWidget *MainWindow::buildHostPage() {
 void MainWindow::clearLayout(QLayout *layout) {
   if (!layout) return;
   while (QLayoutItem *item = layout->takeAt(0)) {
-    if (QWidget *widget = item->widget()) widget->deleteLater();
+    if (QWidget *widget = item->widget()) {
+      // Gone from the window at once, so the controller cannot land on
+      // something that is only waiting to be deleted.
+      widget->hide();
+      widget->deleteLater();
+    }
     if (QLayout *child = item->layout()) {
       clearLayout(child);
       delete child;
     }
     delete item;
   }
+  if (padMode_) QTimer::singleShot(0, this, [this]() { ensurePadFocus(); });
 }
 
 // ---- keeping up -------------------------------------------------------------------------------
@@ -909,6 +981,13 @@ void MainWindow::refreshPadBar() {
     padBarLayout_->addWidget(box);
   };
   const bool games = stack_->currentIndex() == libraryIndex_ || stack_->currentIndex() == detailIndex_;
+  if (activeSheet() || (overlay_ && overlay_->isVisible() && overlay_->isActiveWindow())) {
+    // Over something: the controller only moves about what is in front.
+    addHint(QStringLiteral("A"), QStringLiteral("Choose"));
+    addHint(QStringLiteral("B"), QStringLiteral("Close"));
+    padBar_->show();
+    return;
+  }
   const Host *host = config_->selectedHost();
   const bool hasGames = host && !config_->games.value(host->id).isEmpty();
   addHint(QStringLiteral("A"), stack_->currentIndex() == libraryIndex_ ? QStringLiteral("Open") : QStringLiteral("Choose"));
@@ -921,7 +1000,7 @@ void MainWindow::refreshPadBar() {
       addHint(QStringLiteral("L2 R2"), QStringLiteral("Next letter"));
     }
   }
-  addHint(QStringLiteral("B"), stack_->currentIndex() == detailIndex_ ? QStringLiteral("Back") : QStringLiteral("To the top"));
+  addHint(QStringLiteral("B"), stack_->currentIndex() == libraryIndex_ ? QStringLiteral("To the top") : QStringLiteral("Back"));
   addHint(QStringLiteral("L1 R1"), QStringLiteral("Screens"));
   padBar_->show();
 }
@@ -1243,11 +1322,13 @@ void MainWindow::rebuildLibrary() {
       flow->addWidget(tile);
       if (name == focusGame_) {
         QPointer<Theme::CoverTile> guard(tile);
-        QTimer::singleShot(0, tile, [guard]() {
+        QTimer::singleShot(0, tile, [this, guard]() {
           if (!guard || !guard->isVisible() || !guard->window()->isActiveWindow()) return;
           if (qobject_cast<QLineEdit *>(QApplication::focusWidget())) return;
           if (qobject_cast<QComboBox *>(QApplication::focusWidget())) return;
-          guard->setFocus();
+          guard->setFocus(Qt::OtherFocusReason);
+          noteFocus(guard);
+          scrollIntoView(guard);
         });
       }
     }
@@ -1744,6 +1825,7 @@ void MainWindow::addHostDialog() {
   auto *cancel = Theme::button(QStringLiteral("Cancel"), QString(), &sheet);
   auto *save = Theme::button(QStringLiteral("Save"), QStringLiteral("primary"), &sheet);
   connect(cancel, &QPushButton::clicked, &sheet, &QDialog::reject);
+  for (QLineEdit *field : {address, name, mac}) connect(field, &QLineEdit::returnPressed, save, &QPushButton::click);
   bool added = false;
   connect(save, &QPushButton::clicked, &sheet, [&]() {
     QString error;
@@ -1783,6 +1865,7 @@ void MainWindow::editHostDialog(const QString &hostId) {
   auto *cancel = Theme::button(QStringLiteral("Cancel"), QString(), &sheet);
   auto *save = Theme::button(QStringLiteral("Save"), QStringLiteral("primary"), &sheet);
   connect(cancel, &QPushButton::clicked, &sheet, &QDialog::reject);
+  for (QLineEdit *field : {name, address, mac}) connect(field, &QLineEdit::returnPressed, save, &QPushButton::click);
   const QString uid = host->uid;
   bool saved = false;
   connect(save, &QPushButton::clicked, &sheet, [&]() {
@@ -1994,6 +2077,7 @@ void MainWindow::showGameCommandSheet(const QString &name) {
   });
   sheet->actions()->addWidget(cancel);
   sheet->actions()->addWidget(save);
+  connect(edit, &QLineEdit::returnPressed, save, &QPushButton::click);
   sheet->open();
 }
 
@@ -2006,6 +2090,7 @@ void MainWindow::askConfirm(const QString &title, const QString &text, const QSt
   body->setWordWrap(true);
   sheet->content()->addWidget(body);
   auto *cancel = Theme::button(QStringLiteral("Cancel"), QString(), sheet);
+  cancel->setProperty("first", true);
   connect(cancel, &QPushButton::clicked, sheet, &QDialog::reject);
   auto *confirm = Theme::button(label, danger ? QStringLiteral("danger") : QStringLiteral("primary"), sheet);
   connect(confirm, &QPushButton::clicked, sheet, [sheet, accept]() {
@@ -2069,6 +2154,7 @@ void MainWindow::chooseValue(const QString &title, const QList<QPair<QString, QS
     edit->setPlaceholderText(customHint);
     edit->setAccessibleName(customHint);
     auto *use = Theme::button(QStringLiteral("Use it"), QString(), own);
+    connect(edit, &QLineEdit::returnPressed, use, &QPushButton::click);
     connect(use, &QPushButton::clicked, this, [this, sheet, edit, parseCustom, picked]() {
       const QString value = parseCustom(edit->text());
       if (value.isEmpty()) {
@@ -2537,16 +2623,18 @@ void MainWindow::showLibrary() {
       const QList<Theme::CoverTile *> tiles = libraryContent_->findChildren<Theme::CoverTile *>();
       for (Theme::CoverTile *tile : tiles) {
         if (tile->name() == focusGame_) {
-          tile->setFocus();
-          libraryScroll_->ensureWidgetVisible(tile, 0, 120);
+          tile->setFocus(Qt::OtherFocusReason);
+          noteFocus(tile);
+          scrollIntoView(tile);
           break;
         }
       }
-    } else {
+    } else if (padMode_) {
+      // With a controller in hand the list has to have somewhere to start;
+      // with the mouse alone nothing is focused until it is asked for.
       QTimer::singleShot(0, this, [this]() {
-        if (stack_->currentIndex() != libraryIndex_ || !libraryContent_) return;
-        const QList<Theme::CoverTile *> tiles = libraryContent_->findChildren<Theme::CoverTile *>();
-        if (!tiles.isEmpty() && (!search_ || !search_->hasFocus())) tiles.first()->setFocus();
+        if (stack_->currentIndex() != libraryIndex_ || !libraryContent_ || !padMode_) return;
+        focusPageStart();
       });
     }
   }
@@ -2689,6 +2777,7 @@ void MainWindow::addPairingRequests(QVBoxLayout *into) {
     pin->setMaximumWidth(140);
     pin->setText(request.pin);
     auto *approve = Theme::button(QStringLiteral("Approve"), QStringLiteral("primary"), card);
+    connect(pin, &QLineEdit::returnPressed, approve, &QPushButton::click);
     auto *deny = Theme::button(QStringLiteral("Deny"), QString(), card);
     const bool known = !request.address.isEmpty() && host_->isTrusted(request.address);
     auto *trust = new Theme::Switch(card);
@@ -2706,6 +2795,9 @@ void MainWindow::addPairingRequests(QVBoxLayout *into) {
       host_->cancelPairing(request.id, &message);
       rebuildHost();
     });
+    // In the order a controller meets them: the PIN field, then what is done
+    // with it.
+    pin->setProperty("first", true);
     pinRow->addWidget(pin);
     pinRow->addWidget(approve);
     pinRow->addWidget(deny);
@@ -3679,6 +3771,7 @@ void MainWindow::toggleOverlay() {
   overlay_->show();
   overlay_->raise();
   overlay_->activateWindow();
+  if (padMode_) focusFirst(overlay_);
   showingOverlay_ = true;
 }
 
@@ -3715,44 +3808,155 @@ void MainWindow::tickSession() {
 
 // ---- keys and the controller ---------------------------------------------------------------------
 
+QDialog *MainWindow::activeSheet() const {
+  QWidget *modal = QApplication::activeModalWidget();
+  if (modal && modal->objectName() == QLatin1String("sheetDialog")) return static_cast<QDialog *>(modal);
+  return nullptr;
+}
+
+// What a controller can move about: the sheet in front, the overlay while a
+// stream is on, or the page of the window.
+QWidget *MainWindow::navScope() const {
+  if (QDialog *sheet = activeSheet()) return sheet;
+  if (QApplication::activeModalWidget() || QApplication::activePopupWidget()) return nullptr;
+  if (overlay_ && overlay_->isVisible() && overlay_->isActiveWindow()) return overlay_;
+  if (stack_ && centralWidget()) return centralWidget();
+  return nullptr;
+}
+
+void MainWindow::noteFocus(QWidget *widget) {
+  if (!widget) return;
+  if (auto *tile = dynamic_cast<Theme::CoverTile *>(widget)) {
+    // A game the list is at is the one X and Y are about.
+    if (libraryContent_ && libraryContent_->isAncestorOf(tile) && stack_ && stack_->currentIndex() == libraryIndex_) {
+      focusGame_ = tile->name();
+      refreshPadBar();
+    }
+  }
+  scrollIntoView(widget);
+}
+
+void MainWindow::scrollIntoView(QWidget *widget) {
+  if (!widget) return;
+  QScrollArea *area = scrollerOf(widget);
+  if (!area) return;
+  const QRect box = globalArea(widget);
+  QWidget *viewport = area->viewport();
+  const QRect shown(viewport->mapToGlobal(QPoint(0, 0)), viewport->size());
+  if (box.top() >= shown.top() && box.bottom() <= shown.bottom()) return;
+  area->ensureWidgetVisible(widget, 0, 40);
+}
+
+void MainWindow::focusPageStart() {
+  QWidget *scope = navScope();
+  if (!scope) return;
+  QWidget *chosen = nullptr;
+  if (scope == centralWidget()) {
+    if (stack_ && stack_->currentIndex() == libraryIndex_ && libraryContent_) {
+      // Onto the game the list is at, or the first one.
+      const QList<Theme::CoverTile *> tiles = libraryContent_->findChildren<Theme::CoverTile *>();
+      for (Theme::CoverTile *tile : tiles) {
+        if (!tile->isVisible()) continue;
+        if (tile->name() == focusGame_) { chosen = tile; break; }
+        if (!chosen) chosen = tile;
+      }
+    }
+    if (!chosen) chosen = focusFirst(stack_ ? stack_->currentWidget() : nullptr);
+    if (!chosen) chosen = focusFirst(scope);
+  } else {
+    chosen = focusFirst(scope);
+  }
+  if (chosen) noteFocus(chosen);
+}
+
+void MainWindow::ensurePadFocus() {
+  if (!padMode_) return;
+  QWidget *scope = navScope();
+  if (!scope) return;
+  const QList<QWidget *> widgets = focusableIn(scope);
+  if (widgets.isEmpty()) return;
+  QWidget *focus = QApplication::focusWidget();
+  if (focus && widgets.contains(focus) && focus->isVisible()) return;
+  // What had the controller is gone, or was rebuilt: go back to the first
+  // thing that makes sense.
+  focusPageStart();
+}
+
 bool MainWindow::moveFocus(int key) {
-  QWidget *page = stack_ ? stack_->currentWidget() : nullptr;
-  if (!page) return false;
-  const QList<QWidget *> candidates = focusableIn(page);
-  if (candidates.isEmpty()) return false;
+  QWidget *scope = navScope();
+  if (!scope) return false;
+  const QList<QWidget *> all = focusableIn(scope);
+  if (all.isEmpty()) return false;
   QWidget *current = QApplication::focusWidget();
-  if (!current || !current->isVisible() || !page->isAncestorOf(current)) {
-    candidates.first()->setFocus(Qt::OtherFocusReason);
-    if (auto *tile = dynamic_cast<Theme::CoverTile *>(candidates.first())) {
-      if (libraryScroll_) libraryScroll_->ensureWidgetVisible(tile, 0, 120);
-    }
+  if (!current || !current->isVisible() || !scope->isAncestorOf(current) || !all.contains(current)) {
+    focusPageStart();
     return true;
   }
-  const QPoint origin = current->mapToGlobal(current->rect().center());
+  const bool sideways = key == Qt::Key_Left || key == Qt::Key_Right;
+  QScrollArea *scroller = scrollerOf(current);
+  QList<QWidget *> inside;
+  if (scroller) {
+    for (QWidget *widget : all) if (scroller->isAncestorOf(widget)) inside.append(widget);
+  }
+  // Up and down stay in the part of the screen that scrolls until its end:
+  // the next row may be out of sight while something else is right there.
   QWidget *best = nullptr;
-  double bestScore = 1e18;
-  for (QWidget *widget : candidates) {
-    if (widget == current) continue;
-    const QPoint point = widget->mapToGlobal(widget->rect().center());
-    const int dx = point.x() - origin.x();
-    const int dy = point.y() - origin.y();
-    if (key == Qt::Key_Left && dx >= 0) continue;
-    if (key == Qt::Key_Right && dx <= 0) continue;
-    if (key == Qt::Key_Up && dy >= 0) continue;
-    if (key == Qt::Key_Down && dy <= 0) continue;
-    double score;
-    if (key == Qt::Key_Left || key == Qt::Key_Right) score = qAbs(dx) + qAbs(dy) * 4.0;
-    else score = qAbs(dy) + qAbs(dx) * 4.0;
-    if (score < bestScore) { bestScore = score; best = widget; }
-  }
-  if (best) {
-    best->setFocus(Qt::OtherFocusReason);
-    if (auto *tile = dynamic_cast<Theme::CoverTile *>(best)) {
-      if (libraryScroll_) libraryScroll_->ensureWidgetVisible(tile, 0, 120);
+  if (!sideways && scroller) best = nearestIn(current, key, inside);
+  if (!best) {
+    QList<QWidget *> sighted;
+    for (QWidget *widget : all) {
+      if (!sideways && scroller && scroller->isAncestorOf(widget)) continue;
+      if (inSight(widget)) sighted.append(widget);
     }
-    return true;
+    best = nearestIn(current, key, sighted);
   }
-  return false;
+  if (!best) return false;
+  best->setFocus(Qt::OtherFocusReason);
+  noteFocus(best);
+  return true;
+}
+
+// One step back: out of the sheet, the overlay or the game's page, then to
+// the top of the list, then to the games themselves.
+void MainWindow::goBack() {
+  if (overlay_ && overlay_->isVisible()) { overlay_->hide(); showingOverlay_ = false; return; }
+  if (statsCard_ && statsCard_->isVisible()) { statsCard_->hide(); return; }
+  if (QDialog *sheet = activeSheet()) {
+    sheet->reject();
+    return;
+  }
+  if (stack_->currentIndex() == detailIndex_) { showLibrary(); return; }
+  if (stack_->currentIndex() == settingsIndex_) {
+    QWidget *focus = QApplication::focusWidget();
+    if (settingsBody_ && focus && settingsBody_->isAncestorOf(focus)) {
+      if (QPushButton *pane = paneButtons_.value(settingsPane_)) {
+        pane->setFocus(Qt::OtherFocusReason);
+        noteFocus(pane);
+        return;
+      }
+    }
+  }
+  if (stack_->currentIndex() == hostIndex_ && hostScreen_ != QLatin1String("overview")) {
+    showHostScreen(QStringLiteral("overview"));
+    QTimer::singleShot(0, this, [this]() { focusPageStart(); });
+    return;
+  }
+  if (stack_->currentIndex() == libraryIndex_) {
+    QScrollBar *bar = libraryScroll_ ? libraryScroll_->verticalScrollBar() : nullptr;
+    if (bar) bar->setValue(0);
+    Theme::CoverTile *first = nullptr;
+    if (libraryContent_) {
+      for (Theme::CoverTile *tile : libraryContent_->findChildren<Theme::CoverTile *>()) {
+        if (tile->isVisible()) { first = tile; break; }
+      }
+    }
+    if (first) {
+      first->setFocus(Qt::OtherFocusReason);
+      noteFocus(first);
+    }
+    return;
+  }
+  showLibrary();
 }
 
 void MainWindow::jumpFirstLetter(int direction) {
@@ -3764,9 +3968,15 @@ void MainWindow::jumpFirstLetter(int direction) {
   if (ordered.isEmpty()) return;
   auto letterOf = [](const QString &name) { return name.trimmed().left(1).toUpper(); };
   int at = ordered.indexOf(dynamic_cast<Theme::CoverTile *>(QApplication::focusWidget()));
+  if (at < 0) {
+    for (int i = 0; i < ordered.size(); ++i) {
+      if (ordered.at(i)->name() == focusGame_) { at = i; break; }
+    }
+  }
   if (at < 0) at = 0;
   const QString currentLetter = letterOf(ordered.at(at)->name());
-  int target = 0;  if (direction > 0) {
+  int target = 0;
+  if (direction > 0) {
     target = -1;
     for (int i = at + 1; i < ordered.size(); ++i) {
       if (letterOf(ordered.at(i)->name()) != currentLetter) { target = i; break; }
@@ -3786,7 +3996,7 @@ void MainWindow::jumpFirstLetter(int direction) {
     }
   }
   ordered.at(target)->setFocus(Qt::OtherFocusReason);
-  if (libraryScroll_) libraryScroll_->ensureWidgetVisible(ordered.at(target), 0, 120);
+  noteFocus(ordered.at(target));
 }
 
 void MainWindow::togglePin(const QString &name) {
@@ -3826,7 +4036,8 @@ void MainWindow::cycleGamePreset(const QString &name) {
 }
 
 void MainWindow::controllerPress(const QString &press) {
-  if (!padMode_) {
+  const bool first = !padMode_;
+  if (first) {
     padMode_ = true;
     refreshPadBar();
   }
@@ -3838,6 +4049,33 @@ void MainWindow::controllerPress(const QString &press) {
     if (engine_->streaming()) toggleStats();
     return;
   }
+  // A menu or an open list of a field takes the arrow keys, a selection and
+  // a way out of its own.
+  if (QWidget *popup = QApplication::activePopupWidget()) {
+    auto *menu = qobject_cast<QMenu *>(popup);
+    int key = 0;
+    if (press == QLatin1String("up")) key = Qt::Key_Up;
+    else if (press == QLatin1String("down")) key = Qt::Key_Down;
+    else if (press == QLatin1String("left")) key = Qt::Key_Left;
+    else if (press == QLatin1String("right")) key = Qt::Key_Right;
+    else if (press == QLatin1String("a")) key = Qt::Key_Return;
+    else if (press == QLatin1String("b")) key = Qt::Key_Escape;
+    if (menu && press == QLatin1String("a")) {
+      // The items of the PC menu are buttons of their own.
+      if (QAction *action = menu->activeAction()) {
+        if (auto *button = qobject_cast<QAbstractButton *>(action->defaultWidget())) {
+          menu->close();
+          if (button->isEnabled()) button->click();
+          return;
+        }
+      }
+    }
+    if (key) {
+      QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+      QCoreApplication::sendEvent(popup, &event);
+    }
+    return;
+  }
   if (press == QLatin1String("up") || press == QLatin1String("left") || press == QLatin1String("down") || press == QLatin1String("right")) {
     int key = Qt::Key_Up;
     if (press == QLatin1String("down")) key = Qt::Key_Down;
@@ -3847,7 +4085,21 @@ void MainWindow::controllerPress(const QString &press) {
     return;
   }
   if (press == QLatin1String("a")) {
+    if (first && !QApplication::focusWidget()) {
+      // The first press only shows where the controller is.
+      ensurePadFocus();
+      return;
+    }
     QWidget *focus = QApplication::focusWidget();
+    if (!focus || !focus->isVisible() || !focus->isEnabled()) {
+      ensurePadFocus();
+      focus = QApplication::focusWidget();
+      if (!focus) return;
+    }
+    if (auto *combo = qobject_cast<QComboBox *>(focus)) {
+      combo->showPopup();
+      return;
+    }
     if (auto *button = qobject_cast<QAbstractButton *>(focus)) {
       if (button->isEnabled()) button->click();
     } else if (focus) {
@@ -3859,15 +4111,16 @@ void MainWindow::controllerPress(const QString &press) {
   if (press == QLatin1String("b")) {
     if (overlay_ && overlay_->isVisible()) { overlay_->hide(); showingOverlay_ = false; return; }
     if (statsCard_ && statsCard_->isVisible()) { statsCard_->hide(); return; }
-    if (stack_->currentIndex() == detailIndex_) { showLibrary(); return; }
-    if (stack_->currentIndex() == libraryIndex_) {
-      if (libraryScroll_ && libraryScroll_->verticalScrollBar()) {
-        libraryScroll_->verticalScrollBar()->setValue(0);
-      }
-      focusFirst(libraryContent_);
+    if (QDialog *sheet = activeSheet()) {
+      sheet->reject();
+      return;
     }
+    goBack();
     return;
   }
+  // Everything below belongs to the window's own pages, not to a sheet or the
+  // overlay in front of them.
+  if (navScope() != centralWidget()) return;
   if (press == QLatin1String("l1") || press == QLatin1String("r1")) {
     QList<QPushButton *> tabs;
     for (QPushButton *tab : {tabGames_, tabPcs_, tabSettings_, tabHost_}) if (tab && tab->isVisible()) tabs.append(tab);
@@ -3881,7 +4134,7 @@ void MainWindow::controllerPress(const QString &press) {
     if (at < 0) at = 0;
     const int next = (at + (press == QLatin1String("l1") ? tabs.size() - 1 : 1)) % tabs.size();
     tabs.at(next)->click();
-    focusFirst(stack_->currentWidget());
+    focusPageStart();
     return;
   }
   if (press == QLatin1String("l2") || press == QLatin1String("r2")) {
@@ -3904,15 +4157,60 @@ void MainWindow::controllerPress(const QString &press) {
   }
 }
 
+bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+  if (event->type() == QEvent::KeyPress) {
+    auto *widget = qobject_cast<QWidget *>(watched);
+    if (widget && widget->window() != this) {
+      QWidget *front = widget->window();
+      const int key = static_cast<QKeyEvent *>(event)->key();
+      const bool arrow = key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down;
+      if (dynamic_cast<Theme::Sheet *>(front)) {
+        // The arrow keys move about a sheet the way they do the pages.
+        if (arrow) {
+          const bool typing = isTyping(QApplication::focusWidget());
+          if (!(typing && (key == Qt::Key_Left || key == Qt::Key_Right))) {
+            moveFocus(key);
+            return true;
+          }
+        }
+      } else if (overlay_ && front == overlay_) {
+        if (arrow) {
+          moveFocus(key);
+          return true;
+        }
+        if (key == Qt::Key_Escape) {
+          overlay_->hide();
+          showingOverlay_ = false;
+          return true;
+        }
+      }
+    }
+  } else if (event->type() == QEvent::MouseButtonPress) {
+    if (padMode_) {
+      // The mouse is in hand again: the controller's hints step aside.
+      padMode_ = false;
+      refreshPadBar();
+    }
+  } else if (event->type() == QEvent::Show || event->type() == QEvent::Hide) {
+    auto *widget = qobject_cast<QWidget *>(watched);
+    if (widget && widget->isWindow() && widget->objectName() == QLatin1String("sheetDialog")) {
+      QTimer::singleShot(0, this, [this]() {
+        refreshPadBar();
+        ensurePadFocus();
+      });
+    }
+  }
+  return QMainWindow::eventFilter(watched, event);
+}
+
 void MainWindow::keyPressEvent(QKeyEvent *event) {
   QWidget *focus = QApplication::focusWidget();
   const bool typing = isTyping(focus);
   if (event->key() == Qt::Key_Escape) {
     if (overlay_ && overlay_->isVisible()) { overlay_->hide(); showingOverlay_ = false; return; }
     if (statsCard_ && statsCard_->isVisible()) { statsCard_->hide(); return; }
-    if (stack_->currentIndex() == detailIndex_) { showLibrary(); return; }
     if (typing && search_ && search_->hasFocus()) { search_->clear(); return; }
-    QMainWindow::keyPressEvent(event);
+    goBack();
     return;
   }
   const bool arrow = event->key() == Qt::Key_Left || event->key() == Qt::Key_Right

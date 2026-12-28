@@ -1,5 +1,6 @@
 #include "theme.h"
 
+#include <QAbstractScrollArea>
 #include <QAbstractButton>
 #include <QApplication>
 #include <QEnterEvent>
@@ -13,7 +14,9 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QShowEvent>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QtMath>
 
@@ -69,6 +72,7 @@ QPushButton#bigPrimary:disabled { background: #6b5a33; color: #2c2415; }
 QPushButton#tab { background: transparent; color: #a7afc8; border: none; border-bottom: 3px solid transparent; border-radius: 0; padding: 10px 14px; font-family: "Outfit"; font-size: 17px; font-weight: 600; }
 QPushButton#tab:hover { color: #f1f2f7; background: transparent; }
 QPushButton#tab[on="true"] { color: #f1f2f7; border-bottom: 3px solid #ffb938; }
+QPushButton#tab:focus { color: #f1f2f7; border-bottom: 3px solid #f1f2f7; }
 QPushButton#chip { background: #171d30; border-radius: 10px; padding: 8px 14px; }
 QPushButton#chip:hover, QPushButton#chip[open="true"] { background: #222a43; border-color: transparent; }
 QPushButton#pane { background: transparent; color: #a7afc8; text-align: left; padding: 10px 16px; }
@@ -90,6 +94,7 @@ QToolButton#coverchoice:hover { background: #303a5a; }
 QToolButton#coverchoice:focus { border-color: #f1f2f7; }
 QPushButton#pcmenuitem { background: transparent; text-align: left; padding: 9px 12px; border: none; border-radius: 10px; font-weight: 500; }
 QPushButton#pcmenuitem:hover { background: #222a43; }
+QPushButton#pcmenuitem:focus { background: #222a43; }
 QLineEdit, QComboBox, QSpinBox, QTextEdit, QPlainTextEdit, QListWidget { background: #0e1220; color: #f1f2f7; border: 1px solid #303a5a; border-radius: 9px; padding: 8px 12px; selection-background-color: #ffb938; selection-color: #251a04; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QTextEdit:focus, QPlainTextEdit:focus, QListWidget:focus { border-color: #ffb938; }
 QComboBox::drop-down { border: none; width: 24px; }
@@ -634,4 +639,24 @@ void Theme::Sheet::showEvent(QShowEvent *event) {
     const QRect window = owner->window()->geometry();
     move(window.center().x() - width() / 2, window.center().y() - height() / 2);
   }
+  // The controller has somewhere to start: a marked first, then the choice in
+  // hand, then the main button, then whatever comes first. Looked at once the
+  // sheet is really on screen, so what was hidden inside it is known.
+  QTimer::singleShot(0, this, [this]() {
+    QWidget *marked = nullptr;
+    QWidget *chosen = nullptr;
+    QWidget *primary = nullptr;
+    QWidget *firstFocusable = nullptr;
+    for (QWidget *widget : findChildren<QWidget *>()) {
+      if (!widget->isVisible() || !widget->isEnabled() || widget->focusPolicy() == Qt::NoFocus) continue;
+      if (qobject_cast<QScrollBar *>(widget) || qobject_cast<QAbstractScrollArea *>(widget)) continue;
+      if (!firstFocusable) firstFocusable = widget;
+      if (widget->property("first").toBool()) { marked = widget; break; }
+      if (!chosen && widget->property("on").toBool()) chosen = widget;
+      if (!primary && (widget->objectName() == QLatin1String("primary")
+                       || widget->objectName() == QLatin1String("bigPrimary"))) primary = widget;
+    }
+    QWidget *target = marked ? marked : chosen ? chosen : primary ? primary : firstFocusable;
+    if (target) target->setFocus(Qt::OtherFocusReason);
+  });
 }

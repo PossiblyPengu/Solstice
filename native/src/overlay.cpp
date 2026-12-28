@@ -84,6 +84,7 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   auto *presets = new QHBoxLayout();
   presets->setSpacing(10);
   handheld_ = cardButton(QStringLiteral("Handheld"), QStringLiteral("op"), this);
+  handheld_->setProperty("first", true);
   docked_ = cardButton(QStringLiteral("Docked"), QStringLiteral("op"), this);
   custom_ = cardButton(QStringLiteral("Custom"), QStringLiteral("op"), this);
   presets->addWidget(handheld_, 1);
@@ -134,6 +135,7 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   confirmRow->setSpacing(10);
   confirmRow->addStretch();
   auto *cancel = cardButton(QStringLiteral("Cancel"), QString(), confirm_);
+  confirmCancel_ = cancel;
   confirmButton_ = cardButton(QStringLiteral("End stream"), QStringLiteral("primary"), confirm_);
   confirmRow->addWidget(cancel);
   confirmRow->addWidget(confirmButton_);
@@ -171,11 +173,13 @@ void OverlayWindow::showConfirm(bool quitting) {
   repolish(confirmButton_);
   actions_->hide();
   confirm_->show();
+  if (confirmCancel_) confirmCancel_->setFocus(Qt::OtherFocusReason);
 }
 
 void OverlayWindow::hideConfirm() {
   confirm_->hide();
   actions_->show();
+  if (handheld_ && isVisible()) handheld_->setFocus(Qt::OtherFocusReason);
 }
 
 void OverlayWindow::setSession(const QString &app, const QString &host, const QString &mode, const QString &detail) {

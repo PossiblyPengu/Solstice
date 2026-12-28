@@ -46,6 +46,7 @@ private:
   QWidget *actions_;
   QWidget *confirm_;
   QLabel *confirmText_;
+  QPushButton *confirmCancel_ = nullptr;
   QPushButton *confirmButton_;
   bool confirmQuit_ = true;
   bool confirmingQuit_ = false;

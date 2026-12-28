@@ -16,6 +16,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 qt_add_executable(solstice
   src/main.cpp
   src/config.cpp src/config.h
+  src/controller.cpp src/controller.h
   src/engine.cpp src/engine.h
   src/gamestream.cpp src/gamestream.h
   src/host.cpp src/host.h
