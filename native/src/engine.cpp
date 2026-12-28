@@ -23,6 +23,7 @@
 #include <QNetworkInterface>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPointer>
 #include <QProcessEnvironment>
 #include <QRandomGenerator>
 #include <QRegularExpression>
@@ -573,16 +574,22 @@ void Engine::listArt(const QString &address, const QString &hostId) {
         const QList<Gamestream::Game> listed = Gamestream::games(known, &detail);
         if (!listed.isEmpty()) {
           fetched = true;
-          QDir().mkpath(folder);
+          // One folder per PC: clearing out pictures a PC no longer offers
+          // must not take another PC's pictures with it.
+          QString safeHost = hostId;
+          safeHost.replace(QRegularExpression(QStringLiteral("[^\\w.-]+")), QStringLiteral("-"));
+          if (safeHost.isEmpty()) safeHost = QStringLiteral("host");
+          const QString hostFolder = QDir(folder).filePath(safeHost);
+          QDir().mkpath(hostFolder);
           QSet<QString> current;
           for (const Gamestream::Game &game : listed) current.insert(QStringLiteral("%1.png").arg(game.id));
-          for (const QString &entry : QDir(folder).entryList(QDir::Files)) {
-            if (!current.contains(entry)) QFile::remove(QDir(folder).filePath(entry));
+          for (const QString &entry : QDir(hostFolder).entryList(QDir::Files)) {
+            if (!current.contains(entry)) QFile::remove(QDir(hostFolder).filePath(entry));
           }
           const QRegularExpression placeholder(QStringLiteral("^(130x180|628x888|200x266)$"));
           for (const Gamestream::Game &game : listed) {
             ids.insert(game.name, game.id);
-            const QString file = QDir(folder).filePath(QStringLiteral("%1.png").arg(game.id));
+            const QString file = QDir(hostFolder).filePath(QStringLiteral("%1.png").arg(game.id));
             if (!QFileInfo::exists(file)) {
               const QByteArray picture = Gamestream::picture(known, game.id, &detail);
               if (!picture.isEmpty()) {
@@ -623,7 +630,13 @@ void Engine::listArt(const QString &address, const QString &hostId) {
           url.replace(QStringLiteral("\"\""), QStringLiteral("\""));
           if (!url.startsWith(QStringLiteral("file:///"))) continue;
           QString path = url.mid(7);
-          if (!path.startsWith(QLatin1Char('/')) && QDir::isAbsolutePath(path)) path.prepend(QLatin1Char('/'));
+#ifdef Q_OS_WIN
+          // file:///C:/... keeps the drive letter in front here; a slash
+          // added before it would point at the wrong place.
+          if (path.startsWith(QLatin1Char('/'))) path.remove(0, 1);
+#else
+          if (!path.startsWith(QLatin1Char('/'))) path.prepend(QLatin1Char('/'));
+#endif
           const QString decoded = QUrl::fromPercentEncoding(path.toUtf8());
           for (const QString &candidate : {path, decoded}) {
             QFileInfo info(candidate);
@@ -759,13 +772,14 @@ void Engine::runPairInEngineWindow(const QString &address, const QString &pin) {
     emit pairingFinished(false, QStringLiteral("The streaming engine is not installed."));
     return;
   }
-  pairProc_ = new QProcess(this);
-  pairProc_->setProcessChannelMode(QProcess::MergedChannels);
-  connect(pairProc_, &QProcess::finished, this, [this, address](int code, QProcess::ExitStatus status) {
-    QProcess *process = pairProc_;
-    pairProc_ = nullptr;
+  QProcess *process = new QProcess(this);
+  pairProc_ = process;
+  process->setProcessChannelMode(QProcess::MergedChannels);
+  connect(process, &QProcess::finished, this, [this, process, address](int code, QProcess::ExitStatus status) {
     const QString output = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
     process->deleteLater();
+    if (pairProc_ != process) return;
+    pairProc_ = nullptr;
     if (status == QProcess::NormalExit && code == 0) {
       emit pairingFinished(true, QStringLiteral("The PC accepted %1. Refresh the games to see its list.").arg(address));
     } else if (output.contains(QStringLiteral("already paired"), Qt::CaseInsensitive)) {
@@ -774,16 +788,15 @@ void Engine::runPairInEngineWindow(const QString &address, const QString &pin) {
       emit pairingFinished(false, QStringLiteral("The PC did not accept the PIN. Check that the PIN shown here was approved on the PC."));
     }
   });
-  connect(pairProc_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+  connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
     if (error != QProcess::FailedToStart) return;
-    if (pairProc_) {
-      pairProc_->deleteLater();
-      pairProc_ = nullptr;
-    }
+    if (pairProc_ != process) return;
+    pairProc_ = nullptr;
+    process->deleteLater();
     emit pairingFinished(false, QStringLiteral("The streaming engine could not be started."));
   });
-  QTimer::singleShot(180000, this, [this]() { if (pairProc_) pairProc_->kill(); });
-  pairProc_->start(command.program, command.args);
+  QTimer::singleShot(180000, this, [this, process]() { if (pairProc_ == process) process->kill(); });
+  process->start(command.program, command.args);
 }
 
 void Engine::cancelPairing() {
@@ -842,6 +855,11 @@ void Engine::launchStream() {
   sdlFailure_.clear();
   cleanupSeen_ = false;
   cleanupError_.clear();
+  // Each attempt starts clean: an old error would otherwise make the next
+  // stream look failed, and a stream that already reached the screen would
+  // skip looking for errors on the new try.
+  lastStreamError_.clear();
+  onScreen_ = false;
   streamProc_ = new QProcess(this);
   streamProc_->setProcessChannelMode(QProcess::SeparateChannels);
   QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
@@ -911,9 +929,10 @@ void Engine::launchStream() {
     else if (crashed) reason = QStringLiteral("The streaming engine exited with code %1.").arg(code);
     emit streamEnded(failed, failed ? reason : QString());
   });
+  QPointer<QProcess> launched(streamProc_);
   streamProc_->start(command.program, command.args);
-  QTimer::singleShot(12000, this, [this]() {
-    if (streamProc_ && !onScreen_) {
+  QTimer::singleShot(12000, this, [this, launched]() {
+    if (launched && streamProc_ == launched.data() && !onScreen_) {
       onScreen_ = true;
       emit sessionChanged();
     }
@@ -1078,8 +1097,9 @@ void Engine::stopStream() {
 #ifdef Q_OS_WIN
   QProcess::execute(QStringLiteral("taskkill"), {QStringLiteral("/pid"), QString::number(process->processId()), QStringLiteral("/T"), QStringLiteral("/F")});
 #endif
-  QTimer::singleShot(5000, this, [this, process]() {
-    if (streamProc_ == process) stopProcess(process, true);
+  QPointer<QProcess> guard(process);
+  QTimer::singleShot(5000, this, [this, guard]() {
+    if (guard && streamProc_ == guard.data()) stopProcess(guard.data(), true);
   });
 }
 

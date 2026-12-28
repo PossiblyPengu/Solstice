@@ -158,34 +158,42 @@ void setInt(Entry &entry, const QString &key, quint32 value) {
   entry.insert(key, field);
 }
 
-QString steamRoot() {
+QStringList steamRoots() {
+  QStringList roots;
+#ifdef Q_OS_WIN
+  QString programFiles = qEnvironmentVariable("ProgramFiles(x86)");
+  if (programFiles.isEmpty()) programFiles = qEnvironmentVariable("ProgramFiles", QStringLiteral("C:/Program Files (x86)"));
+  roots << QDir(programFiles).filePath(QStringLiteral("Steam"));
+  const QString local = qEnvironmentVariable("LOCALAPPDATA");
+  if (!local.isEmpty()) roots << QDir(local).filePath(QStringLiteral("Steam"));
+#else
   const QString home = QDir::homePath();
-  const QStringList roots{
-    QDir(home).filePath(QStringLiteral(".local/share/Steam")),
-    QDir(home).filePath(QStringLiteral(".steam/steam")),
-    QDir(home).filePath(QStringLiteral(".var/app/com.valvesoftware.Steam/.local/share/Steam")),
-  };
-  for (const QString &root : roots) if (QDir(root).exists()) return root;
-  return QString();
+  roots << QDir(home).filePath(QStringLiteral(".local/share/Steam"))
+        << QDir(home).filePath(QStringLiteral(".steam/steam"))
+        << QDir(home).filePath(QStringLiteral(".var/app/com.valvesoftware.Steam/.local/share/Steam"));
+#endif
+  return roots;
 }
 
 QString findShortcutsFile() {
-  const QString root = steamRoot();
-  if (root.isEmpty()) return QString();
-  const QDir userdata(QDir(root).filePath(QStringLiteral("userdata")));
-  QString bestFile;
-  qint64 bestTime = -1;
-  for (const QString &account : userdata.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-    const QDir config(userdata.filePath(account + QStringLiteral("/config")));
-    if (!config.exists()) continue;
-    const QFileInfo local(config.filePath(QStringLiteral("localconfig.vdf")));
-    const qint64 mtime = local.exists() ? local.lastModified().toMSecsSinceEpoch() : -1;
-    if (bestFile.isEmpty() || mtime > bestTime) {
-      bestTime = mtime;
-      bestFile = config.filePath(QStringLiteral("shortcuts.vdf"));
+  for (const QString &root : steamRoots()) {
+    const QDir userdata(QDir(root).filePath(QStringLiteral("userdata")));
+    if (!userdata.exists()) continue;
+    QString bestFile;
+    qint64 bestTime = -1;
+    for (const QString &account : userdata.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+      const QDir config(userdata.filePath(account + QStringLiteral("/config")));
+      if (!config.exists()) continue;
+      const QFileInfo local(config.filePath(QStringLiteral("localconfig.vdf")));
+      const qint64 mtime = local.exists() ? local.lastModified().toMSecsSinceEpoch() : -1;
+      if (bestFile.isEmpty() || mtime > bestTime) {
+        bestTime = mtime;
+        bestFile = config.filePath(QStringLiteral("shortcuts.vdf"));
+      }
     }
+    if (!bestFile.isEmpty()) return bestFile;
   }
-  return bestFile;
+  return QString();
 }
 
 QString encodeApp(const QString &name) {

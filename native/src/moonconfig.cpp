@@ -183,29 +183,33 @@ QByteArray decode(const QByteArray &raw) {
 }
 
 QByteArray encode(const QByteArray &value) {
-  QByteArray text;
-  text.append('"');
+  // QSettings reads \x escapes as characters, so non-ASCII text is written
+  // that way: the bytes of UTF-8 would come back as the wrong characters.
+  const QString text = QString::fromUtf8(value);
+  QByteArray out;
+  out.append('"');
   bool afterNumber = false;
-  for (const char raw : value) {
-    const unsigned char ch = static_cast<unsigned char>(raw);
-    if (raw == '\n') {
-      text.append("\\n");
+  for (const QChar character : text) {
+    const ushort unit = character.unicode();
+    if (unit == '\n') {
+      out.append("\\n");
       afterNumber = false;
-    } else if (raw == '"' || raw == '\\') {
-      text.append('\\');
-      text.append(raw);
+    } else if (unit == '"' || unit == '\\') {
+      out.append('\\');
+      out.append(static_cast<char>(unit));
       afterNumber = false;
-    } else if (ch < 0x20 || ch > 0x7e || (afterNumber && std::isxdigit(ch))) {
-      text.append("\\x");
-      text.append(QByteArray::number(ch, 16));
+    } else if (unit < 0x20 || unit > 0x7e
+               || (afterNumber && unit < 0x80 && std::isxdigit(static_cast<unsigned char>(unit)))) {
+      out.append("\\x");
+      out.append(QByteArray::number(static_cast<unsigned int>(unit), 16));
       afterNumber = true;
     } else {
-      text.append(raw);
+      out.append(static_cast<char>(unit));
       afterNumber = false;
     }
   }
-  text.append('"');
-  return text;
+  out.append('"');
+  return out;
 }
 
 QByteArray encodeBytes(const QByteArray &value) {

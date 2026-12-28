@@ -40,8 +40,13 @@ const QString kEngineFolder = QStringLiteral("Solstice Host");
 const int kWebUiPort = 47990;
 
 QString quotePs(const QString &value) {
-  QString out = value;
-  out.replace(QLatin1Char('\''), QStringLiteral("''"));
+  // PowerShell also takes the typographic single quotes as delimiters.
+  QString out;
+  for (const QChar ch : value) {
+    out.append(ch);
+    const ushort unit = ch.unicode();
+    if (ch == QLatin1Char('\'') || (unit >= 0x2018 && unit <= 0x201b)) out.append(ch);
+  }
   return QLatin1Char('\'') + out + QLatin1Char('\'');
 }
 
@@ -225,11 +230,7 @@ QString uniqueAppName(const QString &wanted, const QString &source, const QJsonA
 
 QString scanScriptText(const QStringList &folders) {
   QStringList quoted;
-  for (const QString &folder : folders) {
-    QString clean = folder;
-    clean.replace(QLatin1Char('\''), QStringLiteral("''"));
-    quoted << QLatin1Char('\'') + clean + QLatin1Char('\'');
-  }
+  for (const QString &folder : folders) quoted << quotePs(folder);
   return QString::fromUtf8(R"PS($ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $myFolders = @(__FOLDERS__)
@@ -319,6 +320,7 @@ foreach ($root in $myFolders) {
 }
 [pscustomobject]@{
   steam = [string](Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamPath
+  epic = [string](Get-ItemProperty 'HKCU:\Software\Epic Games\EpicGamesLauncher').AppDataPath
   gog = $gog
   ubisoft = $ubisoft
   xbox = $xbox
@@ -986,7 +988,7 @@ try {
   if (Get-Service -Name '@NAME@' -ErrorAction SilentlyContinue) {
     Stop-Service -Name '@NAME@' -Force -WarningAction SilentlyContinue
   }
-  $folders = "$target\\", "$before\\engine\\"
+  $folders = "$target\", "$before\engine\"
   function Get-Engine {
     @(Get-Process | Where-Object { $path = $_.Path; $path -and ($folders | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) })
   }
@@ -1005,13 +1007,13 @@ try {
     & icacls.exe $keys /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)(F)' '*S-1-5-32-544:(OI)(CI)(F)' | Out-Null
     if ($LASTEXITCODE) { throw 'icacls' }
   }
-  $old = Join-Path $before 'engine\\config'
+  $old = Join-Path $before 'engine\config'
   $state = Join-Path $config 'sunshine_state.json'
   if (-not (Test-Path -LiteralPath $state) -and (Test-Path -LiteralPath (Join-Path $old 'sunshine_state.json'))) {
     if (Test-Path -LiteralPath (Join-Path $old 'credentials')) {
       Get-ChildItem -LiteralPath (Join-Path $old 'credentials') | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $keys -Force }
     }
-    foreach ($file in (Join-Path $before 'config\\sunshine.conf'), (Join-Path $old 'apps.json'), (Join-Path $old 'sunshine_state.json')) {
+    foreach ($file in (Join-Path $before 'config\sunshine.conf'), (Join-Path $old 'apps.json'), (Join-Path $old 'sunshine_state.json')) {
       if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination $config -Force }
     }
   }
@@ -1027,7 +1029,7 @@ try {
 
   $step = 5
   if (-not (Get-Service -Name '@NAME@' -ErrorAction SilentlyContinue)) {
-    New-Service -Name '@NAME@' -DisplayName 'Solstice Host' -StartupType Manual -BinaryPathName ('"' + (Join-Path $target 'tools\\sunshinesvc.exe') + '"') -Description 'Streams games from this PC to a Steam Deck. Solstice starts and stops it.' | Out-Null
+    New-Service -Name '@NAME@' -DisplayName 'Solstice Host' -StartupType Manual -BinaryPathName ('"' + (Join-Path $target 'tools\sunshinesvc.exe') + '"') -Description 'Streams games from this PC to a Steam Deck. Solstice starts and stops it.' | Out-Null
   }
   & sc.exe sdset '@NAME@' 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)' | Out-Null
   if ($LASTEXITCODE) { throw 'sdset' }
@@ -1388,10 +1390,12 @@ QList<HostApp> HostManager::offers() {
     app.name = name;
     app.id = entry.value(QStringLiteral("solstice-id")).toString();
     app.index = i;
-    const QString image = plainValue(entry.value(QStringLiteral("image-path")).toString());
-    const QStringList candidates{QDir(engineDir()).filePath(QStringLiteral("assets/") + image), image};
-    for (const QString &candidate : candidates) {
-      if (!candidate.isEmpty() && QFileInfo::exists(candidate)) { app.art = QFileInfo(candidate).absoluteFilePath(); break; }
+    const QString image = plainValue(entry.value(QStringLiteral("image-path")).toString()).trimmed();
+    if (!image.isEmpty()) {
+      const QStringList candidates{QDir(engineDir()).filePath(QStringLiteral("assets/") + image), image};
+      for (const QString &candidate : candidates) {
+        if (isFile(candidate)) { app.art = QFileInfo(candidate).absoluteFilePath(); break; }
+      }
     }
     out.push_back(app);
   }
@@ -1487,6 +1491,7 @@ bool HostManager::addGame(const HostGame &game, QString *message) {
   }
   const QString name = uniqueAppName(game.name.trimmed(), game.source.isEmpty() ? QStringLiteral("PC") : game.source, existing);
   QJsonObject body{
+    {QStringLiteral("index"), -1},
     {QStringLiteral("name"), escapeValue(name)},
     {QStringLiteral("solstice-id"), game.id},
   };
@@ -1709,6 +1714,9 @@ bool HostManager::setCoverEntry(int index, const QString &file, QString *message
   for (auto it = entry.begin(); it != entry.end(); ++it) {
     if (it.key() != QLatin1String("image-path")) body.insert(it.key(), it.value());
   }
+  // The engine names an entry by its place in the list, and edits the one at
+  // that place.
+  body.insert(QStringLiteral("index"), index);
   if (!file.isEmpty()) body.insert(QStringLiteral("image-path"), escapeValue(file));
   const Answer saved = ask(QStringLiteral("/api/apps"), QStringLiteral("POST"), body, 20000);
   if (!saved.ok) {
@@ -1908,13 +1916,27 @@ int HostManager::findMissingCovers(QString *message) {
     const QString image = plainValue(entry.value(QStringLiteral("image-path")).toString());
     bool hasArt = false;
     if (!image.isEmpty()) {
-      hasArt = QFileInfo::exists(image) || QFileInfo::exists(QDir(engineDir()).filePath(QStringLiteral("assets/") + image));
+      hasArt = isFile(image) || isFile(QDir(engineDir()).filePath(QStringLiteral("assets/") + image));
     }
     if (hasArt) continue;
     QString name;
     const QString id = coverGameId(entry, &name);
     const QString file = findCoverFor(id, name);
-    if (!file.isEmpty() && setCoverEntry(i, file, nullptr)) found += 1;
+    if (file.isEmpty()) continue;
+    // Saving a cover makes the engine sort its list, so the place an entry
+    // had when this started can be another game's by now.
+    const QString entryName = plainValue(entry.value(QStringLiteral("name")).toString()).trimmed();
+    int index = -1;
+    const QJsonArray now = appsFromFile(appsPath());
+    for (int at = 0; at < now.size(); ++at) {
+      const QJsonObject candidate = now.at(at).toObject();
+      if (coverGameId(candidate, nullptr) == id
+          && plainValue(candidate.value(QStringLiteral("name")).toString()).trimmed() == entryName) {
+        index = at;
+        break;
+      }
+    }
+    if (index >= 0 && setCoverEntry(index, file, nullptr)) found += 1;
   }
   return found;
 }
@@ -2104,8 +2126,9 @@ void HostManager::parseGames(const QByteArray &raw) {
     const QString dir = entry.value(QStringLiteral("dir")).toString();
     const QString name = entry.value(QStringLiteral("name")).toString().trimmed();
     const auto riotMatch = riot.match(uninstall);
-    if (riotMatch.hasMatch() && !riotMatch.captured(2).compare(QStringLiteral("riot_client"), Qt::CaseInsensitive)) {
-      if (isFile(riotMatch.captured(1))) {
+    if (riotMatch.hasMatch()) {
+      if (riotMatch.captured(2).compare(QStringLiteral("riot_client"), Qt::CaseInsensitive) != 0
+          && isFile(riotMatch.captured(1))) {
         HostGame game;
         game.id = QStringLiteral("riot:") + riotMatch.captured(2);
         game.source = QStringLiteral("Riot Games");
