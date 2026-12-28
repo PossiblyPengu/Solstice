@@ -11,6 +11,7 @@
 #include <functional>
 
 class QNetworkAccessManager;
+class QTimer;
 
 struct HostDevice {
   QString uuid;
@@ -69,6 +70,7 @@ class HostManager : public QObject {
   Q_OBJECT
 public:
   explicit HostManager(QObject *parent = nullptr);
+  ~HostManager() override;
 
   bool supported() const;
   QString engineDir() const;
@@ -85,6 +87,8 @@ public:
   bool operationBusy() const { return busy_; }
   bool streaming();
   bool activeStreams(QList<HostStream> *streams);
+  bool keepAwake() const { return keepAwake_; }
+  void setKeepAwake(bool enabled);
   bool needsRestart();
   QString controllerDriver() const;
   QString localAddress() const;
@@ -179,6 +183,8 @@ private:
   void launchServiceStop(bool thenStart);
   void pollStop(qint64 startedAt, bool thenStart);
   void runSc(const QStringList &args, std::function<void(int)> done);
+  void refreshKeepAwake();
+  void setSystemAwake(bool awake);
   QString installScript(const QString &source, const QString &before, const QString &username, const QString &password) const;
   QString firewallScript() const;
   void parseGames(const QByteArray &raw);
@@ -204,6 +210,9 @@ private:
   mutable qint64 driverCheckedAt_ = 0;
   mutable bool firewallCache_ = false;
   mutable qint64 firewallCheckedAt_ = 0;
+  QTimer *awakeTimer_ = nullptr;
+  bool keepAwake_ = false;
+  bool systemAwake_ = false;
   QStringList errors_;
   QProcess *scanProc_ = nullptr;
   QString scanScriptPath_;

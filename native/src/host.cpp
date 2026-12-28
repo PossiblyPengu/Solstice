@@ -34,6 +34,16 @@
 #include <cstring>
 #include <memory>
 
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
 const QString kServiceName = QStringLiteral("SolsticeHost");
 const QString kFirewallRule = QStringLiteral("Solstice Host");
@@ -613,7 +623,59 @@ QString powerShellOutput(const QString &script, int timeoutMs) {
 
 } // namespace
 
-HostManager::HostManager(QObject *parent) : QObject(parent), network_(new QNetworkAccessManager(this)) {}
+HostManager::HostManager(QObject *parent) : QObject(parent), network_(new QNetworkAccessManager(this)) {
+  keepAwake_ = settings().value(QStringLiteral("keepAwake")).toBool(false);
+  awakeTimer_ = new QTimer(this);
+  awakeTimer_->setInterval(2000);
+  connect(awakeTimer_, &QTimer::timeout, this, [this]() { refreshKeepAwake(); });
+  if (keepAwake_) awakeTimer_->start();
+  refreshKeepAwake();
+}
+
+HostManager::~HostManager() {
+  if (awakeTimer_) awakeTimer_->stop();
+  setSystemAwake(false);
+}
+
+// Keeps the system itself awake (the display may still sleep) while hosting
+// runs with no stream active. Nothing is held while an operation is changing
+// the service, while a stream is playing, or when the switch is off.
+void HostManager::refreshKeepAwake() {
+  if (!supported() || !keepAwake_ || busy_) {
+    setSystemAwake(false);
+    return;
+  }
+  setSystemAwake(running() && !streaming());
+}
+
+void HostManager::setSystemAwake(bool awake) {
+  if (systemAwake_ == awake) return;
+#ifdef Q_OS_WIN
+  if (awake) {
+    if (SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) == 0) return;
+    systemAwake_ = true;
+  } else {
+    SetThreadExecutionState(ES_CONTINUOUS);
+    systemAwake_ = false;
+  }
+#else
+  systemAwake_ = awake;
+#endif
+}
+
+void HostManager::setKeepAwake(bool enabled) {
+  if (keepAwake_ == enabled) return;
+  keepAwake_ = enabled;
+  QJsonObject stored = settings();
+  stored.insert(QStringLiteral("keepAwake"), enabled);
+  saveSettings(stored);
+  if (awakeTimer_) {
+    if (enabled) awakeTimer_->start();
+    else awakeTimer_->stop();
+  }
+  refreshKeepAwake();
+  emit changed();
+}
 
 bool HostManager::supported() const {
 #ifdef Q_OS_WIN
@@ -1292,6 +1354,7 @@ void HostManager::runSc(const QStringList &args, std::function<void(int)> done) 
 void HostManager::finishOperation(bool ok, const QString &message) {
   busy_ = false;
   cachedStateAt_ = 0;
+  refreshKeepAwake();
   if (!ok) errors_.append(message);
   emit changed();
   emit operationFinished(ok, message);
@@ -1357,6 +1420,7 @@ void HostManager::stop() {
   if (!supported()) return;
   if (busy_) return;
   busy_ = true;
+  refreshKeepAwake();
   emit changed();
   launchServiceStop(false);
 }
@@ -1364,6 +1428,7 @@ void HostManager::stop() {
 void HostManager::restart() {
   if (!supported() || busy_) return;
   busy_ = true;
+  refreshKeepAwake();
   emit changed();
   launchServiceStop(true);
 }

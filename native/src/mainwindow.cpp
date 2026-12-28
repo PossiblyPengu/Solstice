@@ -3369,6 +3369,12 @@ void MainWindow::rebuildHostSettings() {
   connect(autoStart, &Theme::Switch::toggled, this, [this](bool on) { host_->setStartAtLogin(on); });
   hostingLayout->addWidget(Theme::row(QStringLiteral("Start with Windows"),
     QStringLiteral("The PC is ready for a Deck as soon as you log in."), autoStart, hostingCard));
+  auto *awake = new Theme::Switch(hostingCard);
+  awake->setChecked(host_->keepAwake());
+  connect(awake, &Theme::Switch::toggled, this, [this](bool on) { host_->setKeepAwake(on); });
+  hostingLayout->addWidget(Theme::row(QStringLiteral("Keep this PC awake"),
+    QStringLiteral("Stops this PC sleeping while hosting is running and no Deck is streaming, so a Deck can still connect later. The display may still sleep."),
+    awake, hostingCard));
   auto *matchScreen = new Theme::Switch(hostingCard);
   matchScreen->setChecked(options.matchScreen);
   connect(matchScreen, &Theme::Switch::toggled, this, [this, options](bool on) {
