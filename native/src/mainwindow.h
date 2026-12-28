@@ -145,6 +145,7 @@ private:
   void tickSession();
   void checkForUpdates(bool quiet);
   void downloadUpdate();
+  void setUpdateStatus(const QString &text);
   QString formatLastPlayed(qint64 at) const;
   QString qualityText(const QString &mode) const;
   QString currentGame() const;
@@ -203,6 +204,7 @@ private:
   QPushButton *engineDownload_ = nullptr;
   QLabel *updateStatus_ = nullptr;
   QPushButton *updateDownload_ = nullptr;
+  QString updateStatusText_;
   QLabel *hostLineText_ = nullptr;
 
   QWidget *hostPage_ = nullptr;

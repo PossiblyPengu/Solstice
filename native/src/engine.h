@@ -146,6 +146,7 @@ private:
   QElapsedTimer wakeClock_;
   QNetworkAccessManager *network_ = nullptr;
   std::shared_ptr<std::atomic_bool> pairCancel_;
+  int pairGeneration_ = 0;
 
   StreamOptions activeOptions_;
   StreamOptions lastOptions_;

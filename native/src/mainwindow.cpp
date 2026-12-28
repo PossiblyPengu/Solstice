@@ -1050,7 +1050,19 @@ void MainWindow::logError(const QString &source, const QString &text) {
 void MainWindow::resizeEvent(QResizeEvent *event) {
   QMainWindow::resizeEvent(event);
   repositionToast();
-  if (!detailGame_.isEmpty() && detailPage_) rebuildDetail();
+  // Only the backdrop is drawn to the page's size; the controls on it do not
+  // need to be built again while the window is being dragged.
+  if (!detailGame_.isEmpty() && detailPage_) {
+    const Host *host = config_->selectedHost();
+    if (!host) return;
+    QSize pageSize = detailPage_->size();
+    if (pageSize.width() < 400 || pageSize.height() < 300) pageSize = QSize(1280, 800);
+    detailBackdrop_ = Theme::backdropPixmap(detailGame_, config_->art.value(host->id).value(detailGame_), pageSize);
+    if (auto *page = static_cast<BackdropPage *>(detailPage_)) {
+      page->backdrop = detailBackdrop_;
+      page->update();
+    }
+  }
 }
 
 // ---- the library -----------------------------------------------------------------------------
@@ -1833,6 +1845,10 @@ void MainWindow::addHostDialog() {
                             QStringLiteral("muted"), &sheet);
   hint->setWordWrap(true);
   sheet.content()->addWidget(hint);
+  auto *errorLabel = Theme::label(QString(), QStringLiteral("muted"), &sheet);
+  errorLabel->setWordWrap(true);
+  errorLabel->hide();
+  sheet.content()->addWidget(errorLabel);
   auto *cancel = Theme::button(QStringLiteral("Cancel"), QString(), &sheet);
   auto *save = Theme::button(QStringLiteral("Save"), QStringLiteral("primary"), &sheet);
   connect(cancel, &QPushButton::clicked, &sheet, &QDialog::reject);
@@ -1841,7 +1857,8 @@ void MainWindow::addHostDialog() {
   connect(save, &QPushButton::clicked, &sheet, [&]() {
     QString error;
     if (!config_->upsertHost(QString(), name->text(), address->text(), mac->text(), QString(), &error)) {
-      sheet.content()->addWidget(Theme::label(error, QStringLiteral("muted"), &sheet));
+      errorLabel->setText(error);
+      errorLabel->show();
       return;
     }
     added = true;
@@ -1873,6 +1890,10 @@ void MainWindow::editHostDialog(const QString &hostId) {
   auto *name = addField(QStringLiteral("Name"), host->name);
   auto *address = addField(QStringLiteral("Address"), host->address);
   auto *mac = addField(QStringLiteral("MAC address"), host->mac);
+  auto *errorLabel = Theme::label(QString(), QStringLiteral("muted"), &sheet);
+  errorLabel->setWordWrap(true);
+  errorLabel->hide();
+  sheet.content()->addWidget(errorLabel);
   auto *cancel = Theme::button(QStringLiteral("Cancel"), QString(), &sheet);
   auto *save = Theme::button(QStringLiteral("Save"), QStringLiteral("primary"), &sheet);
   connect(cancel, &QPushButton::clicked, &sheet, &QDialog::reject);
@@ -1882,7 +1903,8 @@ void MainWindow::editHostDialog(const QString &hostId) {
   connect(save, &QPushButton::clicked, &sheet, [&]() {
     QString error;
     if (!config_->upsertHost(hostId, name->text(), address->text(), mac->text(), uid, &error)) {
-      sheet.content()->addWidget(Theme::label(error, QStringLiteral("muted"), &sheet));
+      errorLabel->setText(error);
+      errorLabel->show();
       return;
     }
     saved = true;
@@ -2575,7 +2597,9 @@ void MainWindow::rebuildSettingsPane() {
     layout->setSpacing(6);
     layout->addWidget(Theme::label(QStringLiteral("Solstice %1").arg(QString::fromLatin1(SOLSTICE_VERSION)),
                                    QStringLiteral("subhead"), card));
-    updateStatus_ = Theme::label(QStringLiteral("Solstice looks for a new version each time it opens."),
+    updateStatus_ = Theme::label(updateStatusText_.isEmpty()
+                                   ? QStringLiteral("Solstice looks for a new version each time it opens.")
+                                   : updateStatusText_,
                                  QStringLiteral("muted"), card);
     updateStatus_->setWordWrap(true);
     layout->addWidget(updateStatus_);
@@ -2584,7 +2608,7 @@ void MainWindow::rebuildSettingsPane() {
     auto *check = Theme::button(QStringLiteral("Check now"), QString(), card);
     connect(check, &QPushButton::clicked, this, [this]() { checkForUpdates(false); });
     updateDownload_ = Theme::button(QStringLiteral("Download update"), QStringLiteral("primary"), card);
-    updateDownload_->setEnabled(false);
+    updateDownload_->setEnabled(!latestAsset_.isEmpty() && !updateBusy_);
     connect(updateDownload_, &QPushButton::clicked, this, [this]() { downloadUpdate(); });
     auto *openRelease = Theme::button(QStringLiteral("Open releases"), QString(), card);
     connect(openRelease, &QPushButton::clicked, this, []() {
@@ -3822,8 +3846,10 @@ void MainWindow::toggleStats() {
     statsCard_->hide();
     return;
   }
-  const QRect area = QGuiApplication::primaryScreen()->availableGeometry();
-  statsCard_->move(area.left() + 24, area.top() + 24);
+  if (QScreen *screen = QGuiApplication::primaryScreen()) {
+    const QRect area = screen->availableGeometry();
+    statsCard_->move(area.left() + 24, area.top() + 24);
+  }
   statsCard_->setStats(engine_->stats());
   statsCard_->show();
   statsCard_->raise();
@@ -3831,8 +3857,10 @@ void MainWindow::toggleStats() {
 
 void MainWindow::updateOverlayGeometry() {
   if (!overlay_) return;
-  const QRect area = QGuiApplication::primaryScreen()->availableGeometry();
-  overlay_->move(area.center().x() - overlay_->width() / 2, area.top() + 70);
+  if (QScreen *screen = QGuiApplication::primaryScreen()) {
+    const QRect area = screen->availableGeometry();
+    overlay_->move(area.center().x() - overlay_->width() / 2, area.top() + 70);
+  }
 }
 
 void MainWindow::tickSession() {
@@ -4275,10 +4303,15 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
 
 // ---- updates -----------------------------------------------------------------------------------
 
+void MainWindow::setUpdateStatus(const QString &text) {
+  updateStatusText_ = text;
+  if (updateStatus_) updateStatus_->setText(text);
+}
+
 void MainWindow::checkForUpdates(bool quiet) {
   if (updateBusy_) return;
   updateBusy_ = true;
-  if (updateStatus_) updateStatus_->setText(QStringLiteral("Looking for a new version…"));
+  setUpdateStatus(QStringLiteral("Looking for a new version…"));
   QNetworkRequest request{QUrl(QStringLiteral("https://api.github.com/repos/PossiblyPengu/Solstice/releases/latest"))};
   request.setRawHeader("User-Agent", "solstice-native");
   request.setRawHeader("Accept", "application/vnd.github+json");
@@ -4287,7 +4320,7 @@ void MainWindow::checkForUpdates(bool quiet) {
     reply->deleteLater();
     updateBusy_ = false;
     if (reply->error() != QNetworkReply::NoError) {
-      if (updateStatus_) updateStatus_->setText(QStringLiteral("Could not look for a new version."));
+      setUpdateStatus(QStringLiteral("Could not look for a new version."));
       if (!quiet) notify(QStringLiteral("Could not look for a new version. Check the connection and try again."), true);
       return;
     }
@@ -4309,10 +4342,11 @@ void MainWindow::checkForUpdates(bool quiet) {
           break;
         }
       }
-      if (updateStatus_) updateStatus_->setText(QStringLiteral("Version %1 is ready to download.").arg(version));
+      setUpdateStatus(QStringLiteral("Version %1 is ready to download.").arg(version));
       if (updateDownload_) updateDownload_->setEnabled(!latestAsset_.isEmpty());
     } else {
-      if (updateStatus_) updateStatus_->setText(QStringLiteral("This is the newest version."));
+      latestVersion_.clear();
+      setUpdateStatus(QStringLiteral("This is the newest version."));
       if (updateDownload_) updateDownload_->setEnabled(false);
       if (!quiet) notify(QStringLiteral("Solstice %1 is the newest version.").arg(QString::fromLatin1(SOLSTICE_VERSION)));
     }
@@ -4332,7 +4366,8 @@ void MainWindow::downloadUpdate() {
   }
 #endif
   updateBusy_ = true;
-  if (updateStatus_) updateStatus_->setText(QStringLiteral("Downloading version %1…").arg(latestVersion_));
+  if (updateDownload_) updateDownload_->setEnabled(false);
+  setUpdateStatus(QStringLiteral("Downloading version %1…").arg(latestVersion_));
   QNetworkRequest request{QUrl(latestAsset_)};
   request.setRawHeader("User-Agent", "solstice-native");
   QNetworkReply *reply = network_->get(request);
@@ -4346,25 +4381,28 @@ void MainWindow::downloadUpdate() {
     reply->deleteLater();
     updateBusy_ = false;
     if (reply->error() != QNetworkReply::NoError) {
-      if (updateStatus_) updateStatus_->setText(QStringLiteral("The update could not be downloaded."));
+      setUpdateStatus(QStringLiteral("The update could not be downloaded."));
+      if (updateDownload_) updateDownload_->setEnabled(!latestAsset_.isEmpty());
       return;
     }
 #ifdef Q_OS_WIN
     QFile file(target);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-      if (updateStatus_) updateStatus_->setText(QStringLiteral("The update could not be saved."));
+      setUpdateStatus(QStringLiteral("The update could not be saved."));
+      if (updateDownload_) updateDownload_->setEnabled(true);
       return;
     }
     file.write(reply->readAll());
     file.close();
-    if (updateStatus_) updateStatus_->setText(QStringLiteral("Installing the update…"));
+    setUpdateStatus(QStringLiteral("Installing the update…"));
     QProcess::startDetached(target, {QStringLiteral("/S"), QStringLiteral("/R")});
     QApplication::quit();
 #else
     const QString temporary = appImage + QStringLiteral(".update");
     QFile file(temporary);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-      if (updateStatus_) updateStatus_->setText(QStringLiteral("The update could not be saved."));
+      setUpdateStatus(QStringLiteral("The update could not be saved."));
+      if (updateDownload_) updateDownload_->setEnabled(true);
       return;
     }
     file.write(reply->readAll());
@@ -4374,10 +4412,11 @@ void MainWindow::downloadUpdate() {
     QFile::rename(appImage, appImage + QStringLiteral(".old"));
     if (!QFile::rename(temporary, appImage)) {
       QFile::rename(appImage + QStringLiteral(".old"), appImage);
-      if (updateStatus_) updateStatus_->setText(QStringLiteral("The update could not be installed."));
+      setUpdateStatus(QStringLiteral("The update could not be installed."));
+      if (updateDownload_) updateDownload_->setEnabled(true);
       return;
     }
-    if (updateStatus_) updateStatus_->setText(QStringLiteral("Restarting…"));
+    setUpdateStatus(QStringLiteral("Restarting…"));
     QProcess::startDetached(appImage, QStringList());
     QApplication::quit();
 #endif

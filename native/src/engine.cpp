@@ -678,14 +678,16 @@ void Engine::listArt(const QString &address, const QString &hostId) {
 }
 
 void Engine::pair(const QString &address) {
-  if (pairProc_) {
-    pairProc_->kill();
-    pairProc_->deleteLater();
+  if (QProcess *process = pairProc_) {
     pairProc_ = nullptr;
+    process->kill();
+    process->deleteLater();
   }
 #ifndef Q_OS_WIN
   if (pairCancel_) pairCancel_->store(true);
+  pairCancel_.reset();
 #endif
+  const int generation = ++pairGeneration_;
   const QString pin = QString::number(QRandomGenerator::global()->bounded(1000, 10000));
   const Command command = resolve();
   if (command.program.isEmpty()) {
@@ -699,7 +701,7 @@ void Engine::pair(const QString &address) {
     auto cancel = std::make_shared<std::atomic_bool>(false);
     pairCancel_ = cancel;
     const Command listCommand = commandFor(listingArgs(address));
-    QThread *worker = QThread::create([this, workers = workers_, address, pin, configFile, listCommand, cancel]() {
+    QThread *worker = QThread::create([this, workers = workers_, generation, address, pin, configFile, listCommand, cancel]() {
       // Held from reading the engine's settings to the write that the engine
       // has to agree with, so no other engine run ends in between.
       QMutexLocker locker(&gCliMutex);
@@ -764,7 +766,9 @@ void Engine::pair(const QString &address) {
       }
       std::lock_guard<std::mutex> lock(workers->mutex);
       if (!workers->alive) return;
-      QMetaObject::invokeMethod(this, [this, ok, needsWindow, message, reason, address, pin]() {
+      QMetaObject::invokeMethod(this, [this, generation, ok, needsWindow, message, reason, address, pin]() {
+        if (generation != pairGeneration_) return;
+        pairCancel_.reset();
         if (reason == QLatin1String("cli")) {
           runPairInEngineWindow(address, pin);
           return;
@@ -785,10 +789,10 @@ void Engine::pair(const QString &address) {
 // The engine's own pairing, where it cannot be done for it: on Windows, and
 // with an engine whose settings are not where they should be.
 void Engine::runPairInEngineWindow(const QString &address, const QString &pin) {
-  if (pairProc_) {
-    pairProc_->kill();
-    pairProc_->deleteLater();
+  if (QProcess *process = pairProc_) {
     pairProc_ = nullptr;
+    process->kill();
+    process->deleteLater();
   }
   const Command command = commandFor(pairArgs(address, pin));
   if (command.program.isEmpty()) {
@@ -824,14 +828,23 @@ void Engine::runPairInEngineWindow(const QString &address, const QString &pin) {
 
 void Engine::cancelPairing() {
 #ifndef Q_OS_WIN
+  const bool workerPairing = pairCancel_ != nullptr;
   if (pairCancel_) pairCancel_->store(true);
 #endif
-  if (pairProc_) {
-    pairProc_->kill();
-    pairProc_->deleteLater();
+  if (QProcess *process = pairProc_) {
     pairProc_ = nullptr;
+    process->kill();
+    process->deleteLater();
+    emit pairingFinished(false, QStringLiteral("Pairing cancelled."));
+    return;
+  }
+#ifndef Q_OS_WIN
+  if (workerPairing) {
+    pairCancel_.reset();
+    ++pairGeneration_;
     emit pairingFinished(false, QStringLiteral("Pairing cancelled."));
   }
+#endif
 }
 
 void Engine::startStream(const StreamOptions &options) {
@@ -1118,7 +1131,9 @@ void Engine::stopStream() {
   QProcess *process = streamProc_;
   stopProcess(process, false);
 #ifdef Q_OS_WIN
-  QProcess::execute(QStringLiteral("taskkill"), {QStringLiteral("/pid"), QString::number(process->processId()), QStringLiteral("/T"), QStringLiteral("/F")});
+  if (const qint64 pid = process->processId(); pid > 0) {
+    QProcess::execute(QStringLiteral("taskkill"), {QStringLiteral("/pid"), QString::number(pid), QStringLiteral("/T"), QStringLiteral("/F")});
+  }
 #endif
   QPointer<QProcess> guard(process);
   QTimer::singleShot(5000, this, [this, guard]() {
