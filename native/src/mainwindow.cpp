@@ -4062,7 +4062,7 @@ void MainWindow::controllerPress(const QString &press) {
     else if (press == QLatin1String("b")) key = Qt::Key_Escape;
     if (menu && press == QLatin1String("a")) {
       // The items of the PC menu are buttons of their own.
-      if (QAction *action = menu->activeAction()) {
+      if (auto *action = qobject_cast<QWidgetAction *>(menu->activeAction())) {
         if (auto *button = qobject_cast<QAbstractButton *>(action->defaultWidget())) {
           menu->close();
           if (button->isEnabled()) button->click();
