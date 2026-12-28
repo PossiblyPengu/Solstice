@@ -92,6 +92,7 @@ private:
   void refreshTopBar();
   void refreshSettings();
   void refreshDiagnostics();
+  void refreshLiveSession();
   void refreshPadBar();
   void refreshOverlaySession();
   void setActiveTab(QPushButton *active);
@@ -212,6 +213,13 @@ private:
   QVBoxLayout *hostLayout_ = nullptr;
   QString hostScreen_ = QStringLiteral("overview");
   QTimer *hostTimer_ = nullptr;
+  QTimer *liveTimer_ = nullptr;
+  QPointer<QLabel> liveClient_;
+  QPointer<QLabel> liveFormat_;
+  QPointer<QLabel> liveEncoder_;
+  QPointer<QLabel> liveBitrate_;
+  QPointer<QLabel> liveQuiet_;
+  QPointer<QWidget> liveDetails_;
   bool rebuildingHost_ = false;
   bool hostRebuildQueued_ = false;
   bool rebuildingSettings_ = false;

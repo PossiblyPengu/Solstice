@@ -169,6 +169,19 @@ QString gamepadLabel(const QString &key) {
   return QStringLiteral("Automatic");
 }
 
+QString encoderLabel(const QString &raw) {
+  const QString key = raw.trimmed().toLower();
+  if (key == QLatin1String("nvenc")) return QStringLiteral("NVENC");
+  if (key == QLatin1String("quicksync")) return QStringLiteral("Quick Sync");
+  if (key == QLatin1String("amdvce") || key == QLatin1String("amf")) return QStringLiteral("AMF");
+  if (key == QLatin1String("vaapi")) return QStringLiteral("VA-API");
+  if (key == QLatin1String("vulkan")) return QStringLiteral("Vulkan Video");
+  if (key == QLatin1String("mediafoundation")) return QStringLiteral("Media Foundation");
+  if (key == QLatin1String("videotoolbox")) return QStringLiteral("VideoToolbox");
+  if (key == QLatin1String("software")) return QStringLiteral("Software");
+  return raw.trimmed();
+}
+
 bool versionNewer(const QString &candidate, const QString &current) {
   const QStringList a = candidate.trimmed().split(QLatin1Char('.'));
   const QStringList b = current.trimmed().split(QLatin1Char('.'));
@@ -600,6 +613,10 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
     rebuildHost();
   });
   hostTimer_->start();
+  liveTimer_ = new QTimer(this);
+  liveTimer_->setInterval(1000);
+  connect(liveTimer_, &QTimer::timeout, this, [this]() { refreshLiveSession(); });
+  liveTimer_->start();
   if (host_->supported()) setupTray();
 
   network_ = new QNetworkAccessManager(this);
@@ -937,6 +954,42 @@ void MainWindow::refreshDiagnostics() {
       }
     }
     diagnosticsText_->setPlainText(lines.join(QLatin1Char('\n')));
+  }
+}
+
+void MainWindow::refreshLiveSession() {
+  if (!host_->supported() || !stack_ || stack_->currentIndex() != hostIndex_
+      || hostScreen_ != QLatin1String("overview")) return;
+  if (!liveQuiet_ || !liveDetails_) return;
+  QList<HostStream> streams;
+  if (!host_->activeStreams(&streams)) return;
+  if (!liveQuiet_ || !liveDetails_) return;
+  const HostStream *live = nullptr;
+  for (const HostStream &stream : streams) {
+    if (stream.state.isEmpty() || stream.state == QLatin1String("running")) { live = &stream; break; }
+  }
+  if (!live) {
+    liveDetails_->hide();
+    liveQuiet_->setText(QStringLiteral("Nothing streaming"));
+    liveQuiet_->show();
+    return;
+  }
+  liveQuiet_->hide();
+  liveDetails_->show();
+  if (liveClient_) liveClient_->setText(live->clientName.isEmpty() ? QStringLiteral("A Deck") : live->clientName);
+  if (liveFormat_) {
+    const QString resolution = live->width > 0 && live->height > 0
+      ? displayResolution(QStringLiteral("%1x%2").arg(live->width).arg(live->height))
+      : QStringLiteral("—");
+    liveFormat_->setText(live->fps > 0 ? QStringLiteral("%1 · %2 FPS").arg(resolution).arg(live->fps) : resolution);
+  }
+  if (liveEncoder_) {
+    liveEncoder_->setText(live->encoder.isEmpty() ? QStringLiteral("—") : encoderLabel(live->encoder));
+  }
+  if (liveBitrate_) {
+    liveBitrate_->setText(live->bitrate > 0
+      ? QStringLiteral("%1 Mbps").arg(qMax(1, qRound(live->bitrate / 1000.0)))
+      : QStringLiteral("—"));
   }
 }
 
@@ -3041,6 +3094,34 @@ void MainWindow::rebuildHostOverview() {
   heroTextLayout->addWidget(stateSub);
   heroLayout->addWidget(heroText);
   hostLayout_->addWidget(hero);
+
+  auto *liveCard = new QFrame(hostContent_);
+  liveCard->setObjectName(QStringLiteral("card"));
+  auto *liveLayout = new QVBoxLayout(liveCard);
+  liveLayout->setContentsMargins(22, 16, 22, 16);
+  liveLayout->setSpacing(10);
+  liveLayout->addWidget(Theme::label(QStringLiteral("Live session"), QStringLiteral("subhead"), liveCard));
+  liveQuiet_ = Theme::label(QStringLiteral("Nothing streaming"), QStringLiteral("muted"), liveCard);
+  liveLayout->addWidget(liveQuiet_);
+  auto *liveDetails = new QWidget(liveCard);
+  liveDetails->setObjectName(QStringLiteral("transparent"));
+  auto *liveRows = new QVBoxLayout(liveDetails);
+  liveRows->setContentsMargins(0, 0, 0, 0);
+  liveRows->setSpacing(0);
+  auto addLiveRow = [&](const QString &title, QPointer<QLabel> *target) {
+    QLabel *value = Theme::label(QStringLiteral("—"), QStringLiteral("rowTitle"), liveDetails);
+    liveRows->addWidget(Theme::row(title, QString(), value, liveDetails));
+    *target = value;
+  };
+  addLiveRow(QStringLiteral("Client"), &liveClient_);
+  addLiveRow(QStringLiteral("Stream"), &liveFormat_);
+  addLiveRow(QStringLiteral("Encoder"), &liveEncoder_);
+  addLiveRow(QStringLiteral("Bitrate"), &liveBitrate_);
+  liveDetails_ = liveDetails;
+  liveDetails_->hide();
+  liveLayout->addWidget(liveDetails);
+  hostLayout_->addWidget(liveCard);
+  refreshLiveSession();
 
   auto *facts = new QHBoxLayout();
   facts->setSpacing(12);

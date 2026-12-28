@@ -832,6 +832,37 @@ bool HostManager::streaming() {
   return connected > ended;
 }
 
+// What the host engine says about the streams it is serving right now. A
+// false return means the engine could not be asked, so the screen keeps what
+// it last showed rather than claiming nothing is streaming.
+bool HostManager::activeStreams(QList<HostStream> *streams) {
+  if (streams) streams->clear();
+  if (!supported() || !installed() || !running()) return true;
+  // Where the host pages are only tested there is no web API to ask.
+  if (!qEnvironmentVariable("SOLSTICE_HOST_DIR").isEmpty()) return true;
+  const Answer answer = ask(QStringLiteral("/api/streams"), QStringLiteral("GET"), {}, 1000);
+  if (!answer.ok) return false;
+  const QJsonArray list = answer.data.object().value(QStringLiteral("streams")).toArray();
+  for (const QJsonValue &value : list) {
+    const QJsonObject entry = value.toObject();
+    HostStream stream;
+    stream.state = entry.value(QStringLiteral("state")).toString();
+    if (!stream.state.isEmpty() && stream.state != QLatin1String("running")) continue;
+    stream.clientName = entry.value(QStringLiteral("client_name")).toString().trimmed();
+    if (stream.clientName.isEmpty()) stream.clientName = entry.value(QStringLiteral("address")).toString().trimmed();
+    stream.address = entry.value(QStringLiteral("address")).toString().trimmed();
+    stream.width = entry.value(QStringLiteral("width")).toInt();
+    stream.height = entry.value(QStringLiteral("height")).toInt();
+    stream.fps = entry.value(QStringLiteral("fps")).toInt();
+    stream.bitrate = entry.value(QStringLiteral("bitrate")).toInt();
+    stream.codec = entry.value(QStringLiteral("codec")).toString();
+    stream.hdr = entry.value(QStringLiteral("hdr")).toBool();
+    stream.encoder = entry.value(QStringLiteral("encoder")).toString().trimmed();
+    if (streams) streams->append(stream);
+  }
+  return true;
+}
+
 QString HostManager::controllerDriver() const {
   if (!supported()) return QString();
   const qint64 now = QDateTime::currentMSecsSinceEpoch();

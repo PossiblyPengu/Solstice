@@ -32,6 +32,19 @@ struct HostApp {
   QString art;
 };
 
+struct HostStream {
+  QString clientName;
+  QString address;
+  int width = 0;
+  int height = 0;
+  int fps = 0;
+  int bitrate = 0;
+  QString codec;
+  bool hdr = false;
+  QString encoder;
+  QString state;
+};
+
 struct HostOptions {
   bool matchScreen = false;
   QString gamepad = QStringLiteral("auto");
@@ -71,6 +84,7 @@ public:
   bool running();
   bool operationBusy() const { return busy_; }
   bool streaming();
+  bool activeStreams(QList<HostStream> *streams);
   bool needsRestart();
   QString controllerDriver() const;
   QString localAddress() const;
