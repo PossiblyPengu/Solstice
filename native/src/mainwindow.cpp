@@ -679,6 +679,13 @@ QWidget *MainWindow::buildTopBar() {
   chipLayout->addWidget(chipName_);
   connect(pcChip_, &QPushButton::clicked, this, &MainWindow::showPcMenu);
   layout->addWidget(pcChip_);
+  updateChip_ = Theme::button(QStringLiteral("Update available"), QStringLiteral("primary"), bar);
+  updateChip_->setCursor(Qt::PointingHandCursor);
+  updateChip_->setFocusPolicy(Qt::StrongFocus);
+  updateChip_->setToolTip(QStringLiteral("Open Settings to download the new version"));
+  updateChip_->hide();
+  connect(updateChip_, &QPushButton::clicked, this, [this]() { showSettings(QStringLiteral("updates")); });
+  layout->addWidget(updateChip_);
   if (!host_->supported()) {
     auto *quit = Theme::button(QStringLiteral("Quit"), QStringLiteral("plain"), bar);
     connect(quit, &QPushButton::clicked, this, [this]() {
@@ -4524,6 +4531,13 @@ void MainWindow::setUpdateStatus(const QString &text) {
   if (updateStatus_) updateStatus_->setText(text);
 }
 
+void MainWindow::refreshUpdateChip() {
+  if (!updateChip_) return;
+  const bool available = !latestVersion_.isEmpty() && !latestAsset_.isEmpty();
+  updateChip_->setVisible(available);
+  if (available) updateChip_->setText(QStringLiteral("Update %1 available").arg(latestVersion_));
+}
+
 void MainWindow::checkForUpdates(bool quiet) {
   if (updateBusy_) return;
   updateBusy_ = true;
@@ -4559,10 +4573,15 @@ void MainWindow::checkForUpdates(bool quiet) {
         }
       }
       setUpdateStatus(QStringLiteral("Version %1 is ready to download.").arg(version));
+      refreshUpdateChip();
       if (updateDownload_) updateDownload_->setEnabled(!latestAsset_.isEmpty());
+      if (!latestAsset_.isEmpty()) {
+        notify(QStringLiteral("Solstice %1 is available. Open Settings → Updates to download it.").arg(latestVersion_));
+      }
     } else {
       latestVersion_.clear();
       setUpdateStatus(QStringLiteral("This is the newest version."));
+      refreshUpdateChip();
       if (updateDownload_) updateDownload_->setEnabled(false);
       if (!quiet) notify(QStringLiteral("Solstice %1 is the newest version.").arg(QString::fromLatin1(SOLSTICE_VERSION)));
     }
