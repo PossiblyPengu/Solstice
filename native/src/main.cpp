@@ -23,6 +23,7 @@
 #include <QRegularExpression>
 #include <QTimer>
 #include <QWidget>
+#include <cstdio>
 #include <memory>
 
 namespace {
@@ -137,11 +138,20 @@ void prepareUiTest() {
   qputenv("SOLSTICE_HOST_STATE", "running");
 }
 
+void uiTestLog(QtMsgType, const QMessageLogContext &, const QString &message) {
+  QFile file(QDir::tempPath() + QStringLiteral("/solstice-ui-test.log"));
+  if (file.open(QIODevice::Append | QIODevice::Text)) file.write(message.toUtf8() + '\n');
+  fprintf(stderr, "%s\n", message.toUtf8().constData());
+  fflush(stderr);
+}
+
 // Changing tabs back and forth, by the window's own buttons and by the
 // controller, with everything a tab builds happening in between. A crash ends
-// the run before it reports; the last screen reached is printed so a failure
-// says where it was.
+// the run before it reports; the last screen reached is written to the log
+// so a failure says where it was.
 void runUiTest(MainWindow &window, QApplication &app) {
+  QFile::remove(QDir::tempPath() + QStringLiteral("/solstice-ui-test.log"));
+  qInstallMessageHandler(uiTestLog);
   auto *step = new QTimer(&app);
   step->setInterval(60);
   auto index = std::make_shared<int>(0);
@@ -161,19 +171,23 @@ void runUiTest(MainWindow &window, QApplication &app) {
     for (QPushButton *button : window.findChildren<QPushButton *>()) {
       if (button->objectName() == QLatin1String("tab") && button->isVisible() && button->isEnabled()) tabs.append(button);
     }
+    auto note = [&](const QString &what) {
+      *last = what;
+      qInfo().noquote() << QStringLiteral("ui-test step %1: %2").arg(at).arg(what);
+    };
     if (at % 3 == 0) {
       if (!tabs.isEmpty()) {
         QPushButton *button = tabs.at((at / 3) % tabs.size());
-        *last = QStringLiteral("click %1").arg(button->text());
+        note(QStringLiteral("click %1").arg(button->text()));
         button->click();
       }
     } else if (at % 3 == 1) {
       const QString press = presses.at((at / 3) % presses.size());
-      *last = QStringLiteral("press %1").arg(press);
+      note(QStringLiteral("press %1").arg(press));
       window.controllerPress(press);
     } else if (!tabs.isEmpty()) {
       QPushButton *button = tabs.at(((at / 3) + 1) % tabs.size());
-      *last = QStringLiteral("click %1").arg(button->text());
+      note(QStringLiteral("click %1").arg(button->text()));
       button->click();
     }
   });

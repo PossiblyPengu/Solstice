@@ -125,10 +125,15 @@ jobs:
             Write-Host "$what exited with $($app.ExitCode)"
             if ($app.ExitCode -ne 0) { throw "$what failed (exit $($app.ExitCode))." }
           }
-          Try-App 'self-test' @('--self-test')
-          Try-App 'version' @('--version')
-          Try-App 'smoke' @('--smoke-test')
-          Try-App 'ui-test' @('--ui-test')
+          try {
+            Try-App 'self-test' @('--self-test')
+            Try-App 'version' @('--version')
+            Try-App 'smoke' @('--smoke-test')
+            Try-App 'ui-test' @('--ui-test')
+          } finally {
+            $log = Join-Path $env:TEMP 'solstice-ui-test.log'
+            if (Test-Path $log) { Get-Content $log | Write-Host }
+          }
 
   # Moonlight is built from Solstice's own source tree in native/engine-src
   # with Moonlight's Linux toolchain and packaged as the client AppImage.
