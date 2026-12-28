@@ -11,8 +11,19 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QPointer>
+#include <QPushButton>
+#include <QRegularExpression>
 #include <QTimer>
 #include <QWidget>
+#include <memory>
 
 namespace {
 int selfTest() {
@@ -58,6 +69,128 @@ int selfTest() {
   qInfo() << "self-test passed";
   return 0;
 }
+
+void writeFile(const QString &path, const QByteArray &data) {
+  QDir().mkpath(QFileInfo(path).absolutePath());
+  QFile file(path);
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+  file.write(data);
+}
+
+// A configuration and host engine for the UI test, made beside the run: a
+// saved PC with a few games, and a host engine that looks installed and
+// running on every platform so the host pages are built as on Windows.
+void prepareUiTest() {
+  const QString root = QDir::tempPath() + QStringLiteral("/solstice-ui-test");
+  QDir(root).removeRecursively();
+  const QString config = root + QStringLiteral("/config");
+  const QString appdata = root + QStringLiteral("/appdata");
+  const QString local = root + QStringLiteral("/local");
+  qputenv("XDG_CONFIG_HOME", config.toUtf8());
+  qputenv("APPDATA", appdata.toUtf8());
+  qputenv("LOCALAPPDATA", local.toUtf8());
+
+  const QJsonObject host{{QStringLiteral("id"), QStringLiteral("h1")},
+                         {QStringLiteral("name"), QStringLiteral("Living room PC")},
+                         {QStringLiteral("address"), QStringLiteral("127.0.0.1")},
+                         {QStringLiteral("mac"), QStringLiteral("AA:BB:CC:DD:EE:FF")},
+                         {QStringLiteral("uid"), QStringLiteral("u1")},
+                         {QStringLiteral("app"), QStringLiteral("Hades")}};
+  const QJsonObject saved{
+    {QStringLiteral("hosts"), QJsonArray{host}},
+    {QStringLiteral("hostId"), QStringLiteral("h1")},
+    {QStringLiteral("role"), QStringLiteral("host")},
+    {QStringLiteral("games"), QJsonObject{{QStringLiteral("h1"), QJsonArray{QStringLiteral("Hades"), QStringLiteral("Celeste"), QStringLiteral("Hollow Knight")}}}},
+    {QStringLiteral("pins"), QJsonObject{{QStringLiteral("h1"), QJsonArray{QStringLiteral("Celeste")}}}},
+    {QStringLiteral("gamePresets"), QJsonObject{{QStringLiteral("h1"), QJsonObject{{QStringLiteral("Hades"), QStringLiteral("docked")}}}}},
+  };
+  const QByteArray savedJson = QJsonDocument(saved).toJson(QJsonDocument::Indented);
+  writeFile(config + QStringLiteral("/Solstice/solstice.json"), savedJson);
+  writeFile(appdata + QStringLiteral("/Solstice/solstice.json"), savedJson);
+
+  const QJsonObject hostSettings{
+    {QStringLiteral("credentials"), QJsonObject{{QStringLiteral("username"), QStringLiteral("solstice")},
+                                                {QStringLiteral("password"), QStringLiteral("secret")}}},
+    {QStringLiteral("trusted"), QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("Deck")},
+                                                       {QStringLiteral("address"), QStringLiteral("192.168.1.50")}}}},
+  };
+  const QByteArray hostSettingsJson = QJsonDocument(hostSettings).toJson(QJsonDocument::Indented);
+  writeFile(config + QStringLiteral("/Solstice/solstice-host.json"), hostSettingsJson);
+  writeFile(appdata + QStringLiteral("/Solstice/solstice-host.json"), hostSettingsJson);
+
+  const QString engine = root + QStringLiteral("/host");
+  QDir().mkpath(engine + QStringLiteral("/config"));
+  writeFile(engine + QStringLiteral("/version.txt"), "test\n");
+  writeFile(engine + QStringLiteral("/sunshine.exe"), "");
+  writeFile(engine + QStringLiteral("/config/sunshine.conf"), "gamepad = auto\n");
+  writeFile(engine + QStringLiteral("/config/apps.json"),
+            QJsonDocument(QJsonObject{{QStringLiteral("apps"), QJsonArray{
+              QJsonObject{{QStringLiteral("name"), QStringLiteral("Hades")}, {QStringLiteral("solstice-id"), QStringLiteral("steam:1")}},
+              QJsonObject{{QStringLiteral("name"), QStringLiteral("Celeste")}, {QStringLiteral("solstice-id"), QStringLiteral("steam:2")}},
+            }}}).toJson(QJsonDocument::Compact));
+  writeFile(engine + QStringLiteral("/config/sunshine_state.json"),
+            QJsonDocument(QJsonObject{{QStringLiteral("root"), QJsonObject{{QStringLiteral("named_devices"), QJsonArray{
+              QJsonObject{{QStringLiteral("uuid"), QStringLiteral("u1")}, {QStringLiteral("name"), QStringLiteral("Deck")}},
+            }}}}}).toJson(QJsonDocument::Compact));
+  qputenv("SOLSTICE_HOST_TEST", "1");
+  qputenv("SOLSTICE_HOST_DIR", engine.toUtf8());
+  qputenv("SOLSTICE_HOST_STATE", "running");
+}
+
+// Changing tabs back and forth, by the window's own buttons and by the
+// controller, with everything a tab builds happening in between. A crash ends
+// the run before it reports; the last screen reached is printed so a failure
+// says where it was.
+void runUiTest(MainWindow &window, QApplication &app) {
+  auto *step = new QTimer(&app);
+  step->setInterval(60);
+  auto index = std::make_shared<int>(0);
+  auto last = std::make_shared<QString>(QStringLiteral("start"));
+  const QStringList presses = {QStringLiteral("down"), QStringLiteral("right"), QStringLiteral("l1"),
+                               QStringLiteral("r1"), QStringLiteral("up"), QStringLiteral("left"),
+                               QStringLiteral("l2"), QStringLiteral("r2"), QStringLiteral("b")};
+  QObject::connect(step, &QTimer::timeout, &app, [&window, &app, step, index, last, presses]() {
+    const int at = (*index)++;
+    if (at >= 90) {
+      step->stop();
+      qInfo().noquote() << QStringLiteral("ui-test passed (%1 steps, last: %2)").arg(at).arg(*last);
+      app.quit();
+      return;
+    }
+    QList<QPushButton *> tabs;
+    for (QPushButton *button : window.findChildren<QPushButton *>()) {
+      if (button->objectName() == QLatin1String("tab") && button->isVisible() && button->isEnabled()) tabs.append(button);
+    }
+    if (at % 3 == 0) {
+      if (!tabs.isEmpty()) {
+        QPushButton *button = tabs.at((at / 3) % tabs.size());
+        *last = QStringLiteral("click %1").arg(button->text());
+        button->click();
+      }
+    } else if (at % 3 == 1) {
+      const QString press = presses.at((at / 3) % presses.size());
+      *last = QStringLiteral("press %1").arg(press);
+      window.controllerPress(press);
+    } else if (!tabs.isEmpty()) {
+      QPushButton *button = tabs.at(((at / 3) + 1) % tabs.size());
+      *last = QStringLiteral("click %1").arg(button->text());
+      button->click();
+    }
+  });
+  step->start();
+  QTimer::singleShot(25000, &app, []() {
+    qCritical() << "ui-test timed out";
+    QCoreApplication::exit(3);
+  });
+}
+
+QString singleInstanceName() {
+  QString user = qEnvironmentVariable("USERNAME");
+  if (user.isEmpty()) user = qEnvironmentVariable("USER");
+  user.remove(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]")));
+  if (user.isEmpty()) user = QStringLiteral("user");
+  return QStringLiteral("solstice-%1").arg(user);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -75,10 +208,36 @@ int main(int argc, char **argv) {
     return 0;
   }
   const bool smoke = arguments.contains(QStringLiteral("--smoke-test"));
+  const bool uiTest = arguments.contains(QStringLiteral("--ui-test"));
+  const bool hidden = arguments.contains(QStringLiteral("--hidden"));
   if (smoke) {
     const QString root = QDir::tempPath() + QStringLiteral("/solstice-smoke-config");
     QDir(root).removeRecursively();
     qputenv("XDG_CONFIG_HOME", root.toUtf8());
+  }
+  if (uiTest) prepareUiTest();
+
+  // One Solstice at a time: on a PC a second copy would stop the host engine
+  // of the first when it closed, and on the Deck two copies would both stream
+  // onto the same screen. The window already open comes forward instead, and
+  // opens whatever this copy was started to open.
+  const bool testRun = smoke || uiTest;
+  const QString singleName = singleInstanceName();
+  if (!testRun) {
+    QLocalSocket probe;
+    probe.connectToServer(singleName);
+    if (probe.waitForConnected(250)) {
+      if (!hidden) {
+        QStringList forward;
+        for (const QString &arg : arguments) {
+          if (arg.startsWith(QStringLiteral("--solstice-"))) forward.append(arg);
+        }
+        probe.write(forward.join(QLatin1Char('\n')).toUtf8());
+        probe.flush();
+        probe.waitForBytesWritten(300);
+      }
+      return 0;
+    }
   }
 
   Config config;
@@ -88,14 +247,47 @@ int main(int argc, char **argv) {
   MainWindow window(&config, &engine, &host, &hotkeys);
   hotkeys.bind(QStringLiteral("overlay"), [&window]() { window.toggleOverlay(); });
   hotkeys.bind(QStringLiteral("stats"), [&window]() { window.toggleStats(); });
-  const bool hidden = arguments.contains(QStringLiteral("--hidden"));
-  if (smoke || hidden) {
-    if (smoke) window.show();
-  } else {
+
+  QLocalServer single;
+  if (!testRun) {
+    QLocalServer::removeServer(singleName);
+    if (single.listen(singleName)) {
+      QObject::connect(&single, &QLocalServer::newConnection, &app, [&single, &window]() {
+        while (QLocalSocket *socket = single.nextPendingConnection()) {
+          QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+          QPointer<QLocalSocket> guard(socket);
+          auto done = std::make_shared<bool>(false);
+          auto receive = [&window, guard, done]() {
+            if (*done || !guard) return;
+            *done = true;
+            const QStringList forwarded = QString::fromUtf8(guard->readAll())
+              .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            guard->disconnectFromServer();
+            window.showNormal();
+            window.raise();
+            window.activateWindow();
+            if (!forwarded.isEmpty()) window.handleStartupArgs(forwarded);
+          };
+          QObject::connect(socket, &QLocalSocket::readyRead, &window, receive);
+          QObject::connect(socket, &QLocalSocket::disconnected, &window, receive);
+          // What was written before this side got to the socket is already here.
+          QTimer::singleShot(0, &window, [guard, receive]() {
+            if (guard && (guard->bytesAvailable() > 0 || guard->state() == QLocalSocket::UnconnectedState)) receive();
+          });
+        }
+      });
+    }
+  }
+
+  if (smoke || uiTest) {
+    window.show();
+  } else if (!hidden) {
     window.show();
   }
   if (smoke) {
     QTimer::singleShot(600, &app, &QCoreApplication::quit);
+  } else if (uiTest) {
+    runUiTest(window, app);
   } else {
     window.handleStartupArgs(arguments);
     QTimer::singleShot(800, &window, &MainWindow::startHostingOnLaunch);

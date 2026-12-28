@@ -36,6 +36,7 @@ jobs:
           cmake --build native/build
           xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --self-test
           xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --smoke-test
+          xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --ui-test
 
       - name: Look at the window
         run: |
@@ -92,6 +93,42 @@ jobs:
           name: native-screens
           path: shots/*.png
           if-no-files-found: ignore
+
+  # The Windows window builds and moves between its tabs on its own, without
+  # waiting for the engines: that is what changes on Windows first, and the
+  # host pages only exist there.
+  native-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
+          cache: true
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build native Windows app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw 'cmake configure failed.' }
+          cmake --build native/build
+          if ($LASTEXITCODE -ne 0) { throw 'build failed.' }
+          function Try-App([string]$what, [string[]]$runArgs) {
+            $app = Start-Process -FilePath '.\native\build\solstice.exe' -ArgumentList $runArgs -PassThru -Wait
+            Write-Host "$what exited with $($app.ExitCode)"
+            if ($app.ExitCode -ne 0) { throw "$what failed (exit $($app.ExitCode))." }
+          }
+          Try-App 'self-test' @('--self-test')
+          Try-App 'version' @('--version')
+          Try-App 'smoke' @('--smoke-test')
+          Try-App 'ui-test' @('--ui-test')
 
   # Moonlight is built from Solstice's own source tree in native/engine-src
   # with Moonlight's Linux toolchain and packaged as the client AppImage.

@@ -43,6 +43,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -915,6 +916,11 @@ void MainWindow::refreshDiagnostics() {
         answer == 1 ? QStringLiteral("answering") : answer == 2 ? QStringLiteral("not answering") : QStringLiteral("checking"));
     } else {
       lines << QStringLiteral("PC: none saved");
+    }
+    if (host_->supported() && stack_ && stack_->currentIndex() == settingsIndex_ && settingsPane_ == QLatin1String("diagnostics")) {
+      const QStringList others = host_->otherSunshine();
+      lines << QStringLiteral("Other Sunshine: %1").arg(others.isEmpty() ? QStringLiteral("none running")
+                                                                       : others.join(QStringLiteral(", ")));
     }
     lines << QString();
     lines << QStringLiteral("Recent errors:");
@@ -2242,6 +2248,19 @@ void MainWindow::openQualityPicker(const QString &mode, const QString &field) {
 
 void MainWindow::rebuildSettingsPane() {
   if (!settingsBodyLayout_) return;
+  if (rebuildingSettings_) {
+    settingsRebuildQueued_ = true;
+    return;
+  }
+  rebuildingSettings_ = true;
+  auto done = qScopeGuard([this]() {
+    rebuildingSettings_ = false;
+    if (!settingsRebuildQueued_) return;
+    settingsRebuildQueued_ = false;
+    QTimer::singleShot(0, this, [this]() {
+      if (settingsBodyLayout_ && stack_ && stack_->currentIndex() == settingsIndex_) rebuildSettingsPane();
+    });
+  });
   settingsBodyLayout_->setAlignment(Qt::AlignTop);
   clearLayout(settingsBodyLayout_);
   statsOnStart_ = nullptr;
@@ -2671,6 +2690,23 @@ void MainWindow::showHost() {
 void MainWindow::rebuildHost() {
   if (!hostLayout_ || !hostPage_) return;
   if (!host_->supported()) return;
+  // What the host page asks the engine for waits with an event loop of its
+  // own, so a timer or a click can come back in here while a rebuild is still
+  // adding to the page. The first rebuild finishes and the other is taken in
+  // afterwards, once, rather than two of them working on the same layout.
+  if (rebuildingHost_) {
+    hostRebuildQueued_ = true;
+    return;
+  }
+  rebuildingHost_ = true;
+  auto done = qScopeGuard([this]() {
+    rebuildingHost_ = false;
+    if (!hostRebuildQueued_) return;
+    hostRebuildQueued_ = false;
+    QTimer::singleShot(0, this, [this]() {
+      if (hostLayout_ && hostPage_ && host_->supported() && stack_ && stack_->currentIndex() == hostIndex_) rebuildHost();
+    });
+  });
   clearLayout(hostLayout_);
   if (!host_->installed()) {
     rebuildHostSetup();

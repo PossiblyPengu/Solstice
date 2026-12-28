@@ -103,6 +103,7 @@ public:
   int dropDoubles();
   QString webUiUser() const;
   QString webUiPassword() const;
+  QStringList otherSunshine();
   QStringList gameFolders() const;
   bool setGameFolder(const QString &folder, bool wanted);
   QList<HostApp> offers();
@@ -157,6 +158,8 @@ private:
   void runElevated(const QString &script, std::function<void(int)> done);
   void finishOperation(bool ok, const QString &message);
   void launchServiceStart();
+  QStringList engineFolders() const;
+  void stopStrayEngines(std::function<void()> done);
   void pollStart(qint64 startedAt);
   void launchServiceStop(bool thenStart);
   void pollStop(qint64 startedAt, bool thenStart);
@@ -176,6 +179,10 @@ private:
   QNetworkAccessManager *network_;
   QHash<QString, QString> coverUrls_;
   bool busy_ = false;
+  bool asking_ = false;
+  bool sawUnauthorized_ = false;
+  mutable QStringList otherCache_;
+  mutable qint64 otherCheckedAt_ = 0;
   mutable QString cachedState_;
   mutable qint64 cachedStateAt_ = 0;
   QStringList errors_;

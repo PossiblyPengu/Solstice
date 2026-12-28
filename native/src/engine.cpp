@@ -18,6 +18,8 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QList>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QNetworkAccessManager>
 #include <QNetworkDatagram>
 #include <QNetworkInterface>
@@ -45,6 +47,12 @@
 namespace {
 constexpr int HOST_PORT = 47989;
 constexpr int MAX_FRAME = 4096;
+
+// Moonlight writes its settings file when it ends, over whatever is there by
+// then, and Solstice writes the same file when it pairs a PC. Two Moonlight
+// runs at once, or a pairing write beside one, can lose the other's change:
+// one engine run at a time, and a pairing's write finishes first.
+QRecursiveMutex gCliMutex;
 
 QString firstLine(const QString &text) {
   for (const QString &line : text.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts)) {
@@ -214,6 +222,7 @@ struct CliResult {
 };
 
 CliResult runCli(const QString &program, const QStringList &args, int timeoutMs) {
+  QMutexLocker locker(&gCliMutex);
   CliResult result;
   QProcess process;
   process.setProcessChannelMode(QProcess::SeparateChannels);
@@ -682,6 +691,9 @@ void Engine::pair(const QString &address) {
     pairCancel_ = cancel;
     const Command listCommand = commandFor(listingArgs(address));
     QThread *worker = QThread::create([this, address, pin, configFile, listCommand, cancel]() {
+      // Held from reading the engine's settings to the write that the engine
+      // has to agree with, so no other engine run ends in between.
+      QMutexLocker locker(&gCliMutex);
       bool ok = false;
       bool needsWindow = false;
       QString message;

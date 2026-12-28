@@ -210,6 +210,10 @@ private:
   QVBoxLayout *hostLayout_ = nullptr;
   QString hostScreen_ = QStringLiteral("overview");
   QTimer *hostTimer_ = nullptr;
+  bool rebuildingHost_ = false;
+  bool hostRebuildQueued_ = false;
+  bool rebuildingSettings_ = false;
+  bool settingsRebuildQueued_ = false;
   QSystemTrayIcon *tray_ = nullptr;
   QHash<QString, QString> coverUrls_;
   QStringList coverChoices_; // keys of the last cover search, in the order shown

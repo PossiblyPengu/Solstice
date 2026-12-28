@@ -596,6 +596,20 @@ QString coverGameId(const QJsonObject &entry, QString *cleanName) {
   return QStringLiteral("own:") + name;
 }
 
+QString powerShellOutput(const QString &script, int timeoutMs) {
+  QProcess process;
+  process.setProcessChannelMode(QProcess::MergedChannels);
+  process.start(QStringLiteral("powershell"), {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+      QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"), QStringLiteral("-Command"), script});
+  if (!process.waitForStarted(3000)) return QString();
+  if (!process.waitForFinished(timeoutMs)) {
+    process.kill();
+    process.waitForFinished(1000);
+    return QString();
+  }
+  return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+}
+
 } // namespace
 
 HostManager::HostManager(QObject *parent) : QObject(parent), network_(new QNetworkAccessManager(this)) {}
@@ -604,11 +618,14 @@ bool HostManager::supported() const {
 #ifdef Q_OS_WIN
   return true;
 #else
-  return false;
+  // The UI test drives the host pages where no host engine can run.
+  return qEnvironmentVariableIsSet("SOLSTICE_HOST_TEST");
 #endif
 }
 
 QString HostManager::engineDir() const {
+  const QString testDir = qEnvironmentVariable("SOLSTICE_HOST_DIR");
+  if (!testDir.isEmpty()) return testDir;
   const QString programFiles = qEnvironmentVariable("ProgramFiles", QStringLiteral("C:/Program Files"));
   return QDir(programFiles).filePath(kEngineFolder);
 }
@@ -659,7 +676,90 @@ QString HostManager::installedVersion() const {
   return text.isEmpty() ? QString() : text;
 }
 
+// Where Solstice's own copies of the host engine live: the installed service's
+// folder, the folder the engine used before it became a service, and the copy
+// bundled beside Solstice.
+QStringList HostManager::engineFolders() const {
+  QStringList folders;
+  folders << QDir(engineDir()).absolutePath();
+  folders << QDir(baseDir()).filePath(QStringLiteral("engine"));
+  const QString bundled = bundledRoot();
+  if (!bundled.isEmpty()) folders << QFileInfo(bundled).absoluteFilePath();
+  return folders;
+}
+
+// A process of the engine left running outside the service would hold the
+// host's ports: the service then starts its own, which cannot bind them, and
+// every request goes to the stray copy instead. Before hosting starts, the
+// copies in Solstice's folders are stopped; the service's own is left alone.
+void HostManager::stopStrayEngines(std::function<void()> done) {
+  if (!supported() || running()) {
+    if (done) done();
+    return;
+  }
+  QStringList quoted;
+  for (const QString &folder : engineFolders()) quoted << quotePs(QDir(folder).absolutePath());
+  const QString script = QStringLiteral(
+    "$ErrorActionPreference = 'SilentlyContinue'\n"
+    "$folders = @(%1)\n"
+    "function Get-Ours { @(Get-Process sunshine -ErrorAction SilentlyContinue | Where-Object { $p = $_.Path; $p -and ($folders | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) }) }\n"
+    "$ours = @(Get-Ours)\n"
+    "if ($ours) { $ours | Stop-Process -Force -ErrorAction SilentlyContinue }\n"
+    "for ($i = 0; $i -lt 20 -and (Get-Ours); $i++) { Start-Sleep -Milliseconds 150 }\n"
+    "exit 0\n").arg(quoted.join(QLatin1Char(',')));
+  auto *process = new QProcess(this);
+  connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [process, done](int, QProcess::ExitStatus) {
+    process->deleteLater();
+    if (done) done();
+  });
+  connect(process, &QProcess::errorOccurred, this, [process, done](QProcess::ProcessError error) {
+    if (error != QProcess::FailedToStart) return;
+    process->deleteLater();
+    if (done) done();
+  });
+  process->start(QStringLiteral("powershell"), {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+      QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"), QStringLiteral("-Command"), script});
+}
+
+// Sunshine processes that are not Solstice's own: a copy the user installed
+// or started elsewhere keeps the host's ports for itself.
+QStringList HostManager::otherSunshine() {
+  if (!supported()) return {};
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  if (now - otherCheckedAt_ < 8000) return otherCache_;
+  otherCheckedAt_ = now;
+  otherCache_.clear();
+  const QString testDir = qEnvironmentVariable("SOLSTICE_HOST_DIR");
+  if (!testDir.isEmpty()) return otherCache_; // nothing of the sort runs where the host pages are only tested
+  QStringList quoted;
+  for (const QString &folder : engineFolders()) quoted << quotePs(QDir(folder).absolutePath());
+  const QString script = QStringLiteral(
+    "$ErrorActionPreference = 'SilentlyContinue'\n"
+    "$folders = @(%1)\n"
+    "Get-Process sunshine -ErrorAction SilentlyContinue | ForEach-Object {\n"
+    "  $p = $_.Path\n"
+    "  if (-not $p) { $p = 'sunshine.exe' }\n"
+    "  if (-not ($folders | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { $p }\n"
+    "}\n"
+    "exit 0\n").arg(quoted.join(QLatin1Char(',')));
+  const QString output = powerShellOutput(script, 5000);
+  for (const QString &line : output.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts)) {
+    const QString path = line.trimmed();
+    if (!path.isEmpty() && !otherCache_.contains(path)) otherCache_ << path;
+  }
+  const QString serviceScript = QStringLiteral(
+    "$ErrorActionPreference = 'SilentlyContinue'\n"
+    "$s = Get-Service -Name 'SunshineService'\n"
+    "if ($s -and $s.Status -eq 'Running') { 'Sunshine Service' }\n"
+    "exit 0\n");
+  const QString service = powerShellOutput(serviceScript, 5000).trimmed();
+  if (!service.isEmpty() && !otherCache_.contains(service)) otherCache_ << service;
+  return otherCache_;
+}
+
 QString HostManager::serviceState() const {
+  const QString testState = qEnvironmentVariable("SOLSTICE_HOST_STATE");
+  if (!testState.isEmpty()) return testState;
   const qint64 now = QDateTime::currentMSecsSinceEpoch();
   if (!cachedState_.isEmpty() && now - cachedStateAt_ < 1000) return cachedState_;
   QProcess process;
@@ -820,6 +920,14 @@ HostManager::Answer HostManager::ask(const QString &path, const QString &method,
     answer.message = QStringLiteral("No Web UI account yet.");
     return answer;
   }
+  // The answer is waited for with an event loop of its own, so the window
+  // stays alive meanwhile. Anything that asks in that time is told to wait
+  // for the next look rather than nesting another loop inside this one.
+  if (asking_) {
+    answer.message = QStringLiteral("The host is busy answering.");
+    return answer;
+  }
+  asking_ = true;
   QNetworkRequest request{QUrl(QStringLiteral("https://127.0.0.1:%1%2").arg(kWebUiPort).arg(path))};
   request.setRawHeader("User-Agent", "solstice");
   request.setRawHeader("Accept", "application/json, */*; q=0.01");
@@ -844,6 +952,7 @@ HostManager::Answer HostManager::ask(const QString &path, const QString &method,
   connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
   timer.start(timeoutMs);
   loop.exec();
+  asking_ = false;
   if (!reply->isFinished()) {
     reply->abort();
     answer.message = QStringLiteral("The host did not answer in time.");
@@ -988,7 +1097,7 @@ try {
   if (Get-Service -Name '@NAME@' -ErrorAction SilentlyContinue) {
     Stop-Service -Name '@NAME@' -Force -WarningAction SilentlyContinue
   }
-  $folders = "$target\", "$before\engine\"
+  $folders = "$target\", "$before\engine\", "$source\"
   function Get-Engine {
     @(Get-Process | Where-Object { $path = $_.Path; $path -and ($folders | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) })
   }
@@ -1123,26 +1232,39 @@ void HostManager::start() {
 }
 
 void HostManager::launchServiceStart() {
-  runSc({QStringLiteral("start"), kServiceName}, [this](int code) {
-    cachedStateAt_ = 0;
-    if (code != 0 && code != 1056) {
-      finishOperation(false, QStringLiteral("Windows could not start the host engine (error %1).").arg(code));
-      return;
-    }
-    pollStart(QDateTime::currentMSecsSinceEpoch());
+  sawUnauthorized_ = false;
+  stopStrayEngines([this]() {
+    runSc({QStringLiteral("start"), kServiceName}, [this](int code) {
+      cachedStateAt_ = 0;
+      if (code != 0 && code != 1056) {
+        finishOperation(false, QStringLiteral("Windows could not start the host engine (error %1).").arg(code));
+        return;
+      }
+      pollStart(QDateTime::currentMSecsSinceEpoch());
+    });
   });
 }
 
 void HostManager::pollStart(qint64 startedAt) {
   const Answer answer = ask(QStringLiteral("/api/config"), QStringLiteral("GET"), {}, 1000);
-  if (answer.ok || answer.unauthorized) {
+  if (answer.ok) {
     QJsonObject stored = settings();
     stored.insert(QStringLiteral("startedWith"), setupHash());
     saveSettings(stored);
     finishOperation(true, QString());
     return;
   }
+  if (answer.unauthorized) sawUnauthorized_ = true;
   if (QDateTime::currentMSecsSinceEpoch() - startedAt > 45000) {
+    if (sawUnauthorized_) {
+      finishOperation(false, QStringLiteral("Something else answered on the host engine's web port. Another Sunshine may already be running on this PC; close it, then try again."));
+      return;
+    }
+    const QStringList others = otherSunshine();
+    if (!others.isEmpty()) {
+      finishOperation(false, QStringLiteral("The host engine was started, but another Sunshine is in the way (%1). Close it, then try again.").arg(others.join(QStringLiteral(", "))));
+      return;
+    }
     finishOperation(false, QStringLiteral("The host engine was started, but it does not answer."));
     return;
   }
