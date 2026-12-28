@@ -36,6 +36,7 @@ jobs:
           cmake --build native/build
           xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --self-test
           xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --smoke-test
+          xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --ui-test
 
       - name: Look at the window
         run: |
@@ -85,12 +86,6 @@ jobs:
             fi
             kill $APP || true
           '
-
-      - name: Move between the tabs
-        run: |
-          sudo apt-get install -qy gdb
-          xvfb-run -a -s '-screen 0 1280x800x24' gdb -batch -ex run -ex "bt 30" --args native/build/solstice --ui-test 2>&1 \
-            | grep -E 'SIGSEGV|SIGABRT|^#[0-9]|ui-test|^0x' || true
 
       - uses: actions/upload-artifact@v4
         if: always()

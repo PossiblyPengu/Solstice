@@ -820,11 +820,16 @@ void MainWindow::clearLayout(QLayout *layout) {
       widget->hide();
       widget->deleteLater();
     }
-    if (QLayout *child = item->layout()) {
-      clearLayout(child);
-      delete child;
+    QLayout *child = item->layout();
+    if (!child) {
+      delete item;
+      continue;
     }
-    delete item;
+    clearLayout(child);
+    delete child;
+    // A layout added to another is its own item: deleting it removed the
+    // item with it, and deleting the item again would free it twice.
+    if (child != item) delete item;
   }
   if (padMode_) QTimer::singleShot(0, this, [this]() { ensurePadFocus(); });
 }

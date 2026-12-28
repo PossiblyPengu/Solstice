@@ -145,10 +145,10 @@ void uiTestLog(QtMsgType, const QMessageLogContext &, const QString &message) {
   fflush(stderr);
 }
 
-// Changing tabs back and forth, by the window's own buttons and by the
-// controller, with everything a tab builds happening in between. A crash ends
-// the run before it reports; the last screen reached is written to the log
-// so a failure says where it was.
+// Changing tabs and panes, by the window's own buttons and by the controller,
+// with everything each screen builds happening in between. A crash ends the
+// run before it reports; the last screen reached is written to the log so a
+// failure says where it was.
 void runUiTest(MainWindow &window, QApplication &app) {
   QFile::remove(QDir::tempPath() + QStringLiteral("/solstice-ui-test.log"));
   qInstallMessageHandler(uiTestLog);
@@ -156,39 +156,80 @@ void runUiTest(MainWindow &window, QApplication &app) {
   step->setInterval(60);
   auto index = std::make_shared<int>(0);
   auto last = std::make_shared<QString>(QStringLiteral("start"));
+  const QList<QPair<QString, QString>> script = {
+    {QStringLiteral("tab"), QStringLiteral("Settings")},
+    {QStringLiteral("pane"), QStringLiteral("Updates")},
+    {QStringLiteral("pane"), QStringLiteral("Stream quality")},
+    {QStringLiteral("pane"), QStringLiteral("Controls")},
+    {QStringLiteral("pane"), QStringLiteral("While streaming")},
+    {QStringLiteral("pane"), QStringLiteral("Backup")},
+    {QStringLiteral("pane"), QStringLiteral("Diagnostics")},
+    {QStringLiteral("tab"), QStringLiteral("Games")},
+    {QStringLiteral("tab"), QStringLiteral("PCs")},
+    {QStringLiteral("tab"), QStringLiteral("This PC")},
+    {QStringLiteral("tab"), QStringLiteral("Settings")},
+    {QStringLiteral("pane"), QStringLiteral("Updates")},
+    {QStringLiteral("press"), QStringLiteral("down")},
+    {QStringLiteral("tab"), QStringLiteral("Games")},
+    {QStringLiteral("press"), QStringLiteral("l1")},
+    {QStringLiteral("press"), QStringLiteral("l2")},
+    {QStringLiteral("press"), QStringLiteral("b")},
+    {QStringLiteral("tab"), QStringLiteral("PCs")},
+    {QStringLiteral("press"), QStringLiteral("r1")},
+    {QStringLiteral("press"), QStringLiteral("r2")},
+    {QStringLiteral("press"), QStringLiteral("right")},
+    {QStringLiteral("tab"), QStringLiteral("Settings")},
+    {QStringLiteral("pane"), QStringLiteral("This PC")},
+    {QStringLiteral("tab"), QStringLiteral("This PC")},
+  };
   const QStringList presses = {QStringLiteral("down"), QStringLiteral("right"), QStringLiteral("l1"),
                                QStringLiteral("r1"), QStringLiteral("up"), QStringLiteral("left"),
                                QStringLiteral("l2"), QStringLiteral("r2"), QStringLiteral("b")};
-  QObject::connect(step, &QTimer::timeout, &app, [&window, &app, step, index, last, presses]() {
+  QObject::connect(step, &QTimer::timeout, &app, [&window, &app, step, index, last, script, presses]() {
     const int at = (*index)++;
-    if (at >= 90) {
+    auto note = [&](const QString &what) {
+      *last = what;
+      qInfo().noquote() << QStringLiteral("ui-test step %1: %2").arg(at).arg(what);
+    };
+    if (at >= 110) {
       step->stop();
       qInfo().noquote() << QStringLiteral("ui-test passed (%1 steps, last: %2)").arg(at).arg(*last);
       app.quit();
       return;
     }
-    QList<QPushButton *> tabs;
-    for (QPushButton *button : window.findChildren<QPushButton *>()) {
-      if (button->objectName() == QLatin1String("tab") && button->isVisible() && button->isEnabled()) tabs.append(button);
+    if (at < script.size()) {
+      const auto &plan = script.at(at);
+      if (plan.first == QLatin1String("press")) {
+        note(QStringLiteral("press %1").arg(plan.second));
+        window.controllerPress(plan.second);
+        return;
+      }
+      for (QPushButton *button : window.findChildren<QPushButton *>()) {
+        if (!button->isVisible() || !button->isEnabled()) continue;
+        if (button->objectName() != plan.first || button->text() != plan.second) continue;
+        note(QStringLiteral("click %1").arg(plan.second));
+        button->click();
+        return;
+      }
+      note(QStringLiteral("missing %1 %2").arg(plan.first, plan.second));
+      return;
     }
-    auto note = [&](const QString &what) {
-      *last = what;
-      qInfo().noquote() << QStringLiteral("ui-test step %1: %2").arg(at).arg(what);
-    };
-    if (at % 3 == 0) {
-      if (!tabs.isEmpty()) {
-        QPushButton *button = tabs.at((at / 3) % tabs.size());
+    QList<QPushButton *> controls;
+    for (QPushButton *button : window.findChildren<QPushButton *>()) {
+      if (!button->isVisible() || !button->isEnabled()) continue;
+      if (button->objectName() == QLatin1String("tab") || button->objectName() == QLatin1String("pane")) controls.append(button);
+    }
+    if (at % 2 == 0) {
+      const int i = ((at - script.size()) / 2);
+      if (!controls.isEmpty()) {
+        QPushButton *button = controls.at(i % controls.size());
         note(QStringLiteral("click %1").arg(button->text()));
         button->click();
       }
-    } else if (at % 3 == 1) {
-      const QString press = presses.at((at / 3) % presses.size());
+    } else {
+      const QString press = presses.at((at / 2) % presses.size());
       note(QStringLiteral("press %1").arg(press));
       window.controllerPress(press);
-    } else if (!tabs.isEmpty()) {
-      QPushButton *button = tabs.at(((at / 3) + 1) % tabs.size());
-      note(QStringLiteral("click %1").arg(button->text()));
-      button->click();
     }
   });
   step->start();
