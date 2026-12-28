@@ -298,7 +298,7 @@ QStringList Engine::streamArgs(const StreamOptions &options) {
   args << (options.input.swapButtons ? QStringLiteral("--swap-gamepad-buttons") : QStringLiteral("--no-swap-gamepad-buttons"));
   args << QStringLiteral("--capture-system-keys") << options.input.captureSystemKeys;
   args << (options.input.absoluteMouse ? QStringLiteral("--absolute-mouse") : QStringLiteral("--no-absolute-mouse"));
-  if (options.statusEvents) args << QStringLiteral("--status-json");
+  if (options.statusEvents) args << QStringLiteral("--status-json") << QStringLiteral("--control-stdin");
   args << (options.yuv444 ? QStringLiteral("--yuv444") : QStringLiteral("--no-yuv444"));
   args << (options.framePacing ? QStringLiteral("--frame-pacing") : QStringLiteral("--no-frame-pacing"));
   args << QStringLiteral("--audio-config") << options.audioConfig;
@@ -1205,6 +1205,41 @@ void Engine::stopProcess(QProcess *process, bool force) {
 
 void Engine::switchStreamPreset(const StreamOptions &options) {
   if (!streamProc_) return;
+  if (activeOptions_.statusEvents && streamProc_->state() == QProcess::Running) {
+    // The bundled engine can reopen its stream in place with new settings.
+    QJsonObject command;
+    if (options.hasPreset) {
+      const QStringList parts = options.preset.resolution.split(QLatin1Char('x'));
+      if (parts.size() == 2) {
+        command.insert(QStringLiteral("width"), parts.at(0).toInt());
+        command.insert(QStringLiteral("height"), parts.at(1).toInt());
+      }
+      command.insert(QStringLiteral("fps"), options.preset.fps);
+      command.insert(QStringLiteral("bitrate"), options.preset.bitrate);
+      command.insert(QStringLiteral("codec"), options.preset.videoCodec);
+      command.insert(QStringLiteral("hdr"), options.preset.hdr);
+    } else {
+      command.insert(QStringLiteral("codec"), QStringLiteral("auto"));
+      command.insert(QStringLiteral("hdr"), false);
+    }
+    streamProc_->write(QJsonDocument(command).toJson(QJsonDocument::Compact) + '\n');
+    activeOptions_ = options;
+    lastOptions_ = options;
+    endingTimer_->stop();
+    switching_ = false;
+    stopping_ = false;
+    reconnectAttempts_ = 0;
+    lastStreamError_.clear();
+    cleanupError_.clear();
+    cleanupSeen_ = false;
+    outputBuffer_.clear();
+    sdlStep_.clear();
+    sdlFailure_.clear();
+    onScreen_ = false;
+    resetStats();
+    emit sessionChanged();
+    return;
+  }
   endingTimer_->stop();
   switching_ = true;
   switchOptions_ = options;

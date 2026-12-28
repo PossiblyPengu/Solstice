@@ -17,7 +17,8 @@ Item {
         var segue = component.createObject(stackView, {
             "appName": appName,
             "session": session,
-            "quitAfter": true
+            "quitAfter": true,
+            "cliLauncher": launcher
         })
         stackView.push(segue)
     }

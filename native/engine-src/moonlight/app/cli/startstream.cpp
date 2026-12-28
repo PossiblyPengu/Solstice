@@ -3,14 +3,35 @@
 #include "backend/computerseeker.h"
 #include "streaming/session.h"
 
+#include <QByteArray>
 #include <QCoreApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTimer>
+
+#include <atomic>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
 
 #define COMPUTER_SEEK_TIMEOUT 30000
 #define APP_SEEK_TIMEOUT 10000
 
 namespace CliStartStream
 {
+
+namespace {
+
+struct ControlState {
+    std::mutex mutex;
+    QJsonObject pending;
+    std::atomic<bool> restartPending { false };
+    std::atomic<Session*> session { nullptr };
+};
+
+}
 
 enum State {
     StateInit,
@@ -48,11 +69,119 @@ class LauncherPrivate
 public:
     LauncherPrivate(Launcher *q) : q_ptr(q) {}
 
+    void startControlThread()
+    {
+        auto state = m_Control;
+        std::thread([state]() {
+            std::string line;
+            while (std::getline(std::cin, line)) {
+                if (line.empty()) {
+                    continue;
+                }
+                const QJsonDocument document = QJsonDocument::fromJson(QByteArray::fromStdString(line));
+                if (!document.isObject()) {
+                    continue;
+                }
+                const QJsonObject command = document.object();
+                if (command.isEmpty()) {
+                    continue;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(state->mutex);
+                    for (auto it = command.begin(); it != command.end(); ++it) {
+                        state->pending.insert(it.key(), it.value());
+                    }
+                }
+                state->restartPending.store(true);
+                if (Session *session = state->session.load()) {
+                    session->requestStop();
+                }
+            }
+        }).detach();
+    }
+
+    void applyControlSettings(const QJsonObject &settings)
+    {
+        if (!m_Preferences) {
+            return;
+        }
+        if (settings.contains(QStringLiteral("width"))) {
+            m_Preferences->width = qBound(320, settings.value(QStringLiteral("width")).toInt(m_Preferences->width), 7680);
+        }
+        if (settings.contains(QStringLiteral("height"))) {
+            m_Preferences->height = qBound(200, settings.value(QStringLiteral("height")).toInt(m_Preferences->height), 4320);
+        }
+        if (settings.contains(QStringLiteral("fps"))) {
+            m_Preferences->fps = qBound(10, settings.value(QStringLiteral("fps")).toInt(m_Preferences->fps), 480);
+        }
+        if (settings.contains(QStringLiteral("bitrate"))) {
+            m_Preferences->bitrateKbps = qBound(500, settings.value(QStringLiteral("bitrate")).toInt(m_Preferences->bitrateKbps), 500000);
+        }
+        if (settings.contains(QStringLiteral("hdr"))) {
+            m_Preferences->enableHdr = settings.value(QStringLiteral("hdr")).toBool(m_Preferences->enableHdr);
+        }
+        if (settings.contains(QStringLiteral("codec"))) {
+            const QString codec = settings.value(QStringLiteral("codec")).toString().toLower();
+            if (codec == QLatin1String("h.264") || codec == QLatin1String("h264")) {
+                m_Preferences->videoCodecConfig = StreamingPreferences::VCC_FORCE_H264;
+            } else if (codec == QLatin1String("hevc") || codec == QLatin1String("h265")) {
+                m_Preferences->videoCodecConfig = StreamingPreferences::VCC_FORCE_HEVC;
+            } else if (codec == QLatin1String("av1")) {
+                m_Preferences->videoCodecConfig = StreamingPreferences::VCC_FORCE_AV1;
+            } else {
+                m_Preferences->videoCodecConfig = StreamingPreferences::VCC_AUTO;
+            }
+        }
+    }
+
+    void startSession(QObject *owner)
+    {
+        Q_Q(Launcher);
+        if (m_Control && m_Control->restartPending.exchange(false)) {
+            QJsonObject pending;
+            {
+                std::lock_guard<std::mutex> lock(m_Control->mutex);
+                pending = m_Control->pending;
+            }
+            applyControlSettings(pending);
+        }
+        Session *session = new Session(m_Computer, m_App, m_Preferences, m_StatusJson);
+        if (m_Control) {
+            m_Control->session.store(session);
+        }
+        QObject::connect(session, &Session::readyForDeletion, owner, [owner, this]() {
+            onSessionReadyForDeletion(owner);
+        }, Qt::QueuedConnection);
+        emit q->sessionCreated(m_App.name, session);
+    }
+
+    void onSessionReadyForDeletion(QObject *owner)
+    {
+        Q_Q(Launcher);
+        if (m_Control) {
+            m_Control->session.store(nullptr);
+        }
+        const bool restart = m_Control && m_Control->restartPending.exchange(false);
+        emit q->restartingChanged();
+        if (!restart) {
+            return;
+        }
+        QJsonObject pending;
+        if (m_Control) {
+            std::lock_guard<std::mutex> lock(m_Control->mutex);
+            pending = m_Control->pending;
+        }
+        applyControlSettings(pending);
+        QTimer::singleShot(700, owner, [owner, this]() {
+            if (m_Computer) {
+                startSession(owner);
+            }
+        });
+    }
+
     void handleEvent(Event event)
     {
         Q_Q(Launcher);
-        Session* session;
-        NvApp app;
 
         switch (event.type) {
         // Occurs when CliStartStreamSegue becomes visible and the UI calls launcher's execute()
@@ -98,12 +227,12 @@ public:
             if (m_State == StateSeekApp) {
                 int index = getAppIndex();
                 if (-1 != index) {
-                    app = m_Computer->appList[index];
+                    NvApp app = m_Computer->appList[index];
                     m_TimeoutTimer->stop();
                     if (isNotStreaming() || isStreamingApp(app)) {
                         m_State = StateStartSession;
-                        session = new Session(m_Computer, app, m_Preferences, m_StatusJson);
-                        emit q->sessionCreated(app.name, session);
+                        m_App = app;
+                        startSession(q);
                     } else {
                         emit q->appQuitRequired(getCurrentAppName());
                     }
@@ -175,6 +304,8 @@ public:
     QString m_AppName;
     StreamingPreferences *m_Preferences;
     bool m_StatusJson;
+    NvApp m_App;
+    std::shared_ptr<ControlState> m_Control;
     ComputerManager *m_ComputerManager;
     ComputerSeeker *m_ComputerSeeker;
     NvComputer *m_Computer;
@@ -183,7 +314,7 @@ public:
 };
 
 Launcher::Launcher(QString computer, QString app,
-                   StreamingPreferences* preferences, bool statusJson, QObject *parent)
+                   StreamingPreferences* preferences, bool statusJson, bool controlStdin, QObject *parent)
     : QObject(parent),
       m_DPtr(new LauncherPrivate(this))
 {
@@ -193,6 +324,10 @@ Launcher::Launcher(QString computer, QString app,
     d->m_Preferences = preferences;
     d->m_StatusJson = statusJson;
     d->m_State = StateInit;
+    if (controlStdin) {
+        d->m_Control = std::make_shared<ControlState>();
+        d->startControlThread();
+    }
     d->m_TimeoutTimer = new QTimer(this);
     d->m_TimeoutTimer->setSingleShot(true);
     connect(d->m_TimeoutTimer, &QTimer::timeout,
@@ -222,6 +357,12 @@ bool Launcher::isExecuted() const
 {
     Q_D(const Launcher);
     return d->m_State != StateInit;
+}
+
+bool Launcher::isRestarting() const
+{
+    Q_D(const Launcher);
+    return d->m_Control && d->m_Control->restartPending.load();
 }
 
 void Launcher::onComputerFound(NvComputer *computer)

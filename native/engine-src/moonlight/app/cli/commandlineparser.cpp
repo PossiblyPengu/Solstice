@@ -379,6 +379,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addChoiceOption("video-decoder", "video decoder", m_VideoDecoderMap.keys());
     parser.addChoiceOption("renderer", "video renderer", m_RendererMap.keys());
     parser.addFlagOption("status-json", "JSON status events on stdout");
+    parser.addFlagOption("control-stdin", "Read stream control commands from stdin");
 
     if (!parser.parse(args)) {
         parser.showError(parser.errorText());
@@ -521,6 +522,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
 
     // Status events are not a streaming preference, they belong to the CLI
     m_StatusJson = parser.isSet("status-json");
+    m_ControlStdin = parser.isSet("control-stdin");
 
     // This method will not return and terminates the process if --version or
     // --help is specified
@@ -552,6 +554,11 @@ QString StreamCommandLineParser::getAppName() const
 bool StreamCommandLineParser::isStatusJson() const
 {
     return m_StatusJson;
+}
+
+bool StreamCommandLineParser::isControlStdin() const
+{
+    return m_ControlStdin;
 }
 
 ListCommandLineParser::ListCommandLineParser()

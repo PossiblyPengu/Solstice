@@ -104,6 +104,8 @@ public:
 
     void emitStatusJson(const QString &event, const QJsonObject &fields = QJsonObject());
 
+    void requestStop();
+
     Q_INVOKABLE bool initialize(QQuickWindow* qtWindow);
     Q_INVOKABLE void start();
     Q_INVOKABLE void interrupt();

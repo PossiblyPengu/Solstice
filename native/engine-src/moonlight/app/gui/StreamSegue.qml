@@ -13,6 +13,7 @@ Item {
                                            qsTr("Starting %1...").arg(appName)
     property bool isResume : false
     property bool quitAfter : false
+    property var cliLauncher: null
 
     function stageStarting(stage)
     {
@@ -74,8 +75,15 @@ Item {
         }
 
         if (quitAfter && !streamSegueErrorDialog.text) {
-            // If this was a CLI launch without errors, exit now
-            Qt.quit()
+            if (cliLauncher && cliLauncher.restarting) {
+                // The controller is restarting the stream with new settings;
+                // return to the launcher so it can start the next session.
+                stackView.pop()
+            }
+            else {
+                // If this was a CLI launch without errors, exit now
+                Qt.quit()
+            }
         }
         else {
             // Show the Qt window again after streaming

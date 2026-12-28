@@ -46,7 +46,7 @@ int selfTest() {
     QStringLiteral("--bitrate"), QStringLiteral("15000"), QStringLiteral("--video-codec"), QStringLiteral("HEVC"),
     QStringLiteral("--no-hdr"), QStringLiteral("--swap-gamepad-buttons"), QStringLiteral("--capture-system-keys"),
     QStringLiteral("never"), QStringLiteral("--absolute-mouse"),
-    QStringLiteral("--status-json"), QStringLiteral("--no-yuv444"), QStringLiteral("--no-frame-pacing"),
+    QStringLiteral("--status-json"), QStringLiteral("--control-stdin"), QStringLiteral("--no-yuv444"), QStringLiteral("--no-frame-pacing"),
     QStringLiteral("--audio-config"), QStringLiteral("stereo"), QStringLiteral("--video-decoder"), QStringLiteral("auto"),
     QStringLiteral("--no-reverse-scroll-direction"), QStringLiteral("--keep-awake"), QStringLiteral("--multi-controller"),
     QStringLiteral("--no-mute-on-focus-loss"), QStringLiteral("--no-background-gamepad"),

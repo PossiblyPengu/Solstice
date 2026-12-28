@@ -18,16 +18,19 @@ class Launcher : public QObject
 {
     Q_OBJECT
     Q_DECLARE_PRIVATE_D(m_DPtr, Launcher)
+    Q_PROPERTY(bool restarting READ isRestarting NOTIFY restartingChanged)
 
 public:
     explicit Launcher(QString computer, QString app,
                       StreamingPreferences* preferences,
                       bool statusJson = false,
+                      bool controlStdin = false,
                       QObject *parent = nullptr);
     ~Launcher();
     Q_INVOKABLE void execute(ComputerManager *manager);
     Q_INVOKABLE void quitRunningApp();
     Q_INVOKABLE bool isExecuted() const;
+    bool isRestarting() const;
 
 signals:
     void searchingComputer();
@@ -35,6 +38,7 @@ signals:
     void sessionCreated(QString appName, Session *session);
     void failed(QString text);
     void appQuitRequired(QString appName);
+    void restartingChanged();
 
 private slots:
     void onComputerFound(NvComputer *computer);

@@ -1794,6 +1794,14 @@ bool Session::startConnectionAsync()
     return true;
 }
 
+void Session::requestStop()
+{
+    SDL_Event event;
+    event.type = SDL_QUIT;
+    event.quit.timestamp = SDL_GetTicks();
+    SDL_PushEvent(&event);
+}
+
 void Session::flushWindowEvents()
 {
     // Pump events to ensure all pending OS events are posted
