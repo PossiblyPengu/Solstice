@@ -2200,7 +2200,7 @@ namespace stream {
     /**
      * @brief Retrieve identifying details for an active streaming session.
      */
-    rtsp_stream::session_info_t info(session_t &session) {
+    rtsp_stream::session_info_t describe(session_t &session) {
       rtsp_stream::session_info_t out;
       out.client_name = session.client_name;
       out.address = session.address;

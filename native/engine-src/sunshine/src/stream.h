@@ -106,6 +106,6 @@ namespace stream {
      * @param session Active streaming session to describe.
      * @return Snapshot of the session's client, stream configuration, encoder and state.
      */
-    rtsp_stream::session_info_t info(session_t &session);
+    rtsp_stream::session_info_t describe(session_t &session);
   }  // namespace session
 }  // namespace stream

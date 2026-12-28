@@ -649,7 +649,7 @@ namespace rtsp_stream {
       std::vector<session_info_t> out;
       out.reserve(_session_slots->size());
       for (const auto &session : *_session_slots) {
-        out.push_back(stream::session::info(*session));
+        out.push_back(stream::session::describe(*session));
       }
       return out;
     }
