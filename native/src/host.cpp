@@ -693,12 +693,25 @@ QStringList HostManager::engineFolders() const {
 // every request goes to the stray copy instead. Before hosting starts, the
 // copies in Solstice's folders are stopped; the service's own is left alone.
 void HostManager::stopStrayEngines(std::function<void()> done) {
-  if (!supported() || running()) {
+  if (!supported()) {
     if (done) done();
     return;
   }
+  // While the service runs, its own engine lives in the installed folder and
+  // has to stay; copies in any other Solstice folder are strays.
+  QStringList folders = engineFolders();
+  if (running()) {
+    const QString installed = QDir(engineDir()).absolutePath();
+    folders.erase(std::remove_if(folders.begin(), folders.end(), [&installed](const QString &folder) {
+      return QDir(folder).absolutePath().compare(installed, Qt::CaseInsensitive) == 0;
+    }), folders.end());
+  }
   QStringList quoted;
-  for (const QString &folder : engineFolders()) quoted << quotePs(QDir(folder).absolutePath());
+  for (const QString &folder : folders) quoted << quotePs(QDir(folder).absolutePath());
+  if (quoted.isEmpty()) {
+    if (done) done();
+    return;
+  }
   const QString script = QStringLiteral(
     "$ErrorActionPreference = 'SilentlyContinue'\n"
     "$folders = @(%1)\n"
@@ -951,7 +964,7 @@ HostManager::Answer HostManager::ask(const QString &path, const QString &method,
   connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
   connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
   timer.start(timeoutMs);
-  loop.exec();
+  if (!reply->isFinished()) loop.exec();
   asking_ = false;
   if (!reply->isFinished()) {
     reply->abort();

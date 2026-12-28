@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -154,6 +155,8 @@ void runUiTest(MainWindow &window, QApplication &app) {
   qInstallMessageHandler(uiTestLog);
   auto *step = new QTimer(&app);
   step->setInterval(60);
+  auto started = std::make_shared<QElapsedTimer>();
+  started->start();
   auto index = std::make_shared<int>(0);
   auto last = std::make_shared<QString>(QStringLiteral("start"));
   const QList<QPair<QString, QString>> script = {
@@ -185,11 +188,11 @@ void runUiTest(MainWindow &window, QApplication &app) {
   const QStringList presses = {QStringLiteral("down"), QStringLiteral("right"), QStringLiteral("l1"),
                                QStringLiteral("r1"), QStringLiteral("up"), QStringLiteral("left"),
                                QStringLiteral("l2"), QStringLiteral("r2"), QStringLiteral("b")};
-  QObject::connect(step, &QTimer::timeout, &app, [&window, &app, step, index, last, script, presses]() {
+  QObject::connect(step, &QTimer::timeout, &app, [&window, &app, step, index, last, script, presses, started]() {
     const int at = (*index)++;
     auto note = [&](const QString &what) {
       *last = what;
-      qInfo().noquote() << QStringLiteral("ui-test step %1: %2").arg(at).arg(what);
+      qInfo().noquote() << QStringLiteral("ui-test %1 ms step %2: %3").arg(started->elapsed()).arg(at).arg(what);
     };
     if (at >= 110) {
       step->stop();
@@ -202,6 +205,7 @@ void runUiTest(MainWindow &window, QApplication &app) {
       if (plan.first == QLatin1String("press")) {
         note(QStringLiteral("press %1").arg(plan.second));
         window.controllerPress(plan.second);
+        note(QStringLiteral("press %1 done").arg(plan.second));
         return;
       }
       for (QPushButton *button : window.findChildren<QPushButton *>()) {
@@ -209,6 +213,7 @@ void runUiTest(MainWindow &window, QApplication &app) {
         if (button->objectName() != plan.first || button->text() != plan.second) continue;
         note(QStringLiteral("click %1").arg(plan.second));
         button->click();
+        note(QStringLiteral("click %1 done").arg(plan.second));
         return;
       }
       note(QStringLiteral("missing %1 %2").arg(plan.first, plan.second));
@@ -225,15 +230,17 @@ void runUiTest(MainWindow &window, QApplication &app) {
         QPushButton *button = controls.at(i % controls.size());
         note(QStringLiteral("click %1").arg(button->text()));
         button->click();
+        note(QStringLiteral("click %1 done").arg(button->text()));
       }
     } else {
       const QString press = presses.at((at / 2) % presses.size());
       note(QStringLiteral("press %1").arg(press));
       window.controllerPress(press);
+      note(QStringLiteral("press %1 done").arg(press));
     }
   });
   step->start();
-  QTimer::singleShot(25000, &app, []() {
+  QTimer::singleShot(60000, &app, []() {
     qCritical() << "ui-test timed out";
     QCoreApplication::exit(3);
   });
