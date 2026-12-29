@@ -2,10 +2,7 @@
 
 One project for both ends of the Moonlight + Sunshine setup, made for the Steam Deck.
 
-There are two parts:
-
-- **The app** (`native/`) — one native Qt 6/C++ application. On the Steam Deck it is the client that lists the games your PC offers, keeps the saved PCs, presets and game details, starts Moonlight sessions, and runs the stream controls without a browser engine. On a Windows PC the same executable is the host that installs, runs and supervises Sunshine.
-- **The plugin** (the repository root) — the original Decky Loader plugin. Its host side still runs Sunshine on the Deck and streams it to other devices; its client side is superseded by the app.
+**Solstice** (`native/`) is one native Qt 6/C++ application. On the Steam Deck it is the client that lists the games your PC offers, keeps the saved PCs, presets and game details, starts Moonlight sessions, and runs the stream controls without a browser engine. On a Windows PC the same executable is the host that installs, runs and supervises Sunshine.
 
 Solstice keeps its own copies of the Moonlight (based on v6.2.0) and Sunshine (based on v2026.914.233613) source trees in `native/engine-src`, updates them itself rather than following upstream releases, and compiles them in the App workflow, then bundles the resulting binaries in the Deck AppImage and Windows installer. The app drives those binaries directly, so Moonlight's own UI is never in front of you. What Moonlight can only do in a window of its own (pairing, closing a game on the PC, fetching the covers) Solstice asks the PC for itself, with Moonlight's own certificate. Sunshine runs on the PC as a Windows service and needs no separate download.
 
@@ -86,72 +83,6 @@ Both ends pair each other, with no engine window and no browser tab:
 3. Both apps say the pairing worked; the Deck then loads the PC's games by itself.
 
 A trusted device is approved without the question next time, matched by the address it paired from, and can be made to ask again under **Devices**. A Deck the PC still knows is let in without a PIN. Decks paired through Moonlight before this stay paired: pairing lives in the engines' own files, and Solstice only adds to it.
-
-## The plugin
-
-### Host (Deck → other devices)
-
-Carried over from [Decky Sunshine](https://github.com/s0t7x/decky-sunshine):
-
-- Installs, starts, stops, restarts and updates Sunshine from Game Mode
-- Shows credentials and pending pairing requests, and pairs a client with its PIN
-- Crash watchdog and the "fix image when docked" gamescope composition toggle
-- Web UI address and QR code for another device
-
-### Client (PC → Deck)
-
-- Installs Moonlight from Flathub if it is missing
-- Saves your PC's address and an app name (for example `Desktop`)
-- **Stream quality** — *Handheld* (1280x800, 60 FPS, tuned for the Deck), *Docked* (1080p for a TV) or *Automatic* presets for resolution, FPS, bitrate, video codec and HDR, passed to Moonlight's CLI when the stream starts
-- **Find apps on PC** — asks Moonlight for its app list and lets you pick one
-- **Stream** — launches Moonlight through Steam so the stream runs in Game Mode like a game in the library (`Solstice Stream`)
-- **Open Moonlight** — opens Moonlight's own UI for pairing and browsing (`Solstice Moonlight`)
-- **Show PC Web UI** — address and QR code for your PC's Sunshine Web UI (PIN page, pairing controls)
-- **Pause local host while streaming from my PC** — stops Sunshine on this Deck while Moonlight streams and starts it again when the stream ends, so the two ends never capture each other
-
-## Requirements
-
-- [Decky Loader](https://decky.xyz)
-- A Steam Deck on SteamOS (Game Mode)
-- Do not run Decky Sunshine alongside Solstice: both manage the same Sunshine installation (uninstall it first, or keep only one enabled)
-- For the client side: Moonlight (`com.moonlight_stream.Moonlight`) is installed by the plugin from Flathub; pair once in Moonlight before streaming
-- For the host side: the plugin manages Sunshine itself (as Decky Sunshine does)
-
-## Install
-
-Open the latest **Build** workflow run on GitHub, download the `solstice-plugin` artifact (the downloaded ZIP is the plugin package itself), copy it to the Deck, then in Decky Loader open the settings cog → Developer → **Install Plugin from ZIP File** (enable Developer mode under General first). Alternatively enter the artifact URL under **Install Plugin from URL**.
-
-After deploying, open the Quick Access Menu → Decky → **Solstice**.
-
-## Pairing a PC for the client side
-
-1. Make sure Sunshine is running on your PC.
-2. In Solstice → Client → **Open Moonlight (pair / browse)** and select your PC (or add it by address).
-3. Moonlight shows a PIN. Enter it in your PC's Sunshine Web UI under PIN — **Show PC Web UI & pairing help** in Solstice gives you the URL and a QR code.
-4. Back in Solstice, enter the PC address and app name (or use **Find apps on PC**) and press **Stream**.
-
-## How the client streams in Game Mode
-
-A Decky plugin cannot simply spawn a fullscreen game and have Gamescope show it reliably. Solstice adds two non-Steam shortcuts to your Steam library the first time they are needed:
-
-- **Solstice Stream** runs `/bin/bash` on `bin/stream.sh`, which reads the host and app saved by the plugin (`~/.config/solstice/host` and `~/.config/solstice/app`), plus the stream quality flags of the chosen preset (`~/.config/solstice/stream-flags`), and runs:
-
-  ```
-  flatpak run com.moonlight_stream.Moonlight stream --no-quit-after --game-optimization <host> <app> <quality flags>
-  ```
-
-- **Solstice Moonlight** runs the same script with `gui`, opening Moonlight's normal UI for pairing.
-
-Press **Stream** in Solstice and Steam launches the shortcut; you can also start it straight from your Steam library. The shortcuts are updated in place if the plugin directory changes.
-
-## Notes and limitations (v0.1)
-
-- Pairing and Moonlight's own UI stay Moonlight's: with **Automatic** selected, Solstice overrides nothing; a quality preset (Handheld or Docked) passes resolution, FPS, bitrate, codec and HDR to that stream only, leaving Moonlight's saved settings untouched.
-- The host panel is based on Decky Sunshine, so host features behave as they do there.
-- The client shortcut path is fixed at `/bin/bash` plus `bin/stream.sh`; if a launch fails after a manual Steam shortcut edit, launch **Stream** from Solstice again to repair it.
-- The engine draws its numbers but writes them to its log only as a stream ends, so the stats card shows what can be measured outside it, and no frame rate, rather than a number from the preset. Showing the engine's live numbers in the card would need a changed Moonlight build.
-- **Add to Steam** writes Steam's `shortcuts.vdf` directly, so Steam has to be closed when it runs: Steam rewrites that file from memory when it exits and would drop shortcuts added while it is open. Restart Steam afterwards to see the shortcut in the library.
-- Built for personal use on Steam Deck; the included GitHub Actions workflow checks the Python syntax and builds the plugin ZIP.
 
 ## Credits and licence
 
