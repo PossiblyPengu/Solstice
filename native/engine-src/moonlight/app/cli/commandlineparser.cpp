@@ -321,6 +321,7 @@ StreamCommandLineParser::StreamCommandLineParser()
         {"vulkan",  StreamingPreferences::RS_VULKAN},
         {"metal",   StreamingPreferences::RS_METAL},
         {"avsbdl",  StreamingPreferences::RS_AVSBDL},
+        {"opengl",  StreamingPreferences::RS_OPENGL},
     };
     m_CaptureSysKeysModeMap = {
         {"never",      StreamingPreferences::CSK_OFF},

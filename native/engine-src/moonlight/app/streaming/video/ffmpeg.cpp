@@ -359,6 +359,37 @@ bool FFmpegVideoDecoder::createFrontendRenderer(PDECODER_PARAMETERS params, bool
     Q_UNUSED(glIsSlow);
     Q_UNUSED(vulkanIsSlow);
 
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+    // The renderer chosen in the app comes before the automatic order: Vulkan
+    // draws with libplacebo even when this GPU would pick something else (or
+    // mark it slow), and OpenGL draws accelerated frames with EGL/GLES.
+    if (params->renderer == StreamingPreferences::RS_VULKAN && useAlternateFrontend &&
+        m_BackendRenderer->getRendererType() != IFFmpegRenderer::RendererType::Vulkan) {
+#ifdef HAVE_LIBPLACEBO_VULKAN
+        m_FrontendRenderer = new PlVkRenderer(AV_HWDEVICE_TYPE_NONE, m_BackendRenderer);
+        if (initializeRendererInternal(m_FrontendRenderer, params) &&
+            (!(params->videoFormat & VIDEO_FORMAT_MASK_10BIT) ||
+             (m_FrontendRenderer->getRendererAttributes() & RENDERER_ATTRIBUTE_HDR_SUPPORT))) {
+            return true;
+        }
+        delete m_FrontendRenderer;
+        m_FrontendRenderer = nullptr;
+#endif
+    }
+#ifdef HAVE_EGL
+    if (params->renderer == StreamingPreferences::RS_OPENGL && !(params->videoFormat & VIDEO_FORMAT_MASK_10BIT) &&
+        (useAlternateFrontend || !m_BackendRenderer->isDirectRenderingSupported()) &&
+        m_BackendRenderer->canExportEGL()) {
+        m_FrontendRenderer = new EGLRenderer(m_BackendRenderer);
+        if (initializeRendererInternal(m_FrontendRenderer, params)) {
+            return true;
+        }
+        delete m_FrontendRenderer;
+        m_FrontendRenderer = nullptr;
+    }
+#endif
+#endif
+
     // For cases where we're already using Vulkan Video decoding, always use the Vulkan renderer too.
     // The alternate frontend logic is primarily for cases where a different renderer like EGL or DRM
     // may provide additional performance or HDR capabilities. Neither of these are true for Vulkan.
@@ -1035,6 +1066,10 @@ IFFmpegRenderer* FFmpegVideoDecoder::createHwAccelRenderer(const AVCodecHWConfig
 #endif
 #ifdef HAVE_LIBPLACEBO_VULKAN
         case AV_HWDEVICE_TYPE_VULKAN:
+            // With OpenGL chosen, draw with an OpenGL renderer rather than Vulkan Video.
+            if (params->renderer == StreamingPreferences::RS_OPENGL) {
+                return nullptr;
+            }
             return new PlVkRenderer(hwDecodeCfg->device_type);
 #endif
         default:
@@ -1319,6 +1354,17 @@ bool FFmpegVideoDecoder::tryInitializeRendererForUnknownDecoder(const AVCodec* d
     Q_UNUSED(glIsSlow);
     Q_UNUSED(vulkanIsSlow);
 
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+    // The renderer chosen in the app is tried before the automatic order.
+    const bool preferVulkan = params->renderer == StreamingPreferences::RS_VULKAN;
+    const bool preferOpenGL = params->renderer == StreamingPreferences::RS_OPENGL;
+#else
+    const bool preferVulkan = false;
+    const bool preferOpenGL = false;
+#endif
+    Q_UNUSED(preferVulkan);
+    Q_UNUSED(preferOpenGL);
+
     const AVPixelFormat* decoder_pix_fmts;
 #if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
     if (avcodec_get_supported_config(nullptr, decoder, AV_CODEC_CONFIG_PIX_FORMAT, 0,
@@ -1357,6 +1403,19 @@ bool FFmpegVideoDecoder::tryInitializeRendererForUnknownDecoder(const AVCodec* d
     if (decoder_pix_fmts == NULL) {
         // Supported output pixel formats are unknown. We'll just try DRM/SDL and hope it can cope.
 
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+#ifdef HAVE_LIBPLACEBO_VULKAN
+        if (preferVulkan && tryInitializeRenderer(decoder, AV_PIX_FMT_NONE, params, nullptr, nullptr,
+                                  []() -> IFFmpegRenderer* { return new PlVkRenderer(); })) {
+            return true;
+        }
+#endif
+        if (preferOpenGL && tryInitializeRenderer(decoder, AV_PIX_FMT_NONE, params, nullptr, nullptr,
+                                  []() -> IFFmpegRenderer* { return new SdlRenderer(); })) {
+            return true;
+        }
+#endif
+
 #ifdef HAVE_DRM
         if ((glIsSlow || vulkanIsSlow) && tryInitializeRenderer(decoder, AV_PIX_FMT_NONE, params, nullptr, nullptr,
                                   []() -> IFFmpegRenderer* { return new DrmRenderer(); })) {
@@ -1365,7 +1424,7 @@ bool FFmpegVideoDecoder::tryInitializeRendererForUnknownDecoder(const AVCodec* d
 #endif
 
 #ifdef HAVE_LIBPLACEBO_VULKAN
-        if (!vulkanIsSlow && tryInitializeRenderer(decoder, AV_PIX_FMT_NONE, params, nullptr, nullptr,
+        if (!vulkanIsSlow && !preferVulkan && tryInitializeRenderer(decoder, AV_PIX_FMT_NONE, params, nullptr, nullptr,
                                   []() -> IFFmpegRenderer* { return new PlVkRenderer(); })) {
             return true;
         }
@@ -1378,7 +1437,7 @@ bool FFmpegVideoDecoder::tryInitializeRendererForUnknownDecoder(const AVCodec* d
         }
 #endif
 
-        if (tryInitializeRenderer(decoder, AV_PIX_FMT_NONE, params, nullptr, nullptr,
+        if (!preferOpenGL && tryInitializeRenderer(decoder, AV_PIX_FMT_NONE, params, nullptr, nullptr,
                                   []() -> IFFmpegRenderer* { return new SdlRenderer(); })) {
             return true;
         }
@@ -1405,36 +1464,56 @@ bool FFmpegVideoDecoder::tryInitializeRendererForUnknownDecoder(const AVCodec* d
 
     // Check if any of our decoders prefer any of the pixel formats first
     for (int i = 0; decoder_pix_fmts[i] != AV_PIX_FMT_NONE; i++) {
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+#ifdef HAVE_LIBPLACEBO_VULKAN
+        if (preferVulkan) {
+            TRY_PREFERRED_PIXEL_FORMAT(PlVkRenderer);
+        }
+#endif
+        if (preferOpenGL) {
+            TRY_PREFERRED_PIXEL_FORMAT(SdlRenderer);
+        }
+#endif
 #ifdef HAVE_DRM
         TRY_PREFERRED_PIXEL_FORMAT(DrmRenderer);
 #endif
 #ifdef HAVE_LIBPLACEBO_VULKAN
-        if (!vulkanIsSlow) {
+        if (!vulkanIsSlow && !preferVulkan) {
             TRY_PREFERRED_PIXEL_FORMAT(PlVkRenderer);
         }
 #endif
-        if (!glIsSlow) {
+        if (!glIsSlow && !preferOpenGL) {
             TRY_PREFERRED_PIXEL_FORMAT(SdlRenderer);
         }
     }
 
     // Nothing prefers any of them. Let's see if anyone will tolerate one.
     for (int i = 0; decoder_pix_fmts[i] != AV_PIX_FMT_NONE; i++) {
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+#ifdef HAVE_LIBPLACEBO_VULKAN
+        if (preferVulkan) {
+            TRY_SUPPORTED_NON_PREFERRED_PIXEL_FORMAT(PlVkRenderer);
+        }
+#endif
+        if (preferOpenGL) {
+            TRY_SUPPORTED_NON_PREFERRED_PIXEL_FORMAT(SdlRenderer);
+        }
+#endif
 #ifdef HAVE_DRM
         TRY_SUPPORTED_NON_PREFERRED_PIXEL_FORMAT(DrmRenderer);
 #endif
 #ifdef HAVE_LIBPLACEBO_VULKAN
-        if (!vulkanIsSlow) {
+        if (!vulkanIsSlow && !preferVulkan) {
             TRY_SUPPORTED_NON_PREFERRED_PIXEL_FORMAT(PlVkRenderer);
         }
 #endif
-        if (!glIsSlow) {
+        if (!glIsSlow && !preferOpenGL) {
             TRY_SUPPORTED_NON_PREFERRED_PIXEL_FORMAT(SdlRenderer);
         }
     }
 
 #ifdef HAVE_LIBPLACEBO_VULKAN
-    if (vulkanIsSlow) {
+    if (vulkanIsSlow && !preferVulkan) {
         // If we got here with VULKAN_IS_SLOW, DrmRenderer didn't work,
         // so we have to resort to PlVkRenderer.
         for (int i = 0; decoder_pix_fmts[i] != AV_PIX_FMT_NONE; i++) {
@@ -1446,7 +1525,7 @@ bool FFmpegVideoDecoder::tryInitializeRendererForUnknownDecoder(const AVCodec* d
     }
 #endif
 
-    if (glIsSlow) {
+    if (glIsSlow && !preferOpenGL) {
         // If we got here with GL_IS_SLOW, DrmRenderer didn't work, so we have
         // to resort to SdlRenderer.
         for (int i = 0; decoder_pix_fmts[i] != AV_PIX_FMT_NONE; i++) {

@@ -41,6 +41,7 @@ struct StreamOptions {
   bool framePacing = false;
   QString audioConfig = QStringLiteral("stereo");
   QString videoDecoder = QStringLiteral("auto");
+  QString videoRenderer = QStringLiteral("auto");
   bool reverseScroll = false;
   bool keepAwake = true;
   bool multiController = true;

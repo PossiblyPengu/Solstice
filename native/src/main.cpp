@@ -38,6 +38,7 @@ int selfTest() {
   options.input.captureSystemKeys = QStringLiteral("never");
   options.input.absoluteMouse = true;
   options.statusEvents = true;
+  options.videoRenderer = QStringLiteral("vulkan");
   const QStringList args = Engine::streamArgs(options);
   const QStringList expected = {
     QStringLiteral("stream"), QStringLiteral("--no-quit-after"), QStringLiteral("--game-optimization"),
@@ -48,6 +49,7 @@ int selfTest() {
     QStringLiteral("never"), QStringLiteral("--absolute-mouse"),
     QStringLiteral("--status-json"), QStringLiteral("--control-stdin"), QStringLiteral("--no-yuv444"), QStringLiteral("--no-frame-pacing"),
     QStringLiteral("--audio-config"), QStringLiteral("stereo"), QStringLiteral("--video-decoder"), QStringLiteral("auto"),
+    QStringLiteral("--renderer"), QStringLiteral("vulkan"),
     QStringLiteral("--no-reverse-scroll-direction"), QStringLiteral("--keep-awake"), QStringLiteral("--multi-controller"),
     QStringLiteral("--no-mute-on-focus-loss"), QStringLiteral("--no-background-gamepad"),
     QStringLiteral("--no-touchscreen-trackpad"),

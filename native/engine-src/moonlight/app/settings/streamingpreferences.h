@@ -44,14 +44,15 @@ public:
     };
     Q_ENUM(VideoDecoderSelection)
 
-    // Mac only (for now)
+    // Mac and Linux (Vulkan or OpenGL)
     enum RendererSelection
     {
         RS_PROBE_ONLY = -1, // Only valid for probing decoder properties
         RS_AUTO,
         RS_VULKAN,
         RS_METAL,
-        RS_AVSBDL
+        RS_AVSBDL,
+        RS_OPENGL
     };
     Q_ENUM(RendererSelection)
 

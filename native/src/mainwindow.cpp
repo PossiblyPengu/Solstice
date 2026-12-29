@@ -2783,6 +2783,22 @@ void MainWindow::rebuildSettingsPane() {
     });
     settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Video decoder"),
       QStringLiteral("Hardware is faster; software works on more graphics drivers."), decoder, body));
+    const QString rendererLabel = config_->videoRenderer == QLatin1String("vulkan") ? QStringLiteral("Vulkan")
+      : config_->videoRenderer == QLatin1String("opengl") ? QStringLiteral("OpenGL") : QStringLiteral("Automatic");
+    auto *renderer = Theme::button(rendererLabel + QStringLiteral("  \u203a"), QStringLiteral("pick"), body);
+    connect(renderer, &QPushButton::clicked, this, [this]() {
+      chooseValue(QStringLiteral("Video renderer"),
+                  {{QStringLiteral("auto"), QStringLiteral("Automatic — picks the best renderer for this Deck")},
+                   {QStringLiteral("vulkan"), QStringLiteral("Vulkan — needed for HDR on Linux")},
+                   {QStringLiteral("opengl"), QStringLiteral("OpenGL")}},
+                  config_->videoRenderer, [this](const QString &value) {
+                    config_->videoRenderer = value;
+                    config_->save();
+                    rebuildSettingsPane();
+                  });
+    });
+    settingsBodyLayout_->addWidget(Theme::row(QStringLiteral("Video renderer"),
+      QStringLiteral("Vulkan is needed for HDR on Linux. Automatic picks the best one for this Deck."), renderer, body));
     const QString packetLabel = config_->packetSize >= 1024 ? QStringLiteral("%1 bytes").arg(config_->packetSize) : QStringLiteral("Automatic");
     auto *packet = Theme::button(packetLabel + QStringLiteral("  \u203a"), QStringLiteral("pick"), body);
     connect(packet, &QPushButton::clicked, this, [this]() {
@@ -4180,6 +4196,7 @@ void MainWindow::startStreamNow(const QString &hostId, const QString &name) {
   options.framePacing = config_->framePacing;
   options.audioConfig = config_->audioConfig;
   options.videoDecoder = config_->videoDecoder;
+  options.videoRenderer = config_->videoRenderer;
   options.reverseScroll = config_->reverseScroll;
   options.keepAwake = config_->keepAwake;
   options.multiController = config_->multiController;
@@ -4224,6 +4241,7 @@ void MainWindow::switchSessionPreset(const QString &mode) {
   options.framePacing = config_->framePacing;
   options.audioConfig = config_->audioConfig;
   options.videoDecoder = config_->videoDecoder;
+  options.videoRenderer = config_->videoRenderer;
   options.reverseScroll = config_->reverseScroll;
   options.keepAwake = config_->keepAwake;
   options.multiController = config_->multiController;

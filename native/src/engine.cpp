@@ -303,6 +303,8 @@ QStringList Engine::streamArgs(const StreamOptions &options) {
   args << (options.framePacing ? QStringLiteral("--frame-pacing") : QStringLiteral("--no-frame-pacing"));
   args << QStringLiteral("--audio-config") << options.audioConfig;
   args << QStringLiteral("--video-decoder") << options.videoDecoder;
+  // The bundled engine takes the renderer choice; older Moonlight builds do not know the flag.
+  if (options.statusEvents) args << QStringLiteral("--renderer") << options.videoRenderer;
   args << (options.reverseScroll ? QStringLiteral("--reverse-scroll-direction") : QStringLiteral("--no-reverse-scroll-direction"));
   args << (options.keepAwake ? QStringLiteral("--keep-awake") : QStringLiteral("--no-keep-awake"));
   args << (options.multiController ? QStringLiteral("--multi-controller") : QStringLiteral("--no-multi-controller"));

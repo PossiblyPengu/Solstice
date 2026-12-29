@@ -293,6 +293,9 @@ void Config::fromJson(const QJsonObject &object) {
   const QString storedDecoder = object.value(QStringLiteral("videoDecoder")).toString(QStringLiteral("auto"));
   videoDecoder = QStringList{QStringLiteral("auto"), QStringLiteral("hardware"), QStringLiteral("software")}.contains(storedDecoder)
     ? storedDecoder : QStringLiteral("auto");
+  const QString storedRenderer = object.value(QStringLiteral("videoRenderer")).toString(QStringLiteral("auto"));
+  videoRenderer = QStringList{QStringLiteral("auto"), QStringLiteral("vulkan"), QStringLiteral("opengl")}.contains(storedRenderer)
+    ? storedRenderer : QStringLiteral("auto");
   reverseScroll = object.value(QStringLiteral("reverseScroll")).toBool(false);
   keepAwake = object.contains(QStringLiteral("keepAwake")) ? object.value(QStringLiteral("keepAwake")).toBool(true) : true;
   multiController = object.contains(QStringLiteral("multiController")) ? object.value(QStringLiteral("multiController")).toBool(true) : true;
@@ -363,6 +366,7 @@ QJsonObject Config::toJson() const {
   out.insert(QStringLiteral("framePacing"), framePacing);
   out.insert(QStringLiteral("audioConfig"), audioConfig);
   out.insert(QStringLiteral("videoDecoder"), videoDecoder);
+  out.insert(QStringLiteral("videoRenderer"), videoRenderer);
   out.insert(QStringLiteral("reverseScroll"), reverseScroll);
   out.insert(QStringLiteral("keepAwake"), keepAwake);
   out.insert(QStringLiteral("multiController"), multiController);
