@@ -57,7 +57,8 @@ QString formatElapsed(qint64 seconds) {
 OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
   setAttribute(Qt::WA_TranslucentBackground, true);
-  setFixedSize(500, 366);
+  setFixedWidth(500);
+  resize(500, 366);
   setStyleSheet(QString::fromLatin1(kCardStyle));
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(26, 24, 26, 22);
@@ -66,8 +67,10 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   head->setSpacing(10);
   title_ = new QLabel(QStringLiteral("Stream"), this);
   title_->setObjectName(QStringLiteral("oname"));
+  title_->setWordWrap(true);
   host_ = new QLabel(QString(), this);
   host_->setObjectName(QStringLiteral("ohost"));
+  host_->setWordWrap(true);
   elapsed_ = new QLabel(QStringLiteral("0:00"), this);
   elapsed_->setObjectName(QStringLiteral("elapsed"));
   auto *close = cardButton(QStringLiteral("\u00d7"), QStringLiteral("plain"), this);
@@ -174,12 +177,19 @@ void OverlayWindow::showConfirm(bool quitting) {
   actions_->hide();
   confirm_->show();
   if (confirmCancel_) confirmCancel_->setFocus(Qt::OtherFocusReason);
+  fitHeight();
 }
 
 void OverlayWindow::hideConfirm() {
   confirm_->hide();
   actions_->show();
   if (handheld_ && isVisible()) handheld_->setFocus(Qt::OtherFocusReason);
+}
+
+void OverlayWindow::fitHeight() {
+  if (QLayout *grid = layout()) grid->activate();
+  const int needed = sizeHint().height();
+  if (needed > height()) resize(width(), needed);
 }
 
 void OverlayWindow::setSession(const QString &app, const QString &host, const QString &mode, const QString &detail) {
@@ -196,15 +206,20 @@ void OverlayWindow::setSession(const QString &app, const QString &host, const QS
   repolish(handheld_);
   repolish(docked_);
   repolish(custom_);
+  fitHeight();
 }
 
 void OverlayWindow::setElapsed(qint64 seconds) { elapsed_->setText(formatElapsed(seconds)); }
 
 void OverlayWindow::setReconnect(int attempt) {
   status_->setText(QStringLiteral("Reconnecting… (%1 of 2)").arg(attempt));
+  fitHeight();
 }
 
-void OverlayWindow::setShortcutHint(const QString &text) { shortcutHint_->setText(text); }
+void OverlayWindow::setShortcutHint(const QString &text) {
+  shortcutHint_->setText(text);
+  fitHeight();
+}
 
 void OverlayWindow::clearSession() {
   title_->setText(QStringLiteral("Stream"));
@@ -213,6 +228,7 @@ void OverlayWindow::clearSession() {
   status_->clear();
   presetDetail_->clear();
   hideConfirm();
+  fitHeight();
 }
 
 void OverlayWindow::mousePressEvent(QMouseEvent *event) {

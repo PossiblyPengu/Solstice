@@ -49,6 +49,7 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QStackedWidget>
 #include <QStyle>
 #include <QSystemTrayIcon>
@@ -679,7 +680,7 @@ QWidget *MainWindow::buildTopBar() {
   chipLayout->addWidget(chipName_);
   connect(pcChip_, &QPushButton::clicked, this, &MainWindow::showPcMenu);
   layout->addWidget(pcChip_);
-  updateChip_ = Theme::button(QStringLiteral("Update available"), QStringLiteral("primary"), bar);
+  updateChip_ = Theme::button(QStringLiteral("Update"), QStringLiteral("primary"), bar);
   updateChip_->setCursor(Qt::PointingHandCursor);
   updateChip_->setFocusPolicy(Qt::StrongFocus);
   updateChip_->setToolTip(QStringLiteral("Open Settings to download the new version"));
@@ -877,7 +878,8 @@ void MainWindow::refreshTopBar() {
     return;
   }
   pcChip_->show();
-  chipName_->setText(host->name);
+  chipName_->setText(chipName_->fontMetrics().elidedText(host->name, Qt::ElideRight, 150));
+  pcChip_->setToolTip(host->name);
   const int answer = answers_.value(host->id, 0);
   chipMark_->setState(answer == 1 ? 1 : answer == 2 ? 0 : -1);
   probeHostAnswer(host->id);
@@ -1151,8 +1153,10 @@ void MainWindow::rebuildLibrary() {
       mark->setState(1);
       auto *text = new QVBoxLayout();
       auto *name = Theme::label(found.name, QStringLiteral("rowTitle"), row);
+      name->setWordWrap(true);
       auto *detail = Theme::label(found.address + (saved ? QStringLiteral(", saved with another address") : QString()),
                                   QStringLiteral("muted"), row);
+      detail->setWordWrap(true);
       text->addWidget(name);
       text->addWidget(detail);
       auto *add = Theme::button(saved ? QStringLiteral("Use this address") : QStringLiteral("Add"),
@@ -1292,7 +1296,9 @@ void MainWindow::rebuildLibrary() {
       ? QStringLiteral("%1 %2 from %3").arg(engine_->onScreen() ? QStringLiteral("Streaming") : QStringLiteral("Starting"), app, host->name)
       : QStringLiteral("%1 is still open on %2").arg(app, host->name);
     line->addWidget(mark);
-    line->addWidget(Theme::label(text, QString(), lineWidget), 1);
+    auto *lineText = Theme::label(text, QString(), lineWidget);
+    lineText->setWordWrap(true);
+    line->addWidget(lineText, 1);
     auto *show = Theme::button(QStringLiteral("Show game"), QStringLiteral("small"), lineWidget);
     connect(show, &QPushButton::clicked, this, [this, app]() { openGame(app); });
     line->addWidget(show);
@@ -1306,9 +1312,11 @@ void MainWindow::rebuildLibrary() {
     auto *mark = new Theme::SunMark(lineWidget);
     mark->setState(reconnectAttempt_ > 0 ? -1 : 0);
     line->addWidget(mark);
-    line->addWidget(Theme::label(reconnectAttempt_ > 0
+    auto *failedText = Theme::label(reconnectAttempt_ > 0
         ? QStringLiteral("Reconnecting to %1… (%2 of 2)").arg(failedApp_).arg(reconnectAttempt_)
-        : QStringLiteral("%1 stopped. %2").arg(failedApp_, failedReason_), QStringLiteral("muted"), lineWidget), 1);
+        : QStringLiteral("%1 stopped. %2").arg(failedApp_, failedReason_), QStringLiteral("muted"), lineWidget);
+    failedText->setWordWrap(true);
+    line->addWidget(failedText, 1);
     if (reconnectAttempt_ == 0) {
       auto *again = Theme::button(QStringLiteral("Reconnect"), QStringLiteral("small"), lineWidget);
       connect(again, &QPushButton::clicked, this, [this, app = failedApp_, id = host->id]() {
@@ -1388,8 +1396,11 @@ void MainWindow::rebuildLibrary() {
     rest.push_back(name);
   }
 
-  auto addShelf = [this, host, &timeFor](const QString &title, const QStringList &names) {
+  bool shelfAdded = false;
+  auto addShelf = [this, host, &timeFor, &shelfAdded](const QString &title, const QStringList &names) {
     if (names.isEmpty()) return;
+    if (shelfAdded) libraryLayout_->addSpacing(6);
+    shelfAdded = true;
     libraryLayout_->addWidget(Theme::label(title, QStringLiteral("subhead"), libraryContent_));
     auto *row = new QWidget(libraryContent_);
     row->setObjectName(QStringLiteral("transparent"));
@@ -1508,13 +1519,13 @@ void MainWindow::rebuildDetail() {
   auto *body = new QWidget(detailPage_);
   body->setObjectName(QStringLiteral("transparent"));
   auto *bodyLayout = new QHBoxLayout(body);
-  bodyLayout->setContentsMargins(56, 12, 56, 20);
-  bodyLayout->setSpacing(48);
+  bodyLayout->setContentsMargins(48, 12, 48, 24);
+  bodyLayout->setSpacing(40);
 
   auto *art = new QLabel(body);
-  const QSize artSize(300, 450);
+  const QSize artSize(280, 420);
   art->setFixedSize(artSize);
-  art->setPixmap(Theme::coverPixmap(game, artPath, artSize));
+  art->setPixmap(Theme::coverPixmap(game, artPath, artSize, false));
   art->setStyleSheet(QStringLiteral("background: transparent;"));
   bodyLayout->addWidget(art, 0, Qt::AlignTop);
 
@@ -1532,7 +1543,7 @@ void MainWindow::rebuildDetail() {
     eyebrow = formatLastPlayed(config_->recent.value(host->id).value(game, 0));
   }
   column->addWidget(Theme::label(eyebrow, QStringLiteral("eyebrow"), body));
-  auto *title = Theme::label(game, QStringLiteral("big"), body);
+  auto *title = Theme::label(game, QStringLiteral("title"), body);
   title->setWordWrap(true);
   column->addWidget(title);
   if (streamingThis) {
@@ -1644,7 +1655,9 @@ void MainWindow::rebuildDetail() {
       ? QStringLiteral("This game's own choices") : QStringLiteral("Same as %1's Controls").arg(host->name),
       [this, game]() { showGameInputSheet(game); });
     const QString command = config_->gameCommands.value(host->id).value(game);
-    addOption(QStringLiteral("Launch command"), command.isEmpty() ? game : command,
+    const QString commandHint = command.isEmpty() ? game : command;
+    addOption(QStringLiteral("Launch command"),
+              commandHint.size() > 32 ? commandHint.left(31) + QStringLiteral("…") : commandHint,
               [this, game]() { showGameCommandSheet(game); });
     if (openHere) {
       addOption(QStringLiteral("Quit game on PC"), QStringLiteral("Closes it there"), [this]() { quitGame(); });
@@ -1654,7 +1667,14 @@ void MainWindow::rebuildDetail() {
   column->addLayout(options);
   column->addStretch();
   bodyLayout->addLayout(column, 1);
-  detailLayout_->addWidget(body, 1);
+  auto *scroll = new QScrollArea(detailPage_);
+  scroll->setObjectName(QStringLiteral("detailScroll"));
+  scroll->setWidgetResizable(true);
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->viewport()->setAutoFillBackground(false);
+  scroll->setWidget(body);
+  detailLayout_->addWidget(scroll, 1);
 
   if (primary) {
     QPointer<QPushButton> guard(primary);
@@ -1701,6 +1721,7 @@ void MainWindow::rebuildPcs() {
     titles->setSpacing(1);
     auto *name = Theme::label(host.name, QStringLiteral("rowTitle"), card);
     name->setStyleSheet(QStringLiteral("font-size: 18px;"));
+    name->setWordWrap(true);
     auto *detail = Theme::label(QStringLiteral("%1 · %2%3").arg(host.address,
       answer == 1 ? QStringLiteral("ready") : answer == 2 ? QStringLiteral("does not answer") : QStringLiteral("checking"),
       host.mac.isEmpty() ? QStringLiteral(" · cannot be woken without a MAC address") : QString()),
@@ -1783,9 +1804,13 @@ void MainWindow::rebuildPcs() {
     auto *mark = new Theme::SunMark(row);
     mark->setState(1);
     auto *text = new QVBoxLayout();
-    text->addWidget(Theme::label(found.name, QStringLiteral("rowTitle"), row));
-    text->addWidget(Theme::label(found.address + (saved ? QStringLiteral(", saved with another address") : QString()),
-                                 QStringLiteral("muted"), row));
+    auto *foundName = Theme::label(found.name, QStringLiteral("rowTitle"), row);
+    foundName->setWordWrap(true);
+    text->addWidget(foundName);
+    auto *foundDetail = Theme::label(found.address + (saved ? QStringLiteral(", saved with another address") : QString()),
+                                     QStringLiteral("muted"), row);
+    foundDetail->setWordWrap(true);
+    text->addWidget(foundDetail);
     auto *add = Theme::button(saved ? QStringLiteral("Use this address") : QStringLiteral("Add"),
                               QStringLiteral("primary"), row);
     const FoundHost entry = found;
@@ -1822,7 +1847,6 @@ void MainWindow::rebuildPcs() {
 
   columns->addLayout(left, 1);
   columns->addLayout(right, 1);
-  columns->addStretch(1);
   pcsLayout_->addLayout(columns);
   pcsLayout_->addStretch(1);
   refreshPadBar();
@@ -2218,6 +2242,7 @@ void MainWindow::chooseValue(const QString &title, const QList<QPair<QString, QS
     button->setCursor(Qt::PointingHandCursor);
     button->setFocusPolicy(Qt::StrongFocus);
     button->setMinimumHeight(44);
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto *row = new QHBoxLayout(button);
     row->setContentsMargins(16, 8, 16, 8);
     auto *text = Theme::label(option.second, chosen ? QStringLiteral("rowTitle") : QString(), button);
@@ -2366,8 +2391,11 @@ void MainWindow::rebuildSettingsPane() {
 
   if (settingsPane_ == QLatin1String("quality")) {
     settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("Stream quality"), QStringLiteral("section"), body));
-    auto *modes = new QHBoxLayout();
-    modes->setSpacing(10);
+    auto *modes = new QGridLayout();
+    modes->setHorizontalSpacing(10);
+    modes->setVerticalSpacing(10);
+    modes->setColumnStretch(0, 1);
+    modes->setColumnStretch(1, 1);
     struct ModeInfo { const char *id; const char *title; const char *hint; };
     const ModeInfo modeList[] = {
       {"auto", "Automatic", "The engine picks the settings."},
@@ -2375,6 +2403,7 @@ void MainWindow::rebuildSettingsPane() {
       {"docked", "Docked", "For a TV or monitor."},
       {"custom", "Custom", "Your own settings."},
     };
+    int modeIndex = 0;
     for (const ModeInfo &info : modeList) {
       const QString id = QString::fromLatin1(info.id);
       auto *modeButton = Theme::optionButton(QString::fromLatin1(info.title), QString::fromLatin1(info.hint), body);
@@ -2386,7 +2415,8 @@ void MainWindow::rebuildSettingsPane() {
         rebuildSettingsPane();
         rebuildLibrary();
       });
-      modes->addWidget(modeButton, 1);
+      modes->addWidget(modeButton, modeIndex / 2, modeIndex % 2);
+      modeIndex += 1;
     }
     settingsBodyLayout_->addLayout(modes);
     auto *quiet = Theme::label(QStringLiteral("Docking or undocking the Deck during a stream switches between Handheld and Docked. A game can have its own choice, set from its page."),
@@ -2394,12 +2424,12 @@ void MainWindow::rebuildSettingsPane() {
     quiet->setWordWrap(true);
     settingsBodyLayout_->addWidget(quiet);
 
-    auto *grid = new QHBoxLayout();
-    grid->setSpacing(28);
+    auto *grid = new QVBoxLayout();
+    grid->setSpacing(14);
     for (const QString &mode : {QStringLiteral("handheld"), QStringLiteral("docked"), QStringLiteral("custom")}) {
       const Preset preset = config_->preset(mode);
       auto *section = new QVBoxLayout();
-      section->setSpacing(0);
+      section->setSpacing(2);
       section->addWidget(Theme::label(presetLabel(mode), QStringLiteral("subhead"), body));
       auto *container = new QWidget(body);
       container->setObjectName(QStringLiteral("transparent"));
@@ -2427,7 +2457,7 @@ void MainWindow::rebuildSettingsPane() {
       });
       rows->addWidget(Theme::row(QStringLiteral("HDR"), QString(), hdr, container));
       section->addWidget(container);
-      grid->addLayout(section, 1);
+      grid->addLayout(section);
     }
     settingsBodyLayout_->addLayout(grid);
     return;
@@ -2608,7 +2638,9 @@ void MainWindow::rebuildSettingsPane() {
       line->setSpacing(8);
       line->addWidget(Theme::kbd(hotkeys_->shortcut(name), control));
       if (!hotkeys_->bound(name)) {
-        line->addWidget(Theme::label(QStringLiteral("Not accepted by this system"), QStringLiteral("muted"), control));
+        auto *unbound = Theme::label(QStringLiteral("Not accepted by this system"), QStringLiteral("muted"), control);
+        unbound->setWordWrap(true);
+        line->addWidget(unbound);
       }
       settingsBodyLayout_->addWidget(Theme::row(title, hint, control, body));
     };
@@ -3047,13 +3079,14 @@ void MainWindow::rebuildHostOverview() {
                     : running ? QStringLiteral("up") : QStringLiteral("down"));
   header->addWidget(mark);
   auto *titles = new QVBoxLayout();
-  titles->setSpacing(1);
+  titles->setSpacing(2);
   titles->addWidget(Theme::label(QStringLiteral("This PC is a host"), QStringLiteral("title"), hostContent_));
-  titles->addWidget(Theme::label(QStringLiteral("Engine %1%2").arg(installedVersion.isEmpty() ? QStringLiteral("installed") : installedVersion,
+  auto *engineLine = Theme::label(QStringLiteral("Engine %1%2").arg(installedVersion.isEmpty() ? QStringLiteral("installed") : installedVersion,
       host_->localAddress().isEmpty() ? QString() : QStringLiteral(" · this PC is %1").arg(host_->localAddress())),
-      QStringLiteral("muted"), hostContent_));
-  header->addLayout(titles);
-  header->addStretch();
+      QStringLiteral("muted"), hostContent_);
+  engineLine->setWordWrap(true);
+  titles->addWidget(engineLine);
+  header->addLayout(titles, 1);
   auto *startStop = Theme::button(busy ? QStringLiteral("Working…") : (running ? QStringLiteral("Stop hosting") : QStringLiteral("Start hosting")),
     running ? QStringLiteral("danger") : QStringLiteral("primary"), hostContent_);
   startStop->setEnabled(!busy);
@@ -3130,18 +3163,29 @@ void MainWindow::rebuildHostOverview() {
   hostLayout_->addWidget(liveCard);
   refreshLiveSession();
 
-  auto *facts = new QHBoxLayout();
-  facts->setSpacing(12);
-  auto addFact = [this, &facts](const QString &caption, const QString &value, const QString &note) {
+  auto *facts = new QGridLayout();
+  facts->setHorizontalSpacing(12);
+  facts->setVerticalSpacing(12);
+  facts->setColumnStretch(0, 1);
+  facts->setColumnStretch(1, 1);
+  int factIndex = 0;
+  auto addFact = [this, &facts, &factIndex](const QString &caption, const QString &value, const QString &note) {
     auto *card = new QFrame(hostContent_);
     card->setObjectName(QStringLiteral("card"));
     auto *box = new QVBoxLayout(card);
     box->setContentsMargins(18, 13, 18, 13);
     box->setSpacing(3);
     box->addWidget(Theme::label(caption.toUpper(), QStringLiteral("factLabel"), card));
-    box->addWidget(Theme::label(value, QStringLiteral("factValue"), card));
-    if (!note.isEmpty()) box->addWidget(Theme::label(note, QStringLiteral("muted"), card));
-    facts->addWidget(card, 1);
+    auto *valueLabel = Theme::label(value, QStringLiteral("factValue"), card);
+    valueLabel->setWordWrap(true);
+    box->addWidget(valueLabel);
+    if (!note.isEmpty()) {
+      auto *noteLabel = Theme::label(note, QStringLiteral("muted"), card);
+      noteLabel->setWordWrap(true);
+      box->addWidget(noteLabel);
+    }
+    facts->addWidget(card, factIndex / 2, factIndex % 2);
+    factIndex += 1;
   };
   addFact(QStringLiteral("Stream"), streaming ? QStringLiteral("Running") : QStringLiteral("Idle"),
           streaming ? QStringLiteral("A Deck is connected") : QStringLiteral("Nothing streaming"));
@@ -4535,7 +4579,7 @@ void MainWindow::refreshUpdateChip() {
   if (!updateChip_) return;
   const bool available = !latestVersion_.isEmpty() && !latestAsset_.isEmpty();
   updateChip_->setVisible(available);
-  if (available) updateChip_->setText(QStringLiteral("Update %1 available").arg(latestVersion_));
+  if (available) updateChip_->setText(QStringLiteral("Update %1").arg(latestVersion_));
 }
 
 void MainWindow::checkForUpdates(bool quiet) {

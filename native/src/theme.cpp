@@ -16,6 +16,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QShowEvent>
+#include <QSizePolicy>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtMath>
@@ -103,6 +104,7 @@ QFrame#card { background: #171d30; border-radius: 20px; }
 QFrame#request { background: #171d30; border: 2px solid #ffb938; border-radius: 16px; }
 QFrame#divider { background: #222a43; border: none; }
 QScrollArea { background: transparent; border: none; }
+QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }
 QScrollBar:vertical { width: 10px; background: transparent; margin: 2px; }
 QScrollBar::handle:vertical { background: #222a43; border-radius: 5px; min-height: 32px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
@@ -121,6 +123,12 @@ QColor mixColor(const QColor &a, const QColor &b, qreal t) {
   return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t,
                           a.greenF() + (b.greenF() - a.greenF()) * t,
                           a.blueF() + (b.blueF() - a.blueF()) * t);
+}
+
+int tileCoverHeight(int width) { return (width - 8) * 3 / 2; }
+
+int tileHeight(int width, bool hasHint) {
+  return 4 + tileCoverHeight(width) + 8 + 20 + (hasHint ? 16 : 0) + 6;
 }
 
 QPainterPath iconPath(const QString &name) {
@@ -325,12 +333,13 @@ QPushButton *optionButton(const QString &title, const QString &hint, QWidget *pa
   widget->setCursor(Qt::PointingHandCursor);
   widget->setFocusPolicy(Qt::StrongFocus);
   widget->setMinimumHeight(58);
-  widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   auto *layout = new QVBoxLayout(widget);
   layout->setContentsMargins(18, 11, 18, 12);
   layout->setSpacing(1);
   auto *titleLabel = label(title, QStringLiteral("optionTitle"), widget);
   auto *hintLabel = label(hint, QStringLiteral("optionHint"), widget);
+  titleLabel->setWordWrap(true);
   hintLabel->setWordWrap(true);
   titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
   hintLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
@@ -485,8 +494,7 @@ Theme::CoverTile::CoverTile(const QString &name, const QString &artPath, const Q
     : QAbstractButton(parent), name_(name), artPath_(artPath), tag_(tag), pinned_(pinned), width_(width) {
   setCursor(Qt::PointingHandCursor);
   setFocusPolicy(Qt::StrongFocus);
-  const int coverHeight = (width_ - 8) * 3 / 2;
-  setFixedSize(width_, 4 + coverHeight + 8 + 22 + 2);
+  setFixedSize(width_, tileHeight(width_, !hint_.isEmpty()));
 }
 
 void Theme::CoverTile::setTag(const QString &tag) {
@@ -498,8 +506,7 @@ void Theme::CoverTile::setTag(const QString &tag) {
 void Theme::CoverTile::setHint(const QString &hint) {
   if (hint_ == hint) return;
   hint_ = hint;
-  const int coverHeight = (width_ - 8) * 3 / 2;
-  setFixedSize(width_, 4 + coverHeight + 8 + 22 + (hint_.isEmpty() ? 0 : 18) + 2);
+  setFixedSize(width_, tileHeight(width_, !hint_.isEmpty()));
   update();
 }
 
@@ -512,14 +519,15 @@ void Theme::CoverTile::setSelected(bool selected) {
 void Theme::CoverTile::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  const int coverHeight = (width_ - 8) * 3 / 2;
+  if (!isEnabled()) painter.setOpacity(0.55);
+  const int coverHeight = tileCoverHeight(width_);
   const QRect cover(4, 4, width_ - 8, coverHeight);
   if (hasFocus() || hover_ || selected_) {
     painter.setPen(QPen(hasFocus() ? Theme::Text : Theme::Sun, 3.0));
     painter.setBrush(Qt::NoBrush);
     painter.drawRoundedRect(QRectF(cover).adjusted(-1.5, -1.5, 1.5, 1.5), 11.0, 11.0);
   }
-  Theme::paintCover(painter, cover, name_, artPath_, true);
+  Theme::paintCover(painter, cover, name_, artPath_, false);
   if (selected_) {
     const QPointF center(cover.right() - 16, cover.top() + 16);
     painter.setPen(Qt::NoPen);
@@ -547,7 +555,7 @@ void Theme::CoverTile::paintEvent(QPaintEvent *) {
     painter.setPen(Theme::Night);
     painter.drawText(pill, Qt::AlignCenter, tag_);
   }
-  const int nameTop = cover.bottom() + 10;
+  const int nameTop = cover.bottom() + 8;
   int textLeft = 4;
   if (pinned_) {
     painter.save();
@@ -565,7 +573,7 @@ void Theme::CoverTile::paintEvent(QPaintEvent *) {
   painter.setFont(nameFont);
   painter.setPen(Theme::Text);
   const QFontMetrics metrics(nameFont);
-  const QRect nameRect(textLeft, nameTop, width_ - textLeft - 4, 22);
+  const QRect nameRect(textLeft, nameTop, width_ - textLeft - 4, 20);
   painter.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter,
                    metrics.elidedText(name_, Qt::ElideRight, nameRect.width()));
   if (!hint_.isEmpty()) {
@@ -637,6 +645,13 @@ void Theme::Sheet::showEvent(QShowEvent *event) {
   QDialog::showEvent(event);
   if (QWidget *owner = parentWidget()) {
     const QRect window = owner->window()->geometry();
+    if (window.width() > 0 && window.height() > 0) {
+      const int fitWidth = qMax(360, window.width() - 48);
+      const int fitHeight = qMax(280, window.height() - 48);
+      if (width() > fitWidth || height() > fitHeight) {
+        resize(qMin(width(), fitWidth), qMin(height(), fitHeight));
+      }
+    }
     move(window.center().x() - width() / 2, window.center().y() - height() / 2);
   }
   // The controller has somewhere to start: a marked first, then the choice in

@@ -33,6 +33,7 @@ protected:
 private:
   void showConfirm(bool quitting);
   void hideConfirm();
+  void fitHeight();
 
   QLabel *title_;
   QLabel *host_;
