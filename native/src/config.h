@@ -31,6 +31,7 @@ struct Host {
   QString mac;
   QString uid;
   QString app = QStringLiteral("Desktop");
+  QString presetMode = QStringLiteral("auto");
   InputChoice input;
   QJsonObject toJson() const;
   static Host fromJson(const QJsonObject &object);

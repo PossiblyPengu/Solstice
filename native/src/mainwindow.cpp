@@ -397,7 +397,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
     const Host *host = config_->selectedHost();
     if (!host) return;
     if (config_->gamePresets.value(host->id).contains(engine_->currentApp())) return;
-    if (config_->presetMode == QLatin1String("handheld") || config_->presetMode == QLatin1String("docked")) {
+    if (host->presetMode == QLatin1String("handheld") || host->presetMode == QLatin1String("docked")) {
       switchSessionPreset(docked ? QStringLiteral("docked") : QStringLiteral("handheld"));
     }
   });
@@ -1721,9 +1721,10 @@ void MainWindow::rebuildDetail() {
     }
     addOption(QStringLiteral("Quit game on PC"), QStringLiteral("Ends the stream too"), [this]() { quitGame(); });
   } else {
+    const QString hostMode = host->presetMode.isEmpty() ? QStringLiteral("auto") : host->presetMode;
     const QString own = config_->gamePresets.value(host->id).value(game);
-    const QString mode = own.isEmpty() ? config_->presetMode : own;
-    addOption(QStringLiteral("Quality: %1").arg(own.isEmpty() ? presetLabel(config_->presetMode) : presetLabel(own)),
+    const QString mode = own.isEmpty() ? hostMode : own;
+    addOption(QStringLiteral("Quality: %1").arg(own.isEmpty() ? presetLabel(hostMode) : presetLabel(own)),
               qualityText(mode), [this, game]() { showGameQualitySheet(game); });
     const bool pinned = config_->isPinned(host->id, game);
     addOption(pinned ? QStringLiteral("Unpin") : QStringLiteral("Pin"),
@@ -1851,6 +1852,27 @@ void MainWindow::rebuildPcs() {
       head->addLayout(titles, 1);
       if (current) head->addWidget(Theme::label(QStringLiteral("Current"), QStringLiteral("badge"), card), 0, Qt::AlignTop);
       cardLayout->addLayout(head);
+      const QString hostMode = host.presetMode.isEmpty() ? QStringLiteral("auto") : host.presetMode;
+      auto *quality = Theme::button(presetLabel(hostMode) + QStringLiteral("  \u203a"), QStringLiteral("pick"), card);
+      connect(quality, &QPushButton::clicked, this, [this, hostId, hostName = host.name, hostMode]() {
+        chooseValue(QStringLiteral("Stream quality for %1").arg(hostName),
+                    {{QStringLiteral("auto"), QStringLiteral("Automatic — the engine decides")},
+                     {QStringLiteral("handheld"), QStringLiteral("Handheld — %1").arg(qualityText(QStringLiteral("handheld")))},
+                     {QStringLiteral("docked"), QStringLiteral("Docked — %1").arg(qualityText(QStringLiteral("docked")))},
+                     {QStringLiteral("custom"), QStringLiteral("Custom — %1").arg(qualityText(QStringLiteral("custom")))}},
+                    hostMode, [this, hostId](const QString &value) {
+                      Host *target = config_->hostById(hostId);
+                      if (!target) return;
+                      target->presetMode = value;
+                      config_->save();
+                      notify(QStringLiteral("Stream quality for %1: %2").arg(target->name, presetLabel(value)));
+                      rebuildPcs();
+                      if (!detailGame_.isEmpty()) rebuildDetail();
+                      refreshPadBar();
+                    });
+      });
+      cardLayout->addWidget(Theme::row(QStringLiteral("Stream quality"),
+        QStringLiteral("Used for this PC when a game has no choice of its own."), quality, card));
       cardLayout->addStretch(1);
       auto *actions = new QHBoxLayout();
       actions->setSpacing(8);
@@ -2670,38 +2692,10 @@ void MainWindow::rebuildSettingsPane() {
 
   if (settingsPane_ == QLatin1String("quality")) {
     settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("Stream quality"), QStringLiteral("section"), body));
-    auto *lead = Theme::label(QStringLiteral("Pick what a stream should aim for. Each PC and each game can keep a different choice."), QStringLiteral("muted"), body);
+    auto *lead = Theme::label(QStringLiteral("Each saved PC keeps its own default stream quality choice, set from the PCs screen. A game's own choice wins over its PC's default."), QStringLiteral("muted"), body);
     lead->setWordWrap(true);
     settingsBodyLayout_->addWidget(lead);
-    auto *modes = new QGridLayout();
-    modes->setHorizontalSpacing(12);
-    modes->setVerticalSpacing(12);
-    modes->setColumnStretch(0, 1);
-    modes->setColumnStretch(1, 1);
-    struct ModeInfo { const char *id; const char *title; const char *hint; };
-    const ModeInfo modeList[] = {
-      {"auto", "Automatic", "The engine picks the settings."},
-      {"handheld", "Handheld", "For the Deck's own screen."},
-      {"docked", "Docked", "For a TV or monitor."},
-      {"custom", "Custom", "Your own settings."},
-    };
-    int modeIndex = 0;
-    for (const ModeInfo &info : modeList) {
-      const QString id = QString::fromLatin1(info.id);
-      auto *modeButton = Theme::optionButton(QString::fromLatin1(info.title), QString::fromLatin1(info.hint), body);
-      modeButton->setObjectName(QStringLiteral("mode"));
-      modeButton->setProperty("on", config_->presetMode == id);
-      connect(modeButton, &QPushButton::clicked, this, [this, id]() {
-        config_->presetMode = id;
-        config_->save();
-        rebuildSettingsPane();
-        rebuildLibrary();
-      });
-      modes->addWidget(modeButton, modeIndex / 2, modeIndex % 2);
-      modeIndex += 1;
-    }
-    settingsBodyLayout_->addLayout(modes);
-    auto *quiet = Theme::label(QStringLiteral("Docking or undocking the Deck during a stream switches between Handheld and Docked. A game can have its own choice, set from its page."),
+    auto *quiet = Theme::label(QStringLiteral("Docking or undocking the Deck during a stream switches between Handheld and Docked when that choice is in effect. A game with its own choice keeps it."),
                                QStringLiteral("muted"), body);
     quiet->setWordWrap(true);
     settingsBodyLayout_->addWidget(quiet);

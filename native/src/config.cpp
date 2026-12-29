@@ -121,6 +121,7 @@ QJsonObject Host::toJson() const {
   out.insert(QStringLiteral("mac"), mac);
   out.insert(QStringLiteral("uid"), uid);
   out.insert(QStringLiteral("app"), app);
+  out.insert(QStringLiteral("presetMode"), presetMode);
   out.insert(QStringLiteral("input"), input.toJson());
   return out;
 }
@@ -135,6 +136,8 @@ Host Host::fromJson(const QJsonObject &object) {
   out.mac = object.value(QStringLiteral("mac")).toString().trimmed();
   out.uid = object.value(QStringLiteral("uid")).toString();
   out.app = object.value(QStringLiteral("app")).toString(QStringLiteral("Desktop"));
+  const QString storedPreset = object.value(QStringLiteral("presetMode")).toString();
+  out.presetMode = storedPreset == QLatin1String("auto") || kModes.contains(storedPreset) ? storedPreset : QString();
   out.input = InputChoice::fromJson(object.value(QStringLiteral("input")));
   return out;
 }
@@ -185,6 +188,10 @@ void Config::fromJson(const QJsonObject &object) {
   hostId = object.value(QStringLiteral("hostId")).toString();
   const QString storedMode = object.value(QStringLiteral("presetMode")).toString(QStringLiteral("auto"));
   presetMode = storedMode == QLatin1String("auto") || kModes.contains(storedMode) ? storedMode : QStringLiteral("auto");
+  // A PC saved before each PC kept its own choice takes the old global choice once.
+  for (Host &host : hosts) {
+    if (host.presetMode.isEmpty()) host.presetMode = presetMode;
+  }
   const QJsonObject storedPresets = object.value(QStringLiteral("presets")).toObject();
   for (const QString &mode : kModes) {
     presets.insert(mode, Preset::fromJson(storedPresets.value(mode), defaultPreset(mode)));
@@ -423,11 +430,13 @@ InputChoice Config::streamingInput(const QString &id, const QString &app) const 
 QString Config::streamingPresetMode(const QString &id, const QString &app, bool docked) const {
   const auto group = gamePresets.value(id);
   QString mode;
-  if (group.contains(app)) mode = group.value(app);
-  else if (presetMode == QLatin1String("handheld") || presetMode == QLatin1String("docked") || presetMode == QLatin1String("custom")) {
-    mode = presetMode;
+  if (group.contains(app)) {
+    mode = group.value(app);
   } else {
-    mode = QStringLiteral("auto");
+    const Host *host = hostById(id);
+    const QString chosen = host && !host->presetMode.isEmpty() ? host->presetMode : presetMode;
+    mode = (chosen == QLatin1String("handheld") || chosen == QLatin1String("docked") || chosen == QLatin1String("custom"))
+      ? chosen : QStringLiteral("auto");
   }
   if (group.contains(app)) return mode;
   if (mode == QLatin1String("handheld") && docked) return QStringLiteral("docked");
@@ -514,6 +523,7 @@ bool Config::upsertHost(const QString &id, const QString &name, const QString &a
     host.mac = cleanMac;
     host.uid = uid;
     host.app = QStringLiteral("Desktop");
+    host.presetMode = QStringLiteral("auto");
     hosts.push_back(host);
     hostId = host.id;
   }
