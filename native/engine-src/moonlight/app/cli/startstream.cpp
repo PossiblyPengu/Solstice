@@ -7,6 +7,7 @@
 #include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QObject>
 #include <QTimer>
 
 #include <atomic>
@@ -84,6 +85,14 @@ public:
                 }
                 const QJsonObject command = document.object();
                 if (command.isEmpty()) {
+                    continue;
+                }
+                if (command.contains(QStringLiteral("paste"))) {
+                    if (command.value(QStringLiteral("paste")).toBool(true)) {
+                        if (Session *session = state->session.load()) {
+                            QMetaObject::invokeMethod(session, "pasteClipboard", Qt::QueuedConnection);
+                        }
+                    }
                     continue;
                 }
                 {

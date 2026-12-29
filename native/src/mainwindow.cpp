@@ -378,10 +378,15 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
 
   overlay_ = new OverlayWindow();
   statsCard_ = new StatsCard();
+  noticeCard_ = new NoticeCard();
+  noticeTimer_ = new QTimer(this);
+  noticeTimer_->setSingleShot(true);
+  connect(noticeTimer_, &QTimer::timeout, this, [this]() { if (noticeCard_) noticeCard_->hide(); });
   connect(overlay_, &OverlayWindow::stopRequested, this, [this]() { stopStream(true); });
   connect(overlay_, &OverlayWindow::quitRequested, this, [this]() { quitGame(true); });
   connect(overlay_, &OverlayWindow::presetRequested, this, [this](const QString &mode) { switchSessionPreset(mode); });
   connect(overlay_, &OverlayWindow::statsRequested, this, [this]() { toggleStats(); });
+  connect(overlay_, &OverlayWindow::pasteRequested, this, [this]() { pasteClipboard(); });
 
   sessionTimer_ = new QTimer(this);
   sessionTimer_->setInterval(1000);
@@ -520,10 +525,26 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
     }
   });
   connect(engine_, &Engine::statsChanged, this, [this](const StatsInfo &stats) { statsCard_->setStats(stats); });
+  connect(engine_, &Engine::pasteFinished, this, [this](const QString &result, bool truncated, int limit) {
+    if (result == QLatin1String("sent")) {
+      if (truncated) {
+        showStreamNotice(QStringLiteral("The clipboard text was long, so only the first %1 characters were pasted.")
+          .arg(limit > 0 ? limit : 2000));
+      } else {
+        showStreamNotice(QStringLiteral("Clipboard pasted to the PC."));
+      }
+    } else if (result == QLatin1String("empty")) {
+      showStreamNotice(QStringLiteral("No text on the clipboard."));
+    } else {
+      showStreamNotice(QStringLiteral("The clipboard could not be pasted."));
+    }
+  });
   connect(engine_, &Engine::streamEnded, this, [this](bool failed, const QString &message) {
     sessionTimer_->stop();
+    noticeTimer_->stop();
     overlay_->hide();
     statsCard_->hide();
+    noticeCard_->hide();
     showingOverlay_ = false;
     const QString app = engine_->currentApp();
     const bool quitByUser = quitRequested_;
@@ -691,6 +712,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
 MainWindow::~MainWindow() {
   delete overlay_;
   delete statsCard_;
+  delete noticeCard_;
 }
 
 QWidget *MainWindow::buildTopBar() {
@@ -759,6 +781,7 @@ QWidget *MainWindow::buildTopBar() {
       closing_ = true;
       if (overlay_) overlay_->hide();
       if (statsCard_) statsCard_->hide();
+      if (noticeCard_) noticeCard_->hide();
       qApp->quit();
     });
     layout->addWidget(quit);
@@ -1113,6 +1136,7 @@ void MainWindow::refreshOverlaySession() {
   if (hotkeys_ && !hotkeys_->bound(QStringLiteral("overlay"))) {
     hint += QStringLiteral(" (not accepted by this system, use the Solstice window)");
   }
+  hint += QStringLiteral("\nPaste the clipboard: Select + L1 + R1 + Y");
   overlay_->setShortcutHint(hint);
 }
 
@@ -2808,6 +2832,8 @@ void MainWindow::rebuildSettingsPane() {
       QStringLiteral("The game stays open on the PC, to resume or quit from here."), Theme::kbd(QStringLiteral("Start + Select + L1 + R1"), streamCard), streamCard));
     streamRows->addWidget(Theme::row(QStringLiteral("Detailed stats"),
       QStringLiteral("Frame rate, delays and lost frames, drawn by the engine."), Theme::kbd(QStringLiteral("Select + L1 + R1 + X"), streamCard), streamCard));
+    streamRows->addWidget(Theme::row(QStringLiteral("Paste the clipboard"),
+      QStringLiteral("Type the Deck's copied text on the PC, up to 2000 characters."), Theme::kbd(QStringLiteral("Select + L1 + R1 + Y"), streamCard), streamCard));
     streamRows->addWidget(Theme::row(QStringLiteral("Use the stick as a mouse"),
       QStringLiteral("Hold the button for a second, and again to go back."), Theme::kbd(QStringLiteral("Start"), streamCard), streamCard));
     statsOnStart_ = new Theme::Switch(streamCard);
@@ -4259,6 +4285,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
   closing_ = true;
   if (overlay_) overlay_->hide();
   if (statsCard_) statsCard_->hide();
+  if (noticeCard_) noticeCard_->hide();
   event->accept();
 }
 
@@ -4470,6 +4497,33 @@ void MainWindow::toggleStats() {
   statsCard_->setStats(engine_->stats());
   statsCard_->show();
   statsCard_->raise();
+}
+
+void MainWindow::pasteClipboard() {
+  if (!engine_->streaming()) {
+    notify(QStringLiteral("Start a stream before pasting the clipboard."));
+    return;
+  }
+  if (!engine_->pasteClipboard()) {
+    showStreamNotice(QStringLiteral("This streaming engine cannot paste the clipboard."));
+  }
+}
+
+void MainWindow::showStreamNotice(const QString &text) {
+  if (!noticeCard_ || text.isEmpty()) return;
+  if (!engine_->streaming()) {
+    notify(text);
+    return;
+  }
+  noticeCard_->showNotice(text);
+  if (QScreen *screen = QGuiApplication::primaryScreen()) {
+    const QRect area = screen->availableGeometry();
+    noticeCard_->move(area.center().x() - noticeCard_->width() / 2,
+                      qMax(area.top() + 24, area.bottom() - noticeCard_->height() - 96));
+  }
+  noticeCard_->show();
+  noticeCard_->raise();
+  if (noticeTimer_) noticeTimer_->start(4500);
 }
 
 void MainWindow::updateOverlayGeometry() {

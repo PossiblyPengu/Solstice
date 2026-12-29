@@ -106,6 +106,8 @@ public:
 
     void requestStop();
 
+    Q_INVOKABLE void pasteClipboard();
+
     Q_INVOKABLE bool initialize(QQuickWindow* qtWindow);
     Q_INVOKABLE void start();
     Q_INVOKABLE void interrupt();

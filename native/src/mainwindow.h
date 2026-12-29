@@ -34,6 +34,7 @@ class QTimer;
 class QVBoxLayout;
 class QWidget;
 class GlobalHotkeys;
+class NoticeCard;
 class OverlayWindow;
 class StatsCard;
 
@@ -105,6 +106,8 @@ private:
   void startStream(const QString &name);
   void startStreamNow(const QString &hostId, const QString &name);
   void switchSessionPreset(const QString &mode);
+  void pasteClipboard();
+  void showStreamNotice(const QString &text);
   void stopStream(bool confirmed = false);
   void quitGame(bool confirmed = false);
   void askConfirm(const QString &title, const QString &text, const QString &label, bool danger,
@@ -234,6 +237,8 @@ private:
 
   OverlayWindow *overlay_ = nullptr;
   StatsCard *statsCard_ = nullptr;
+  NoticeCard *noticeCard_ = nullptr;
+  QTimer *noticeTimer_ = nullptr;
   QTimer *sessionTimer_ = nullptr;
   QTimer *dockTimer_ = nullptr;
   bool lastDocked_ = false;

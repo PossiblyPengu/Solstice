@@ -23,6 +23,7 @@ signals:
   void quitRequested();
   void presetRequested(const QString &mode);
   void statsRequested();
+  void pasteRequested();
 
 protected:
   void paintEvent(QPaintEvent *event) override;
@@ -74,4 +75,17 @@ private:
   QLabel *detail_;
   QPoint dragOffset_;
   bool dragging_ = false;
+};
+
+class NoticeCard : public QWidget {
+  Q_OBJECT
+public:
+  explicit NoticeCard(QWidget *parent = nullptr);
+  void showNotice(const QString &text);
+
+protected:
+  void paintEvent(QPaintEvent *event) override;
+
+private:
+  QLabel *text_;
 };

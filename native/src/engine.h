@@ -75,6 +75,7 @@ public:
   void cancelPairing();
   void startStream(const StreamOptions &options);
   void switchStreamPreset(const StreamOptions &options);
+  bool pasteClipboard();
   void stopStream();
   void quitGame(const QString &address);
   bool streaming() const { return streamProc_ != nullptr || reconnectTimer_->isActive(); }
@@ -101,6 +102,7 @@ signals:
   void pairingFinished(bool ok, const QString &message);
   void sessionChanged();
   void statsChanged(const StatsInfo &info);
+  void pasteFinished(const QString &result, bool truncated, int limit);
   void streamEnded(bool failed, const QString &message);
   void reconnecting(int attempt);
   void wakeFinished(bool ok, const QString &message);

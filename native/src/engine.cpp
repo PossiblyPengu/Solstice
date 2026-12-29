@@ -1139,6 +1139,12 @@ void Engine::handleStatusEvent(const QString &json) {
     }
     return;
   }
+  if (name == QLatin1String("paste")) {
+    emit pasteFinished(event.value(QStringLiteral("result")).toString(),
+                       event.value(QStringLiteral("truncated")).toBool(),
+                       event.value(QStringLiteral("limit")).toInt());
+    return;
+  }
 }
 
 void Engine::parseStatsLine(const QString &line) {
@@ -1247,6 +1253,14 @@ void Engine::switchStreamPreset(const StreamOptions &options) {
   switchOptions_ = options;
   stopping_ = true;
   stopProcess(streamProc_, false);
+}
+
+bool Engine::pasteClipboard() {
+  if (!streamProc_ || streamProc_->state() != QProcess::Running) return false;
+  if (!activeOptions_.statusEvents) return false;
+  const QJsonObject command{{QStringLiteral("paste"), true}};
+  streamProc_->write(QJsonDocument(command).toJson(QJsonDocument::Compact) + '\n');
+  return true;
 }
 
 void Engine::stopStream() {

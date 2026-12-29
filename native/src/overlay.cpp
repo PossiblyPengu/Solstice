@@ -15,6 +15,7 @@ QLabel#oname { font-family: "Outfit"; font-size: 20px; font-weight: 600; color: 
 QLabel#ohost { color: #9aa5c2; font-size: 14px; }
 QLabel#elapsed { font-family: "Outfit"; font-size: 18px; font-weight: 600; color: #ffb938; }
 QLabel#quiet { color: #9aa5c2; font-size: 13px; }
+QLabel#notice { color: #eef1f8; font-size: 14px; font-weight: 600; }
 QLabel#num { font-family: "Outfit"; font-size: 28px; font-weight: 600; color: #eef1f8; }
 QLabel#numLabel { color: #9aa5c2; font-size: 12px; }
 QPushButton { background: #1b2440; color: #eef1f8; border: 1px solid #2a3554; border-radius: 11px; padding: 8px 14px; font-weight: 600; }
@@ -106,14 +107,18 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   actionRow->setContentsMargins(0, 0, 0, 0);
   actionRow->setSpacing(10);
   auto *stats = cardButton(QStringLiteral("Stats"), QString(), actions_);
+  auto *paste = cardButton(QStringLiteral("Paste"), QString(), actions_);
+  paste->setToolTip(QStringLiteral("Type the text on the Deck's clipboard into the PC (Select + L1 + R1 + Y). Up to 2000 characters."));
   auto *quit = cardButton(QStringLiteral("Quit game on PC"), QString(), actions_);
   auto *end = cardButton(QStringLiteral("End stream"), QStringLiteral("primary"), actions_);
   actionRow->addWidget(stats);
+  actionRow->addWidget(paste);
   actionRow->addStretch();
   actionRow->addWidget(quit);
   actionRow->addWidget(end);
   layout->addWidget(actions_);
   connect(stats, &QPushButton::clicked, this, &OverlayWindow::statsRequested);
+  connect(paste, &QPushButton::clicked, this, &OverlayWindow::pasteRequested);
   connect(quit, &QPushButton::clicked, this, [this]() {
     if (confirmQuit_) showConfirm(true);
     else emit quitRequested();
@@ -328,4 +333,35 @@ void StatsCard::mouseMoveEvent(QMouseEvent *event) {
 void StatsCard::mouseReleaseEvent(QMouseEvent *event) {
   dragging_ = false;
   QWidget::mouseReleaseEvent(event);
+}
+
+NoticeCard::NoticeCard(QWidget *parent) : QWidget(parent) {
+  setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus);
+  setAttribute(Qt::WA_TranslucentBackground, true);
+  setAttribute(Qt::WA_ShowWithoutActivating, true);
+  setAttribute(Qt::WA_TransparentForMouseEvents, true);
+  setFocusPolicy(Qt::NoFocus);
+  setStyleSheet(QString::fromLatin1(kCardStyle));
+  auto *layout = new QHBoxLayout(this);
+  layout->setContentsMargins(22, 14, 22, 14);
+  text_ = new QLabel(QString(), this);
+  text_->setObjectName(QStringLiteral("notice"));
+  text_->setWordWrap(true);
+  text_->setAlignment(Qt::AlignCenter);
+  text_->setMaximumWidth(440);
+  layout->addWidget(text_);
+}
+
+void NoticeCard::showNotice(const QString &text) {
+  text_->setText(text);
+  text_->adjustSize();
+  adjustSize();
+}
+
+void NoticeCard::paintEvent(QPaintEvent *) {
+  QPainter painter(this);
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  painter.setPen(QPen(QColor(58, 74, 117, 220), 1.0));
+  painter.setBrush(QColor(11, 16, 32, 240));
+  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 16.0, 16.0);
 }

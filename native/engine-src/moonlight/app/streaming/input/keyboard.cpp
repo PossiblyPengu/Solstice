@@ -2,6 +2,7 @@
 
 #include <Limelight.h>
 #include "SDL_compat.h"
+#include <QByteArray>
 
 #define VK_0 0x30
 #define VK_A 0x41
@@ -516,6 +517,20 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                              KEY_ACTION_DOWN : KEY_ACTION_UP,
                          modifiers,
                          flags);
+}
+
+bool SdlInputHandler::sendText(QString& string)
+{
+    if (string.isEmpty()) {
+        return false;
+    }
+
+    // Force raise all keys to ensure that none of them interfere
+    // with the text we're going to type.
+    raiseAllKeys();
+
+    const QByteArray utf8 = string.toUtf8();
+    return LiSendUtf8TextEvent(utf8.constData(), (unsigned int)utf8.size()) == 0;
 }
 
 void SdlInputHandler::raiseAllKeys()

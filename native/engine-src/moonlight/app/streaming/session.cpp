@@ -1802,6 +1802,55 @@ void Session::requestStop()
     SDL_PushEvent(&event);
 }
 
+void Session::pasteClipboard()
+{
+    static const int kMaxPasteChars = 2000;
+
+    if (!m_InputHandler) {
+        emitStatusJson(QStringLiteral("paste"), QJsonObject{{QStringLiteral("result"), QStringLiteral("failed")}});
+        return;
+    }
+
+    QString text;
+    if (SDL_HasClipboardText()) {
+        char* clipboard = SDL_GetClipboardText();
+        if (clipboard != nullptr) {
+            text = QString::fromUtf8(clipboard);
+            SDL_free(clipboard);
+        }
+    }
+
+    // Sending both CR and LF will lead to two newlines in the destination for
+    // each newline in the source, so we fix up any CRLFs into just a single LF.
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+
+    if (text.trimmed().isEmpty()) {
+        emitStatusJson(QStringLiteral("paste"), QJsonObject{{QStringLiteral("result"), QStringLiteral("empty")}});
+        return;
+    }
+
+    const bool truncated = text.size() > kMaxPasteChars;
+    if (truncated) {
+        text.truncate(kMaxPasteChars);
+        if (text.at(text.size() - 1).isHighSurrogate()) {
+            text.chop(1);
+        }
+    }
+
+    if (!m_InputHandler->sendText(text)) {
+        emitStatusJson(QStringLiteral("paste"), QJsonObject{{QStringLiteral("result"), QStringLiteral("failed")}});
+        return;
+    }
+
+    QJsonObject fields;
+    fields.insert(QStringLiteral("result"), QStringLiteral("sent"));
+    if (truncated) {
+        fields.insert(QStringLiteral("truncated"), true);
+        fields.insert(QStringLiteral("limit"), kMaxPasteChars);
+    }
+    emitStatusJson(QStringLiteral("paste"), fields);
+}
+
 void Session::flushWindowEvents()
 {
     // Pump events to ensure all pending OS events are posted

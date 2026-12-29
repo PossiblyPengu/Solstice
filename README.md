@@ -65,7 +65,8 @@ A PC that is asleep answers nothing, so the Deck can wake it:
 
 The stream covers the screen, so its controls come to it:
 
-- **Overlay** — `Ctrl+Shift+S` opens a small card over the stream with **End stream**, **Quit game on PC** and the preset buttons. The hotkey is registered when the app starts as the client; if the compositor refuses it, the same controls are in the app window whenever it is brought back
+- **Overlay** — `Ctrl+Shift+S` opens a small card over the stream with **End stream**, **Quit game on PC**, **Paste**, **Stats** and the preset buttons. The hotkey is registered when the app starts as the client; if the compositor refuses it, the same controls are in the app window whenever it is brought back
+- **Paste the clipboard** — **Paste** in the session overlay, or `Select + L1 + R1 + Y` on the controller, types the text copied on the Deck into the PC without ending the stream. Very long text is cut to the first 2000 characters with a notice, and an empty clipboard shows a quiet message
 - **End stream** — ends the stream on the Deck and returns to the game's page; the game on the PC stays open. Its page then says **Still open** and has **Resume** and **Quit game on PC**, the list says so at its top, and streaming another game asks before closing it. `Start + Select + L1 + R1` ends a stream from the controller
 - **Quit game on PC** — asks the PC's engine to close the running game, using the pairing it already has, and then ends the stream
 - **Quit confirmation** — ending a stream or quitting the game on the PC from the overlay or the app's game page asks a short confirmation first, since the game may not have saved; the confirmation can be turned off under Settings → While streaming
