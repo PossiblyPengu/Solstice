@@ -1647,8 +1647,7 @@ void MainWindow::rebuildDetail() {
   column->addWidget(title);
   column->addSpacing(2);
   if (streamingThis) {
-    const qint64 elapsed = qMax<qint64>(0, (QDateTime::currentMSecsSinceEpoch() - engine_->startedAt()) / 1000);
-    auto *timer = Theme::label(QStringLiteral("Streaming — %1:%2").arg(elapsed / 60).arg(elapsed % 60, 2, 10, QLatin1Char('0')),
+    auto *timer = Theme::label(QStringLiteral("Streaming — %1").arg(formatStreamTime(streamElapsed())),
                                QStringLiteral("rowTitle"), body);
     timer->setObjectName(QStringLiteral("streamStatus"));
     timer->setStyleSheet(QStringLiteral("color: #ffb938; font-weight: 600;"));
@@ -4397,9 +4396,9 @@ void MainWindow::startStreamNow(const QString &hostId, const QString &name) {
     openHostId_.clear();
   }
   engine_->startStream(options);
-  sessionTimer_->start();
-  refreshOverlaySession();
   overlay_->setElapsed(0);
+  if (engine_->streaming()) sessionTimer_->start();
+  refreshOverlaySession();
   if (config_->statsOnStart) {
     if (!statsCard_->isVisible()) toggleStats();
   }
@@ -4474,8 +4473,9 @@ void MainWindow::toggleOverlay() {
   updateOverlayGeometry();
   if (engine_->streaming()) {
     refreshOverlaySession();
-    const qint64 elapsed = qMax<qint64>(0, (QDateTime::currentMSecsSinceEpoch() - engine_->startedAt()) / 1000);
-    overlay_->setElapsed(elapsed);
+    overlay_->setElapsed(streamElapsed());
+  } else {
+    overlay_->clearSession();
   }
   overlay_->show();
   overlay_->raise();
@@ -4534,15 +4534,20 @@ void MainWindow::updateOverlayGeometry() {
   }
 }
 
+qint64 MainWindow::streamElapsed() const {
+  if (!engine_->streaming() || engine_->startedAt() <= 0) return 0;
+  return qMax<qint64>(0, (QDateTime::currentMSecsSinceEpoch() - engine_->startedAt()) / 1000);
+}
+
 void MainWindow::tickSession() {
   if (!engine_->streaming()) {
     sessionTimer_->stop();
     return;
   }
-  const qint64 elapsed = qMax<qint64>(0, (QDateTime::currentMSecsSinceEpoch() - engine_->startedAt()) / 1000);
+  const qint64 elapsed = streamElapsed();
   overlay_->setElapsed(elapsed);
   if (QLabel *label = detailPage_ ? detailPage_->findChild<QLabel *>(QStringLiteral("streamStatus")) : nullptr) {
-    label->setText(QStringLiteral("Streaming — %1:%2").arg(elapsed / 60).arg(elapsed % 60, 2, 10, QLatin1Char('0')));
+    label->setText(QStringLiteral("Streaming — %1").arg(formatStreamTime(elapsed)));
   }
 }
 

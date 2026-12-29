@@ -5,6 +5,7 @@
 #include "hotkeys.h"
 #include "mainwindow.h"
 #include "moonconfig.h"
+#include "overlay.h"
 #include "theme.h"
 #include "version.h"
 
@@ -74,6 +75,13 @@ int selfTest() {
   const QByteArray tricky = QByteArray("A \"quoted\" \\ value\nline two");
   if (MoonConfig::decode(MoonConfig::encode(tricky)) != tricky) {
     qCritical() << "engine settings quoting failed";
+    return 1;
+  }
+  if (formatStreamTime(-5) != QLatin1String("0:00")
+      || formatStreamTime(59) != QLatin1String("0:59")
+      || formatStreamTime(3599) != QLatin1String("59:59")
+      || formatStreamTime(3661) != QLatin1String("1:01:01")) {
+    qCritical() << "stream timer formatting failed";
     return 1;
   }
   qInfo() << "self-test passed";

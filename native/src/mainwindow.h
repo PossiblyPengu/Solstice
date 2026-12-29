@@ -147,6 +147,7 @@ private:
   void cycleGamePreset(const QString &name);
   void togglePin(const QString &name);
   void updateOverlayGeometry();
+  qint64 streamElapsed() const;
   void tickSession();
   void checkForUpdates(bool quiet);
   void downloadUpdate();

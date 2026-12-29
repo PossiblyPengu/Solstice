@@ -43,8 +43,9 @@ QPushButton *cardButton(const QString &text, const QString &kind, QWidget *paren
   button->setFocusPolicy(Qt::StrongFocus);
   return button;
 }
+} // namespace
 
-QString formatElapsed(qint64 seconds) {
+QString formatStreamTime(qint64 seconds) {
   if (seconds < 0) seconds = 0;
   if (seconds >= 3600) {
     return QStringLiteral("%1:%2:%3").arg(seconds / 3600)
@@ -53,7 +54,6 @@ QString formatElapsed(qint64 seconds) {
   }
   return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
 }
-} // namespace
 
 OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
@@ -214,7 +214,7 @@ void OverlayWindow::setSession(const QString &app, const QString &host, const QS
   fitHeight();
 }
 
-void OverlayWindow::setElapsed(qint64 seconds) { elapsed_->setText(formatElapsed(seconds)); }
+void OverlayWindow::setElapsed(qint64 seconds) { elapsed_->setText(formatStreamTime(seconds)); }
 
 void OverlayWindow::setReconnect(int attempt) {
   status_->setText(QStringLiteral("Reconnecting… (%1 of 2)").arg(attempt));

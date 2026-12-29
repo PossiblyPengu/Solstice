@@ -7,6 +7,8 @@
 class QLabel;
 class QPushButton;
 
+QString formatStreamTime(qint64 seconds);
+
 class OverlayWindow : public QWidget {
   Q_OBJECT
 public:

@@ -73,6 +73,7 @@ The stream covers the screen, so its controls come to it:
 - **Reconnect** — if the engine ends with an error while the game is still open on the PC, Solstice tries the same game, preset and input choices again up to twice, with a quiet **Reconnecting** line, and returns to the game's page when it works; if it still cannot connect, the page and the list say why and leave a **Reconnect** button. Ending the stream by hand never triggers it
 - **Switch preset** — changing between Handheld and Docked reconnects the stream with the new flags while the PC keeps the game running, so it comes back into the same game instead of starting it over
 - **Stats** — `Select + L1 + R1 + X` shows the engine's own overlay: real frame rates, delays and lost frames. Solstice's small card, opened from the session overlay, shows the bitrate and round-trip time measured on the Deck. With **Show stats on every stream** on in Settings, both are there from the start (`--performance-overlay`)
+- **Stream timer** — the session overlay and the game's page show how long the current stream has been running, counting from its start; each new stream starts again from zero
 - **Docking** — a Deck that is docked streams at Docked and a handheld one at Handheld; undocking goes back to the preset that was in use before, and neither needs a click. This follows the PC's default choice and only the games without a preset of their own: with **Automatic** the engine's own settings apply
 
 ## Pairing
