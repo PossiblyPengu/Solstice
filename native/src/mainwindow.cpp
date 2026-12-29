@@ -2267,7 +2267,7 @@ void MainWindow::showDeckCoverSheet(const QString &name) {
     rebuildLibrary();
     return true;
   };
-  auto perform = [this, name, sheetPtr, resultsPtr, statusPtr, busy, urls](const QString &text) {
+  auto perform = [this, applyCover, name, sheetPtr, resultsPtr, statusPtr, busy, urls](const QString &text) {
     if (*busy || !sheetPtr || !resultsPtr || !statusPtr) return;
     *busy = true;
     statusPtr->setText(QStringLiteral("Looking for covers…"));
@@ -2309,7 +2309,7 @@ void MainWindow::showDeckCoverSheet(const QString &name) {
           guard->setIcon(QIcon(pixmap.scaled(QSize(112, 168), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation)));
         }
       });
-      connect(tile, &QToolButton::clicked, this, [urls, key = choice.key, applyCover, statusPtr]() {
+      connect(tile, &QToolButton::clicked, this, [this, urls, key = choice.key, applyCover, statusPtr]() {
         const QString url = urls->value(key);
         if (url.isEmpty()) return;
         if (statusPtr) statusPtr->setText(QStringLiteral("Saving the cover…"));
