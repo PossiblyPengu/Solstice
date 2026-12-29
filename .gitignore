@@ -69,3 +69,10 @@ dev/
 .mutation-data/
 mutants/
 .mutmut-cache
+
+# Native app build and release output
+native/build/
+native/dist/
+native/AppDir/
+native/bin/
+native/host-engine/

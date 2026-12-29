@@ -1,10 +1,10 @@
 name: App
 
 # Builds the standalone app for both platforms and, on every push to main,
-# publishes both builds as one GitHub release. The app updates itself from
-# those releases (electron-updater's GitHub provider), so every run makes a
-# new version from the workflow run number and attaches the update metadata
-# (latest.yml and latest-linux.yml) with the installers.
+# publishes both builds as one GitHub release. The app checks those releases
+# for updates from Settings, so every run makes a new version from the workflow
+# run number and attaches the update metadata (latest.yml and latest-linux.yml)
+# with the installers.
 on:
   push:
     branches: [main]
@@ -409,8 +409,8 @@ jobs:
           path: native/engine-src/sunshine/build/cpack_artifacts/Sunshine.zip
           if-no-files-found: error
 
-  # Sunshine for Linux is built from Solstice's own source tree so the
-  # real-engine test runs against the engines Solstice makes, not upstream ones.
+  # Sunshine for Linux is built from Solstice's own source tree so changes to
+  # the host engine are caught while the Deck host is brought into the app.
   sunshine-linux:
     runs-on: ubuntu-24.04
     steps:
@@ -471,16 +471,6 @@ jobs:
             -DSUNSHINE_PUBLISHER_WEBSITE="https://github.com/PossiblyPengu/Solstice" \
             -DSUNSHINE_PUBLISHER_ISSUE_URL="https://github.com/PossiblyPengu/Solstice/issues"
           cmake --build build
-          DESTDIR="$PWD/../sunshine-stage" cmake --install build
-          # The system's libva is too old for the FFmpeg Sunshine links against.
-          mkdir -p "$PWD/../sunshine-stage/usr/lib/x86_64-linux-gnu"
-          cp -a /usr/lib/x86_64-linux-gnu/libva.so* "$PWD/../sunshine-stage/usr/lib/x86_64-linux-gnu/"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sunshine-linux
-          path: native/engine-src/sunshine-stage
-          if-no-files-found: error
 
   linux:
     needs: moonlight-linux
@@ -497,43 +487,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: moonlight-linux
-          path: app/bin
+          path: native/bin
 
       - name: Stage the Moonlight built from source
         run: |
           set -euo pipefail
-          built="$(find app/bin -maxdepth 1 -name 'Moonlight-*.AppImage' -print -quit)"
+          built="$(find native/bin -maxdepth 1 -name 'Moonlight-*.AppImage' -print -quit)"
           test -n "$built"
-          mv "$built" app/bin/moonlight
-          chmod +x app/bin/moonlight
-          printf '%s\n' 'v6.2.0' > app/bin/version.txt
-
-      - name: Install dependencies
-        working-directory: app
-        run: npm install --no-audit --no-fund
-
-      # The SVG drawings are the source; the .ico and .png are drawn from
-      # them here so a changed drawing always reaches the build.
-      - name: Draw the app icons
-        working-directory: app
-        run: |
-          command -v xvfb-run || { sudo apt-get update -q && sudo apt-get install -qy xvfb; }
-          xvfb-run -a -s '-screen 0 1280x800x24' npm run icons
-
-      - name: Check syntax
-        working-directory: app
-        run: npm run check
-
-      - name: Test
-        working-directory: app
-        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:covers && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:connection && npm run test:steam && npm run test:icons
-
-      # The Deck's games in the real window, with a controller that is played.
-      - name: Test the window with a controller
-        working-directory: app
-        run: |
-          command -v xvfb-run || { sudo apt-get update -q && sudo apt-get install -qy xvfb; }
-          xvfb-run -a -s '-screen 0 1280x800x24' npm run test:library
+          mv "$built" native/bin/moonlight
+          chmod +x native/bin/moonlight
+          printf '%s\n' 'v6.2.0' > native/bin/version.txt
 
       - name: Install Qt build dependencies
         run: |
@@ -567,8 +530,8 @@ jobs:
           mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/solstice" \
             "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/512x512/apps"
           cp native/build/solstice "$APPDIR/usr/bin/solstice"
-          cp app/bin/moonlight "$APPDIR/usr/share/solstice/moonlight"
-          cp app/build/icon.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/solstice.png"
+          cp native/bin/moonlight "$APPDIR/usr/share/solstice/moonlight"
+          cp native/resources/solstice.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/solstice.png"
           chmod +x "$APPDIR/usr/bin/solstice" "$APPDIR/usr/share/solstice/moonlight"
           cat > "$APPDIR/usr/share/applications/solstice.desktop" <<'EOF'
           [Desktop Entry]
@@ -597,10 +560,10 @@ jobs:
             ls -la "$TOOLS"
             exit 1
           fi
-          mkdir -p "$GITHUB_WORKSPACE/app/dist"
-          cp "$built" "$GITHUB_WORKSPACE/app/dist/Solstice-$VERSION.AppImage"
+          mkdir -p "$GITHUB_WORKSPACE/native/dist/release"
+          cp "$built" "$GITHUB_WORKSPACE/native/dist/release/Solstice-$VERSION.AppImage"
           node "$GITHUB_WORKSPACE/native/scripts/make-update-yml.cjs" "$VERSION" \
-            "$GITHUB_WORKSPACE/app/dist/Solstice-$VERSION.AppImage" "$GITHUB_WORKSPACE/app/dist/latest-linux.yml"
+            "$GITHUB_WORKSPACE/native/dist/release/Solstice-$VERSION.AppImage" "$GITHUB_WORKSPACE/native/dist/release/latest-linux.yml"
 
       - name: Check the bundled Moonlight engine
         run: |
@@ -612,8 +575,8 @@ jobs:
         with:
           name: solstice-app-linux
           path: |
-            app/dist/*.AppImage
-            app/dist/latest-linux.yml
+            native/dist/release/*.AppImage
+            native/dist/release/latest-linux.yml
           if-no-files-found: error
 
   windows:
@@ -631,7 +594,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: moonlight-windows
-          path: app/bin
+          path: native/bin
 
       - uses: actions/download-artifact@v4
         with:
@@ -642,45 +605,21 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not (Test-Path app\bin\Moonlight.exe)) { throw 'The Moonlight build is missing Moonlight.exe.' }
+          if (-not (Test-Path native\bin\Moonlight.exe)) { throw 'The Moonlight build is missing Moonlight.exe.' }
           # The build is portable like the official portable ZIP: keep Moonlight's
           # paired PCs and settings beside its executable inside Solstice.
-          New-Item -ItemType File -Force app\bin\portable.dat | Out-Null
-          Set-Content app\bin\version.txt 'v6.2.0'
+          New-Item -ItemType File -Force native\bin\portable.dat | Out-Null
+          Set-Content native\bin\version.txt 'v6.2.0'
           New-Item -ItemType Directory -Force engine-package\unpacked | Out-Null
           Expand-Archive -Path engine-package\Sunshine.zip -DestinationPath engine-package\unpacked -Force
           $sunshine = Get-ChildItem engine-package\unpacked -Recurse -Filter sunshine.exe | Select-Object -First 1
           if (-not $sunshine) { throw 'The Sunshine build is missing sunshine.exe.' }
-          Remove-Item -Recurse -Force app\host-engine -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force app\host-engine | Out-Null
-          Copy-Item (Join-Path $sunshine.Directory.FullName '*') app\host-engine -Recurse -Force
-          Set-Content app\host-engine\version.txt 'v2026.914.233613'
-          if (-not (Test-Path app\host-engine\tools\sunshinesvc.exe)) { throw 'The Sunshine build is missing tools\sunshinesvc.exe.' }
-          if (-not (Test-Path app\host-engine\assets)) { throw 'The Sunshine build is missing its assets.' }
-
-      - name: Install dependencies
-        working-directory: app
-        run: npm install --no-audit --no-fund
-
-      # The SVG drawings are the source; the .ico and .png are drawn from
-      # them here so a changed drawing always reaches the installer.
-      - name: Draw the app icons
-        working-directory: app
-        run: npm run icons
-
-      - name: Check syntax
-        working-directory: app
-        run: npm run check
-
-      - name: Test
-        working-directory: app
-        run: npm run test && npm run test:host && npm run test:service && npm run test:games && npm run test:engine-files && npm run test:pairing && npm run test:gamestream && npm run test:covers && npm run test:wake && npm run test:discover && npm run test:docked && npm run test:stats && npm run test:connection && npm run test:steam && npm run test:icons
-
-      # With nothing played: Windows' own registry, shortcuts and folders, on a
-      # machine full of programs that are no games.
-      - name: Search this machine for games
-        working-directory: app
-        run: npm run test:real-scan
+          Remove-Item -Recurse -Force native\host-engine -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force native\host-engine | Out-Null
+          Copy-Item (Join-Path $sunshine.Directory.FullName '*') native\host-engine -Recurse -Force
+          Set-Content native\host-engine\version.txt 'v2026.914.233613'
+          if (-not (Test-Path native\host-engine\tools\sunshinesvc.exe)) { throw 'The Sunshine build is missing tools\sunshinesvc.exe.' }
+          if (-not (Test-Path native\host-engine\assets)) { throw 'The Sunshine build is missing its assets.' }
 
       - name: Set release version
         id: version
@@ -703,7 +642,6 @@ jobs:
       - name: Build native Windows app
         shell: pwsh
         run: |
-          Copy-Item app\build\icon.ico native\resources\solstice.ico -Force
           cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build native/build
           $dist = 'native\dist\windows'
@@ -712,8 +650,8 @@ jobs:
           Copy-Item native\build\solstice.exe $dist
           # Moonlight's build carries its own Qt DLLs; keep them in a folder of
           # their own so they cannot be picked up instead of Solstice's.
-          Copy-Item app\bin $dist\moonlight -Recurse -Force
-          Copy-Item app\host-engine $dist\host-engine -Recurse -Force
+          Copy-Item native\bin $dist\moonlight -Recurse -Force
+          Copy-Item native\host-engine $dist\host-engine -Recurse -Force
           $windeployqt = Join-Path $env:QT_ROOT_DIR 'bin\windeployqt.exe'
           if (-not (Test-Path $windeployqt)) { $windeployqt = (Get-Command windeployqt).Source }
           & $windeployqt --release --no-translations --no-compiler-runtime --no-opengl-sw (Join-Path $dist 'solstice.exe')
@@ -737,18 +675,18 @@ jobs:
             $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           }
           if (-not (Test-Path $makensis)) { throw 'NSIS makensis was not found.' }
-          New-Item -ItemType Directory -Force app\dist | Out-Null
-          $setup = Join-Path (Get-Location) "app\dist\Solstice-Setup-$env:VERSION.exe"
+          New-Item -ItemType Directory -Force native\dist\release | Out-Null
+          $setup = Join-Path (Get-Location) "native\dist\release\Solstice-Setup-$env:VERSION.exe"
           & $makensis "/DVERSION=$env:VERSION" "/DOUTFILE=$setup" native\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw 'The installer could not be built.' }
-          node native\scripts\make-win-yml.cjs $env:VERSION $setup (Join-Path (Get-Location) 'app\dist\latest.yml')
+          node native\scripts\make-win-yml.cjs $env:VERSION $setup (Join-Path (Get-Location) 'native\dist\release\latest.yml')
 
       - name: Check the icon, and that uninstalling removes the host engine
         shell: pwsh
         run: |
-          $setup = (Get-ChildItem app\dist\Solstice-Setup-*.exe | Select-Object -First 1).FullName
+          $setup = (Get-ChildItem native\dist\release\Solstice-Setup-*.exe | Select-Object -First 1).FullName
           $engine = Join-Path $env:ProgramFiles 'Solstice Host'
-          Copy-Item app\host-engine $engine -Recurse
+          Copy-Item native\host-engine $engine -Recurse
           New-Service -Name SolsticeHost -StartupType Manual -BinaryPathName "`"$engine\tools\sunshinesvc.exe`"" | Out-Null
           Start-Service SolsticeHost
           foreach ($run in 'install', 'update') {
@@ -786,68 +724,9 @@ jobs:
         with:
           name: solstice-app-windows
           path: |
-            app/dist/*.exe
-            app/dist/latest.yml
+            native/dist/release/*.exe
+            native/dist/release/latest.yml
           if-no-files-found: error
-
-  # Solstice pairs in Moonlight's place and keeps its windows away, which rests
-  # on how Moonlight stores and logs things. This runs the real engines Solstice
-  # builds from its own source trees, on one Linux machine: pairing, the list of
-  # games, a stream and closing a game.
-  engines:
-    needs: [moonlight-linux, sunshine-linux]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: moonlight-linux
-          path: engines/moonlight
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: sunshine-linux
-          path: engines/sunshine
-
-      - name: Install Solstice's engines
-        run: |
-          set -euo pipefail
-          built="$(find engines/moonlight -name 'Moonlight-*.AppImage' -print -quit)"
-          test -n "$built"
-          mv "$built" engines/moonlight/moonlight
-          chmod +x engines/moonlight/moonlight
-          sudo cp -a engines/sunshine/. /
-          sudo chmod +x /usr/bin/sunshine
-          test -x /usr/bin/sunshine
-          test -d /usr/share/sunshine/web
-          sudo ldconfig
-          sudo apt-get update -q
-          sudo apt-get install -qy xvfb x11-utils imagemagick libgl1 libegl1 libopengl0 \
-            libssl-dev libcurl4-openssl-dev libminiupnpc-dev libopus-dev libcap-dev libevdev-dev \
-            libpulse-dev libglib2.0-dev libgl-dev libegl-dev libva-dev libnuma-dev libx11-dev libx11-xcb-dev \
-            libxext-dev libxfixes-dev libxrandr-dev libxtst-dev libxinerama-dev \
-            libxcb1-dev libxcb-shm0-dev libxcb-xfixes0-dev libxcb-dri3-dev
-
-      - name: Pair and stream with them
-        working-directory: app
-        env:
-          SOLSTICE_ENGINE_BIN: ${{ github.workspace }}/engines/moonlight/moonlight
-          SUNSHINE_BIN: sunshine
-          APPIMAGE_EXTRACT_AND_RUN: 1
-          SHOTS_DIR: ${{ github.workspace }}/shots
-        run: xvfb-run -a -s '-screen 0 1280x800x24' npm run test:real-engines
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: engines-shots
-          path: shots
-          if-no-files-found: ignore
 
   release:
     needs: [linux, windows]

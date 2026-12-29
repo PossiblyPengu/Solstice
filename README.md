@@ -159,5 +159,5 @@ Solstice is licensed under **GPL-3.0** (see `LICENSE`).
 
 - Host side and much of the panel structure adapted from [Decky Sunshine](https://github.com/s0t7x/decky-sunshine) by s0t7x, BSD-3-Clause — notice retained in `licenses/DeckySunshine-LICENSE.txt`.
 - Steam shortcut helpers and the Game Mode launch approach adapted from [MoonDeck](https://github.com/MoonDeckTeam/MoonDeck), GPL-3.0.
-- The app's type is [Outfit](https://github.com/Outfitio/Outfit-Fonts) and [Figtree](https://github.com/erikdkennedy/figtree), under the SIL Open Font License (`app/src/renderer/fonts/LICENSE.txt`).
+- The app's type is [Outfit](https://github.com/Outfitio/Outfit-Fonts) and [Figtree](https://github.com/erikdkennedy/figtree), under the SIL Open Font License (`native/resources/fonts/LICENSE.txt`).
 - Moonlight is a project of the Moonlight Stream team; Sunshine is a self-hosted game stream host for Moonlight. Solstice is not affiliated with either.

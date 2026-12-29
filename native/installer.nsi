@@ -7,8 +7,8 @@ Unicode True
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
-!define MUI_ICON "..\app\build\icon.ico"
-!define MUI_UNICON "..\app\build\icon.ico"
+!define MUI_ICON "resources\solstice.ico"
+!define MUI_UNICON "resources\solstice.ico"
 !define MUI_ABORTWARNING
 
 Name "Solstice"
