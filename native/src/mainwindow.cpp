@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "covers.h"
 #include "hotkeys.h"
 #include "overlay.h"
 #include "steam.h"
@@ -1119,7 +1120,7 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
     if (!host) return;
     QSize pageSize = detailPage_->size();
     if (pageSize.width() < 400 || pageSize.height() < 300) pageSize = QSize(1280, 800);
-    detailBackdrop_ = Theme::backdropPixmap(detailGame_, config_->art.value(host->id).value(detailGame_), pageSize);
+    detailBackdrop_ = Theme::backdropPixmap(detailGame_, gameArt(host->id, detailGame_), pageSize);
     if (auto *page = static_cast<BackdropPage *>(detailPage_)) {
       page->backdrop = detailBackdrop_;
       page->update();
@@ -1410,7 +1411,7 @@ void MainWindow::rebuildLibrary() {
       if (engine_->streaming() && engine_->currentApp() == name) tag = QStringLiteral("Streaming");
       else if (!engine_->streaming() && openHostId_ == host->id && openApp_ == name) tag = QStringLiteral("Open on PC");
       else if (config_->gamePresets.value(host->id).contains(name)) tag = presetLabel(config_->gamePresets.value(host->id).value(name));
-      auto *tile = new Theme::CoverTile(name, config_->art.value(host->id).value(name), tag,
+      auto *tile = new Theme::CoverTile(name, gameArt(host->id, name), tag,
                                         config_->isPinned(host->id, name), 154, row);
       connect(tile, &QAbstractButton::clicked, this, [this, name]() { openGame(name); });
       flow->addWidget(tile);
@@ -1481,6 +1482,12 @@ QString MainWindow::formatLastPlayed(qint64 at) const {
   return QStringLiteral("Last streamed on %1").arg(day.toString(QStringLiteral("d MMMM")));
 }
 
+QString MainWindow::gameArt(const QString &hostId, const QString &game) const {
+  const QString chosen = config_->covers.value(hostId).value(game);
+  if (!chosen.isEmpty() && QFileInfo::exists(chosen)) return chosen;
+  return config_->art.value(hostId).value(game);
+}
+
 // ---- a game's page ----------------------------------------------------------------------------
 
 void MainWindow::rebuildDetail() {
@@ -1492,7 +1499,7 @@ void MainWindow::rebuildDetail() {
     return;
   }
   const QString game = detailGame_;
-  const QString artPath = config_->art.value(host->id).value(game);
+  const QString artPath = gameArt(host->id, game);
   QSize pageSize = detailPage_->size();
   if (pageSize.width() < 400 || pageSize.height() < 300) pageSize = QSize(1280, 800);
   detailBackdrop_ = Theme::backdropPixmap(game, artPath, pageSize);
@@ -1663,6 +1670,11 @@ void MainWindow::rebuildDetail() {
       addOption(QStringLiteral("Quit game on PC"), QStringLiteral("Closes it there"), [this]() { quitGame(); });
     }
   }
+  const QString chosenCover = config_->covers.value(host->id).value(game);
+  const bool ownCover = !chosenCover.isEmpty() && QFileInfo::exists(chosenCover);
+  addOption(QStringLiteral("Cover"),
+            ownCover ? QStringLiteral("Chosen on this Deck") : QStringLiteral("The picture the PC sends"),
+            [this, game]() { showDeckCoverSheet(game); });
 
   column->addLayout(options);
   column->addStretch();
@@ -2196,6 +2208,168 @@ void MainWindow::showGameCommandSheet(const QString &name) {
   sheet->actions()->addWidget(save);
   connect(edit, &QLineEdit::returnPressed, save, &QPushButton::click);
   sheet->open();
+}
+
+void MainWindow::showDeckCoverSheet(const QString &name) {
+  Host *host = config_->selectedHost();
+  if (!host) return;
+  const QString hostId = host->id;
+  auto *sheet = new Theme::Sheet(this, true);
+  sheet->setAttribute(Qt::WA_DeleteOnClose);
+  sheet->setSheetTitle(QStringLiteral("A cover for %1").arg(name));
+  auto *searchRow = new QWidget(sheet);
+  searchRow->setObjectName(QStringLiteral("transparent"));
+  auto *searchLayout = new QHBoxLayout(searchRow);
+  searchLayout->setContentsMargins(0, 0, 0, 0);
+  searchLayout->setSpacing(8);
+  auto *query = new QLineEdit(searchRow);
+  query->setText(name);
+  query->setPlaceholderText(name);
+  auto *search = Theme::button(QStringLiteral("Search"), QStringLiteral("primary"), searchRow);
+  searchLayout->addWidget(query, 1);
+  searchLayout->addWidget(search);
+  sheet->content()->addWidget(searchRow);
+  const QString currentCover = config_->covers.value(hostId).value(name);
+  const bool ownCover = !currentCover.isEmpty() && QFileInfo::exists(currentCover);
+  auto *status = Theme::label(ownCover ? QStringLiteral("Using a cover chosen on this Deck.")
+                                       : QStringLiteral("Using the picture the PC sends."),
+                              QStringLiteral("muted"), sheet);
+  status->setWordWrap(true);
+  sheet->content()->addWidget(status);
+  auto *scroll = new QScrollArea(sheet);
+  scroll->setWidgetResizable(true);
+  scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  auto *results = new QWidget(scroll);
+  results->setObjectName(QStringLiteral("transparent"));
+  new FlowLayout(results, 0, 12, 14);
+  scroll->setWidget(results);
+  sheet->content()->addWidget(scroll, 1);
+
+  auto busy = std::make_shared<bool>(false);
+  auto urls = std::make_shared<QHash<QString, QString>>();
+  QPointer<Theme::Sheet> sheetPtr(sheet);
+  QPointer<QLabel> statusPtr(status);
+  QPointer<QWidget> resultsPtr(results);
+  auto applyCover = [this, hostId, name, sheetPtr](const QByteArray &data) {
+    QString error;
+    const QString saved = Covers::saveCover(hostId, name, data, &error);
+    if (saved.isEmpty()) {
+      notify(QStringLiteral("The picture could not be used: %1.").arg(error), true);
+      return false;
+    }
+    const QString before = config_->covers.value(hostId).value(name);
+    config_->covers[hostId][name] = saved;
+    config_->save();
+    if (!before.isEmpty() && before != saved) QFile::remove(before);
+    notify(QStringLiteral("Cover saved."));
+    if (sheetPtr) sheetPtr->accept();
+    rebuildDetail();
+    rebuildLibrary();
+    return true;
+  };
+  auto perform = [this, name, sheetPtr, resultsPtr, statusPtr, busy, urls](const QString &text) {
+    if (*busy || !sheetPtr || !resultsPtr || !statusPtr) return;
+    *busy = true;
+    statusPtr->setText(QStringLiteral("Looking for covers…"));
+    QLayout *layout = resultsPtr->layout();
+    while (QLayoutItem *item = layout->takeAt(0)) {
+      if (QWidget *widget = item->widget()) widget->deleteLater();
+      delete item;
+    }
+    urls->clear();
+    QApplication::processEvents();
+    const QString typed = text.trimmed().isEmpty() ? name : text.trimmed().left(100);
+    const QList<Covers::DbDetail> found = Covers::dbSearch(typed);
+    *busy = false;
+    if (!sheetPtr || !resultsPtr || !statusPtr) return;
+    if (found.isEmpty()) {
+      statusPtr->setText(QStringLiteral("No covers were found. Try another name, or choose a picture from this Deck."));
+      return;
+    }
+    statusPtr->setText(QStringLiteral("Pick the cover to use."));
+    for (const Covers::DbDetail &choice : found) {
+      urls->insert(choice.key, choice.url);
+      auto *tile = new QToolButton(resultsPtr);
+      tile->setObjectName(QStringLiteral("coverchoice"));
+      tile->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+      tile->setIconSize(QSize(112, 168));
+      tile->setFixedSize(132, 228);
+      tile->setText(choice.name + (choice.year.isEmpty() ? QString() : QStringLiteral("\n%1").arg(choice.year)));
+      tile->setToolTip(choice.name);
+      tile->setCursor(Qt::PointingHandCursor);
+      QPointer<QToolButton> guard(tile);
+      QNetworkRequest request{QUrl(choice.thumb)};
+      request.setRawHeader("User-Agent", "solstice-native");
+      QNetworkReply *reply = network_->get(request);
+      connect(reply, &QNetworkReply::finished, this, [reply, guard]() {
+        reply->deleteLater();
+        if (!guard || reply->error() != QNetworkReply::NoError) return;
+        QPixmap pixmap;
+        if (pixmap.loadFromData(reply->readAll())) {
+          guard->setIcon(QIcon(pixmap.scaled(QSize(112, 168), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation)));
+        }
+      });
+      connect(tile, &QToolButton::clicked, this, [urls, key = choice.key, applyCover, statusPtr]() {
+        const QString url = urls->value(key);
+        if (url.isEmpty()) return;
+        if (statusPtr) statusPtr->setText(QStringLiteral("Saving the cover…"));
+        QApplication::processEvents();
+        const Covers::WebResult picture = Covers::httpGetText(url, 20000, 24 * 1024 * 1024);
+        if (!picture.ok) {
+          notify(QStringLiteral("The picture could not be used: %1.")
+                   .arg(picture.error.isEmpty() ? QStringLiteral("the download failed") : picture.error), true);
+          if (statusPtr) statusPtr->setText(QStringLiteral("Pick the cover to use."));
+          return;
+        }
+        applyCover(picture.body);
+      });
+      layout->addWidget(tile);
+    }
+  };
+  connect(search, &QPushButton::clicked, this, [perform, query]() { perform(query->text()); });
+  connect(query, &QLineEdit::returnPressed, this, [perform, query]() { perform(query->text()); });
+
+  auto *chooseFile = Theme::button(QStringLiteral("Choose a file…"), QString(), sheet);
+  connect(chooseFile, &QPushButton::clicked, this, [this, sheet, applyCover]() {
+    const QString file = QFileDialog::getOpenFileName(sheet, QStringLiteral("Choose a cover"), QString(),
+                                                      QStringLiteral("Pictures (*.png *.jpg *.jpeg)"));
+    if (file.isEmpty()) return;
+    const QString suffix = QFileInfo(file).suffix().toLower();
+    if (suffix != QLatin1String("png") && suffix != QLatin1String("jpg") && suffix != QLatin1String("jpeg")) {
+      notify(QStringLiteral("Choose a PNG or JPEG picture."), true);
+      return;
+    }
+    QFile picture(file);
+    if (!picture.open(QIODevice::ReadOnly)) {
+      notify(QStringLiteral("That picture could not be read."), true);
+      return;
+    }
+    applyCover(picture.readAll());
+  });
+  sheet->actions()->addWidget(chooseFile);
+  auto *reset = Theme::button(QStringLiteral("Reset to the PC's picture"), QString(), sheet);
+  reset->setEnabled(!config_->covers.value(hostId).value(name).isEmpty());
+  reset->setToolTip(reset->isEnabled() ? QStringLiteral("Show the cover the PC sends for this game again.")
+                                       : QStringLiteral("Already using the picture the PC sends."));
+  connect(reset, &QPushButton::clicked, this, [this, sheetPtr, hostId, name]() {
+    const QString previous = config_->covers.value(hostId).value(name);
+    if (config_->covers.contains(hostId)) {
+      config_->covers[hostId].remove(name);
+      if (config_->covers.value(hostId).isEmpty()) config_->covers.remove(hostId);
+    }
+    config_->save();
+    if (!previous.isEmpty()) QFile::remove(previous);
+    notify(QStringLiteral("Using the picture the PC sends."));
+    if (sheetPtr) sheetPtr->accept();
+    rebuildDetail();
+    rebuildLibrary();
+  });
+  sheet->actions()->addWidget(reset);
+  auto *close = Theme::button(QStringLiteral("Close"), QString(), sheet);
+  connect(close, &QPushButton::clicked, sheet, &QDialog::reject);
+  sheet->actions()->addWidget(close);
+  sheet->open();
+  QTimer::singleShot(0, this, [perform, name]() { perform(name); });
 }
 
 void MainWindow::askConfirm(const QString &title, const QString &text, const QString &label, bool danger,

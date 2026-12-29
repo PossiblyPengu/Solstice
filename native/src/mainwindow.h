@@ -114,6 +114,7 @@ private:
                    std::function<QString(const QString &)> parseCustom = nullptr);
   void openQualityPicker(const QString &mode, const QString &field);
   void showCoverSheet(int index, const QString &name);
+  void showDeckCoverSheet(const QString &name);
   void doFindMissingCovers();
   void addHostDialog();
   void editHostDialog(const QString &hostId);
@@ -150,6 +151,7 @@ private:
   void refreshUpdateChip();
   QString formatLastPlayed(qint64 at) const;
   QString qualityText(const QString &mode) const;
+  QString gameArt(const QString &hostId, const QString &game) const;
   QString currentGame() const;
   bool isDocked() const;
 

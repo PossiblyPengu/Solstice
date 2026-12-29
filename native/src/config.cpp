@@ -209,6 +209,18 @@ void Config::fromJson(const QJsonObject &object) {
     }
     art.insert(it.key(), pictures);
   }
+  covers.clear();
+  const QJsonObject storedCovers = object.value(QStringLiteral("covers")).toObject();
+  for (auto it = storedCovers.begin(); it != storedCovers.end(); ++it) {
+    QHash<QString, QString> pictures;
+    const QJsonObject entries = it.value().toObject();
+    for (auto picture = entries.begin(); picture != entries.end(); ++picture) {
+      if (picture.value().isString() && !picture.value().toString().isEmpty()) {
+        pictures.insert(picture.key(), picture.value().toString());
+      }
+    }
+    if (!pictures.isEmpty()) covers.insert(it.key(), pictures);
+  }
   gameIds.clear();
   const QJsonObject storedIds = object.value(QStringLiteral("gameIds")).toObject();
   for (auto it = storedIds.begin(); it != storedIds.end(); ++it) {
@@ -314,6 +326,10 @@ QJsonObject Config::toJson() const {
   QJsonObject artObject;
   for (auto it = art.begin(); it != art.end(); ++it) artObject.insert(it.key(), mapToJson(it.value()));
   out.insert(QStringLiteral("art"), artObject);
+
+  QJsonObject coversObject;
+  for (auto it = covers.begin(); it != covers.end(); ++it) coversObject.insert(it.key(), mapToJson(it.value()));
+  out.insert(QStringLiteral("covers"), coversObject);
 
   QJsonObject idsObject;
   for (auto it = gameIds.begin(); it != gameIds.end(); ++it) idsObject.insert(it.key(), mapToJson(it.value()));
@@ -445,6 +461,7 @@ void Config::removeHost(const QString &id) {
   hosts.erase(std::remove_if(hosts.begin(), hosts.end(), [&](const Host &host) { return host.id == id; }), hosts.end());
   games.remove(id);
   art.remove(id);
+  covers.remove(id);
   gameIds.remove(id);
   recent.remove(id);
   gamePresets.remove(id);
@@ -523,14 +540,16 @@ bool Config::restoreBackup(const QByteArray &raw, QString *error) const {
     return false;
   }
   // apply through the same normalisation as a normal start, without dropping
-  // the locally remembered games and cover paths
+  // the locally remembered games, pictures and Deck-chosen covers
   Config *self = const_cast<Config *>(this);
   const QHash<QString, QStringList> oldGames = games;
   const QHash<QString, QHash<QString, QString>> oldArt = art;
+  const QHash<QString, QHash<QString, QString>> oldCovers = covers;
   const QHash<QString, QHash<QString, int>> oldIds = gameIds;
   self->fromJson(backup);
   self->games = oldGames;
   self->art = oldArt;
+  self->covers = oldCovers;
   self->gameIds = oldIds;
   self->ensureHostId();
   return self->save();

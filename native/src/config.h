@@ -50,6 +50,7 @@ public:
   QMap<QString, Preset> presets;
   QHash<QString, QStringList> games;
   QHash<QString, QHash<QString, QString>> art;
+  QHash<QString, QHash<QString, QString>> covers;
   QHash<QString, QHash<QString, int>> gameIds;
   QHash<QString, QHash<QString, qint64>> recent;
   QHash<QString, QHash<QString, QString>> gamePresets;
