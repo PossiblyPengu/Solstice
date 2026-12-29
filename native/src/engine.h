@@ -169,6 +169,7 @@ private:
   StreamOptions lastOptions_;
   bool stopping_ = false;
   bool quitting_ = false;
+  bool userStop_ = false;
   bool onScreen_ = false;
   bool pendingStop_ = false;
   bool switching_ = false;

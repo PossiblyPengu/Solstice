@@ -6,6 +6,7 @@
 #include "mainwindow.h"
 #include "moonconfig.h"
 #include "overlay.h"
+#include "streamlog.h"
 #include "theme.h"
 #include "version.h"
 
@@ -84,6 +85,37 @@ int selfTest() {
     qCritical() << "stream timer formatting failed";
     return 1;
   }
+  const QString logRoot = QDir::tempPath() + QStringLiteral("/solstice-streamlog-test");
+  QDir(logRoot).removeRecursively();
+  qputenv("XDG_CONFIG_HOME", QDir(logRoot).filePath(QStringLiteral("config")).toUtf8());
+  qputenv("APPDATA", QDir(logRoot).filePath(QStringLiteral("appdata")).toUtf8());
+  StreamLog::begin();
+  if (!StreamLog::exists() || !StreamLog::read().isEmpty() || !StreamLog::endReason().isEmpty()) {
+    qCritical() << "stream log did not start fresh";
+    return 1;
+  }
+  StreamLog::append(QByteArrayLiteral("first line\nsecond line\n"));
+  if (StreamLog::read() != QStringLiteral("first line\nsecond line\n")) {
+    qCritical() << "stream log did not keep engine output";
+    return 1;
+  }
+  StreamLog::finish(QStringLiteral("The streaming engine exited with code 1."));
+  if (StreamLog::endReason() != QStringLiteral("The streaming engine exited with code 1.")) {
+    qCritical() << "stream log did not keep the end reason";
+    return 1;
+  }
+  StreamLog::begin();
+  if (!StreamLog::read().isEmpty() || !StreamLog::endReason().isEmpty()) {
+    qCritical() << "stream log did not reset for a new stream";
+    return 1;
+  }
+  StreamLog::append(QByteArray(static_cast<int>(StreamLog::MaxBytes), 'a') + QByteArrayLiteral("\ntail line\n"));
+  if (QFileInfo(StreamLog::path()).size() > StreamLog::MaxBytes
+      || !StreamLog::read().endsWith(QStringLiteral("tail line\n"))) {
+    qCritical() << "stream log exceeded its size limit";
+    return 1;
+  }
+  QDir(logRoot).removeRecursively();
   qInfo() << "self-test passed";
   return 0;
 }
@@ -136,6 +168,14 @@ void prepareUiTest() {
   writeFile(config + QStringLiteral("/Solstice/solstice-host.json"), hostSettingsJson);
   writeFile(appdata + QStringLiteral("/Solstice/solstice-host.json"), hostSettingsJson);
 
+  const QByteArray streamLog = "test engine output\n";
+  const QByteArray streamReason = QJsonDocument(QJsonObject{
+    {QStringLiteral("reason"), QStringLiteral("The streaming engine exited with code 1.")}}).toJson(QJsonDocument::Compact);
+  writeFile(config + QStringLiteral("/Solstice/last-stream.log"), streamLog);
+  writeFile(appdata + QStringLiteral("/Solstice/last-stream.log"), streamLog);
+  writeFile(config + QStringLiteral("/Solstice/last-stream.json"), streamReason);
+  writeFile(appdata + QStringLiteral("/Solstice/last-stream.json"), streamReason);
+
   const QString engine = root + QStringLiteral("/host");
   QDir().mkpath(engine + QStringLiteral("/config"));
   writeFile(engine + QStringLiteral("/version.txt"), "test\n");
@@ -183,6 +223,7 @@ void runUiTest(MainWindow &window, QApplication &app) {
     {QStringLiteral("pane"), QStringLiteral("While streaming")},
     {QStringLiteral("pane"), QStringLiteral("Backup")},
     {QStringLiteral("pane"), QStringLiteral("Diagnostics")},
+    {QStringLiteral("small"), QStringLiteral("Copy log")},
     {QStringLiteral("tab"), QStringLiteral("Games")},
     {QStringLiteral("tab"), QStringLiteral("PCs")},
     {QStringLiteral("tab"), QStringLiteral("This PC")},

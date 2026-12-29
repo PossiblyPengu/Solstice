@@ -2,6 +2,7 @@
 
 #include "gamestream.h"
 #include "moonconfig.h"
+#include "streamlog.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -273,6 +274,12 @@ Engine::Engine(QObject *parent) : QObject(parent) {
 }
 
 Engine::~Engine() {
+  if (streamProc_ || (reconnectTimer_ && reconnectTimer_->isActive())) {
+    QString reason = QStringLiteral("Solstice closed while the stream was running.");
+    if (userStop_) reason = QStringLiteral("You ended the stream.");
+    else if (quitting_) reason = QStringLiteral("You quit the game on the PC.");
+    StreamLog::finish(reason);
+  }
   {
     std::lock_guard<std::mutex> lock(workers_->mutex);
     workers_->alive = false;
@@ -873,14 +880,18 @@ void Engine::startStream(const StreamOptions &options) {
     emit streamEnded(true, QStringLiteral("A stream is already running."));
     return;
   }
+  StreamLog::begin();
   if (commandFor({}).program.isEmpty()) {
-    emit streamEnded(true, QStringLiteral("The streaming engine is not installed."));
+    const QString reason = QStringLiteral("The streaming engine is not installed.");
+    StreamLog::finish(reason);
+    emit streamEnded(true, reason);
     return;
   }
   lastOptions_ = options;
   activeOptions_ = options;
   stopping_ = false;
   quitting_ = false;
+  userStop_ = false;
   onScreen_ = false;
   lastStreamError_.clear();
   outputBuffer_.clear();
@@ -904,7 +915,9 @@ void Engine::launchStream() {
     {QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_ACCENT"), QStringLiteral("#ffb938")},
   });
   if (command.program.isEmpty()) {
-    emit streamEnded(true, QStringLiteral("The streaming engine is not installed."));
+    const QString reason = QStringLiteral("The streaming engine is not installed.");
+    StreamLog::finish(reason);
+    emit streamEnded(true, reason);
     return;
   }
   outputBuffer_.clear();
@@ -939,7 +952,9 @@ void Engine::launchStream() {
       QProcess *process = streamProc_;
       streamProc_ = nullptr;
       if (process) process->deleteLater();
-      emit streamEnded(true, QStringLiteral("The streaming engine could not be started."));
+      const QString reason = QStringLiteral("The streaming engine could not be started.");
+      StreamLog::finish(reason);
+      emit streamEnded(true, reason);
     }
   });
   connect(streamProc_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
@@ -947,6 +962,10 @@ void Engine::launchStream() {
     if (!process) return;
     streamProc_ = nullptr;
     endingTimer_->stop();
+    const QByteArray remainingOut = process->readAllStandardOutput();
+    if (!remainingOut.isEmpty()) feedStats(remainingOut);
+    const QByteArray remainingErr = process->readAllStandardError();
+    if (!remainingErr.isEmpty()) feedStats(remainingErr);
     process->deleteLater();
     emit sessionChanged();
     if (switching_) {
@@ -954,6 +973,7 @@ void Engine::launchStream() {
       activeOptions_ = switchOptions_;
       stopping_ = false;
       quitting_ = false;
+      userStop_ = false;
       onScreen_ = false;
       lastStreamError_.clear();
       reconnectAttempts_ = 0;
@@ -965,13 +985,18 @@ void Engine::launchStream() {
     const bool hadError = !lastStreamError_.isEmpty();
     const bool quitting = quitting_;
     const bool stoppedByUser = stopping_;
+    const bool requestedByUser = userStop_;
     stopping_ = false;
     quitting_ = false;
+    userStop_ = false;
     if (stoppedByUser && !hadError) {
+      StreamLog::finish(requestedByUser ? QStringLiteral("You ended the stream.")
+                                        : QStringLiteral("The stream ended on the PC."));
       emit streamEnded(false, QString());
       return;
     }
     if (quitting) {
+      StreamLog::finish(QStringLiteral("You quit the game on the PC."));
       emit streamEnded(false, QString());
       return;
     }
@@ -984,6 +1009,8 @@ void Engine::launchStream() {
     QString reason;
     if (hadError) reason = lastStreamError_;
     else if (crashed) reason = QStringLiteral("The streaming engine exited with code %1.").arg(code);
+    else reason = QStringLiteral("The stream ended on the PC.");
+    StreamLog::finish(reason);
     emit streamEnded(failed, failed ? reason : QString());
   });
   QPointer<QProcess> launched(streamProc_);
@@ -1001,6 +1028,7 @@ void Engine::failStream(const QString &message) {
 }
 
 void Engine::feedStats(const QByteArray &chunk) {
+  StreamLog::append(chunk);
   outputBuffer_ += QString::fromUtf8(chunk);
   int newline = -1;
   while ((newline = outputBuffer_.indexOf(QLatin1Char('\n'))) >= 0) {
@@ -1269,9 +1297,12 @@ void Engine::stopStream() {
     switching_ = false;
     stopping_ = false;
   }
+  userStop_ = true;
   stopping_ = true;
   reconnectTimer_->stop();
   if (!streamProc_) {
+    StreamLog::finish(QStringLiteral("You ended the stream."));
+    userStop_ = false;
     emit sessionChanged();
     emit streamEnded(false, QString());
     return;
@@ -1294,6 +1325,7 @@ void Engine::quitGame(const QString &address) {
   if (reconnectTimer_->isActive()) {
     reconnectTimer_->stop();
     quitting_ = true;
+    StreamLog::finish(QStringLiteral("You quit the game on the PC."));
     emit streamEnded(false, QString());
   }
   const Command command = resolve();

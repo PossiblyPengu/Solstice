@@ -4,6 +4,7 @@
 #include "hotkeys.h"
 #include "overlay.h"
 #include "steam.h"
+#include "streamlog.h"
 #include "theme.h"
 #include "version.h"
 
@@ -3090,6 +3091,34 @@ void MainWindow::rebuildSettingsPane() {
       rows->addWidget(Theme::divider(card));
     }
     settingsBodyLayout_->addWidget(card);
+    settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("Last stream log"), QStringLiteral("subhead"), body));
+    const bool logExists = StreamLog::exists();
+    QString logReason;
+    if (engine_->streaming()) {
+      logReason = QStringLiteral("The current stream is still running.");
+    } else {
+      logReason = StreamLog::endReason();
+      if (logReason.isEmpty()) {
+        logReason = logExists ? QStringLiteral("The last stream ended before Solstice could record why.")
+                              : QStringLiteral("No stream has run yet.");
+      }
+    }
+    QVBoxLayout *logRows = nullptr;
+    QFrame *logCard = makeCard(body, &logRows, 20, 8, 0);
+    auto *copyLog = Theme::button(QStringLiteral("Copy log"), QStringLiteral("small"), logCard);
+    copyLog->setEnabled(logExists);
+    connect(copyLog, &QPushButton::clicked, this, [this]() {
+      const QString log = StreamLog::read();
+      if (log.isEmpty()) {
+        notify(QStringLiteral("The stream log is empty."));
+        return;
+      }
+      QApplication::clipboard()->setText(log);
+      notify(QStringLiteral("Stream log copied."));
+    });
+    logRows->addWidget(Theme::row(logReason,
+      QStringLiteral("The streaming engine's output from the most recent stream."), copyLog, logCard));
+    settingsBodyLayout_->addWidget(logCard);
     settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("Errors since Solstice opened"), QStringLiteral("subhead"), body));
     diagnosticsText_ = new QTextEdit(body);
     diagnosticsText_->setReadOnly(true);
