@@ -11,21 +11,21 @@
 namespace {
 const char *kCardStyle = R"(
 QWidget { background: transparent; }
-QLabel#oname { font-family: "Outfit"; font-size: 20px; font-weight: 600; color: #f1f2f7; }
-QLabel#ohost { color: #a7afc8; font-size: 14px; }
+QLabel#oname { font-family: "Outfit"; font-size: 20px; font-weight: 600; color: #eef1f8; }
+QLabel#ohost { color: #9aa5c2; font-size: 14px; }
 QLabel#elapsed { font-family: "Outfit"; font-size: 18px; font-weight: 600; color: #ffb938; }
-QLabel#quiet { color: #a7afc8; font-size: 13px; }
-QLabel#num { font-family: "Outfit"; font-size: 28px; font-weight: 600; color: #f1f2f7; }
-QLabel#numLabel { color: #a7afc8; font-size: 12px; }
-QPushButton { background: #222a43; color: #f1f2f7; border: 2px solid transparent; border-radius: 10px; padding: 8px 14px; font-weight: 600; }
-QPushButton:hover { background: #303a5a; }
-QPushButton:focus { border-color: #f1f2f7; }
-QPushButton#plain { background: transparent; color: #a7afc8; padding: 4px 10px; }
-QPushButton#plain:hover { background: #222a43; color: #f1f2f7; }
-QPushButton#primary { background: #ffb938; color: #251a04; }
-QPushButton#primary:hover { background: #ffc861; }
-QPushButton#danger { background: #ff8566; color: #2b0d05; }
-QPushButton#danger:hover { background: #ff9d84; }
+QLabel#quiet { color: #9aa5c2; font-size: 13px; }
+QLabel#num { font-family: "Outfit"; font-size: 28px; font-weight: 600; color: #eef1f8; }
+QLabel#numLabel { color: #9aa5c2; font-size: 12px; }
+QPushButton { background: #1b2440; color: #eef1f8; border: 1px solid #2a3554; border-radius: 11px; padding: 8px 14px; font-weight: 600; }
+QPushButton:hover { background: #233052; border-color: #3a4a75; }
+QPushButton:focus { border: 2px solid #eef1f8; }
+QPushButton#plain { background: transparent; color: #9aa5c2; border-color: transparent; padding: 4px 10px; }
+QPushButton#plain:hover { background: #19213a; color: #eef1f8; }
+QPushButton#primary { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffc65c, stop:1 #f5a623); color: #2a1c02; border-color: #ffd07a; }
+QPushButton#primary:hover { background: #ffca62; }
+QPushButton#danger { background: #e2654b; color: #240a04; border-color: #ff8b70; }
+QPushButton#danger:hover { background: #f0775d; }
 QPushButton#op { padding: 10px 14px; border-radius: 12px; }
 QPushButton#op[on="true"] { border-color: #ffb938; }
 )";
@@ -161,9 +161,9 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
 void OverlayWindow::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(QColor(48, 58, 90, 150), 1.0));
-  painter.setBrush(QColor(14, 18, 32, 246));
-  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 18.0, 18.0);
+  painter.setPen(QPen(QColor(42, 54, 84, 190), 1.0));
+  painter.setBrush(QColor(11, 16, 32, 246));
+  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 22.0, 22.0);
 }
 
 void OverlayWindow::showConfirm(bool quitting) {
@@ -295,9 +295,9 @@ StatsCard::StatsCard(QWidget *parent) : QWidget(parent) {
 void StatsCard::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(QColor(48, 58, 90, 150), 1.0));
-  painter.setBrush(QColor(14, 18, 32, 246));
-  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 18.0, 18.0);
+  painter.setPen(QPen(QColor(42, 54, 84, 190), 1.0));
+  painter.setBrush(QColor(11, 16, 32, 246));
+  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 22.0, 22.0);
 }
 
 void StatsCard::setStats(const StatsInfo &stats) {
