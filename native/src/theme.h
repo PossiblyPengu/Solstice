@@ -43,7 +43,7 @@ int toneFor(const QString &name);
 
 // Paints a 2:3 cover into rect: the game's own picture when it has one, or the
 // sky with the sun on the horizon and the name over it.
-void paintCover(QPainter &painter, const QRect &rect, const QString &name, const QString &artPath, bool showName = true);
+void paintCover(QPainter &painter, const QRect &rect, const QString &name, const QString &artPath, bool showName = true, qreal sunScale = 1.0);
 QPixmap coverPixmap(const QString &name, const QString &artPath, const QSize &size, bool showName = true);
 // The same cover, softened and darkened, for the back of a game's page.
 QPixmap backdropPixmap(const QString &name, const QString &artPath, const QSize &size);
@@ -83,6 +83,8 @@ public:
   void setRadius(int radius);
   void setHorizon(qreal fraction);
   void setSunScale(qreal fraction);
+  // Darkens the lower part for text over the sky, clipped to the rounded shape.
+  void setScrim(qreal fraction) { scrim_ = fraction; }
 protected:
   void paintEvent(QPaintEvent *event) override;
 private:
@@ -90,6 +92,7 @@ private:
   int radius_ = 0;
   qreal horizon_ = 0.78;
   qreal sunScale_ = 0.18;
+  qreal scrim_ = 0.0;
 };
 
 class Switch : public QAbstractButton {

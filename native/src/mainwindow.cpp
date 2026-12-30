@@ -799,7 +799,7 @@ QWidget *MainWindow::buildLibraryPage() {
   searchRow_ = new QWidget(page);
   searchRow_->setObjectName(QStringLiteral("transparent"));
   auto *searchLayout = new QHBoxLayout(searchRow_);
-  searchLayout->setContentsMargins(32, 18, 32, 8);
+  searchLayout->setContentsMargins(32, 10, 32, 6);
   searchLayout->setSpacing(12);
   auto *title = Theme::label(QStringLiteral("Games"), QStringLiteral("pageTitle"), searchRow_);
   searchLayout->addWidget(title, 0, Qt::AlignVCenter);
@@ -829,8 +829,8 @@ QWidget *MainWindow::buildLibraryPage() {
   libraryContent_ = new QWidget(libraryScroll_);
   libraryContent_->setObjectName(QStringLiteral("transparent"));
   libraryLayout_ = new QVBoxLayout(libraryContent_);
-  libraryLayout_->setContentsMargins(32, 8, 32, 32);
-  libraryLayout_->setSpacing(12);
+  libraryLayout_->setContentsMargins(32, 4, 32, 24);
+  libraryLayout_->setSpacing(8);
   libraryScroll_->setWidget(libraryContent_);
   layout->addWidget(libraryScroll_, 1);
   return page;
@@ -986,8 +986,15 @@ void MainWindow::refreshTopBar() {
     return;
   }
   pcChip_->show();
-  chipName_->setText(chipName_->fontMetrics().elidedText(host->name, Qt::ElideRight, 110));
+  const QString name = chipName_->fontMetrics().elidedText(host->name, Qt::ElideRight, 110);
+  chipName_->setText(name);
   pcChip_->setToolTip(host->name);
+  // The button holds its mark and name in a layout, so it has to be sized to
+  // them: a push button's own size hint counts only its text and icon.
+  if (QLayout *chipLayout = pcChip_->layout()) {
+    chipLayout->activate();
+    pcChip_->setFixedWidth(chipLayout->sizeHint().width());
+  }
   const int answer = answers_.value(host->id, 0);
   chipMark_->setState(answer == 1 ? 1 : answer == 2 ? 0 : -1);
   probeHostAnswer(host->id);
@@ -1483,7 +1490,7 @@ void MainWindow::rebuildLibrary() {
   bool shelfAdded = false;
   auto addShelf = [this, host, &timeFor, &shelfAdded](const QString &title, const QStringList &names) {
     if (names.isEmpty()) return;
-    if (shelfAdded) libraryLayout_->addSpacing(12);
+    if (shelfAdded) libraryLayout_->addSpacing(8);
     shelfAdded = true;
     auto *header = new QWidget(libraryContent_);
     header->setObjectName(QStringLiteral("transparent"));
@@ -3473,14 +3480,13 @@ void MainWindow::rebuildHostOverview() {
   hero->setHorizon(0.68);
   hero->setSunScale(0.34);
   hero->setState(skyState);
+  hero->setScrim(1.0);
   auto *heroLayout = new QVBoxLayout(hero);
   heroLayout->setContentsMargins(0, 0, 0, 0);
   heroLayout->setSpacing(0);
   heroLayout->addStretch();
   auto *heroText = new QWidget(hero);
   heroText->setObjectName(QStringLiteral("transparent"));
-  heroText->setAttribute(Qt::WA_StyledBackground, true);
-  heroText->setStyleSheet(QStringLiteral("background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(11, 16, 32, 0), stop:0.5 rgba(11, 16, 32, 225), stop:1 rgba(11, 16, 32, 242));"));
   auto *heroTextLayout = new QVBoxLayout(heroText);
   heroTextLayout->setContentsMargins(28, 16, 28, 22);
   heroTextLayout->setSpacing(4);
@@ -3496,11 +3502,15 @@ void MainWindow::rebuildHostOverview() {
   auto *liveCard = new QFrame(hostContent_);
   liveCard->setObjectName(QStringLiteral("card"));
   auto *liveLayout = new QVBoxLayout(liveCard);
-  liveLayout->setContentsMargins(24, 20, 24, 20);
+  liveLayout->setContentsMargins(24, 18, 24, 18);
   liveLayout->setSpacing(8);
-  liveLayout->addWidget(Theme::label(QStringLiteral("Live session"), QStringLiteral("subhead"), liveCard));
+  auto *liveHead = new QHBoxLayout();
+  liveHead->setSpacing(12);
+  liveHead->addWidget(Theme::label(QStringLiteral("Live session"), QStringLiteral("subhead"), liveCard));
   liveQuiet_ = Theme::label(QStringLiteral("Nothing streaming"), QStringLiteral("muted"), liveCard);
-  liveLayout->addWidget(liveQuiet_);
+  liveHead->addWidget(liveQuiet_);
+  liveHead->addStretch();
+  liveLayout->addLayout(liveHead);
   auto *liveDetails = new QWidget(liveCard);
   liveDetails->setObjectName(QStringLiteral("transparent"));
   auto *liveRows = new QVBoxLayout(liveDetails);
@@ -3524,8 +3534,7 @@ void MainWindow::rebuildHostOverview() {
   auto *facts = new QGridLayout();
   facts->setHorizontalSpacing(16);
   facts->setVerticalSpacing(16);
-  facts->setColumnStretch(0, 1);
-  facts->setColumnStretch(1, 1);
+  for (int column = 0; column < 4; ++column) facts->setColumnStretch(column, 1);
   int factIndex = 0;
   auto addFact = [this, &facts, &factIndex](const QString &caption, const QString &value, const QString &note) {
     auto *card = new QFrame(hostContent_);
@@ -3543,7 +3552,7 @@ void MainWindow::rebuildHostOverview() {
       noteLabel->setWordWrap(true);
       box->addWidget(noteLabel);
     }
-    facts->addWidget(card, factIndex / 2, factIndex % 2);
+    facts->addWidget(card, 0, factIndex);
     factIndex += 1;
   };
   addFact(QStringLiteral("Stream"), streaming ? QStringLiteral("Running") : QStringLiteral("Idle"),

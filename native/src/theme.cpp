@@ -145,7 +145,7 @@ QColor mixColor(const QColor &a, const QColor &b, qreal t) {
 int tileCoverHeight(int width) { return (width - 6) * 3 / 2; }
 
 int tileHeight(int width, bool hasHint) {
-  return 6 + tileCoverHeight(width) + 8 + 20 + (hasHint ? 16 : 0) + 8;
+  return 6 + tileCoverHeight(width) + 6 + 20 + (hasHint ? 16 : 0) + 6;
 }
 
 QPainterPath iconPath(const QString &name) {
@@ -351,7 +351,7 @@ int toneFor(const QString &name) {
   return static_cast<int>(sum % 6u);
 }
 
-void paintCover(QPainter &painter, const QRect &rect, const QString &name, const QString &artPath, bool showName) {
+void paintCover(QPainter &painter, const QRect &rect, const QString &name, const QString &artPath, bool showName, qreal sunScale) {
   if (rect.width() <= 0 || rect.height() <= 0) return;
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing, true);
@@ -380,7 +380,7 @@ void paintCover(QPainter &painter, const QRect &rect, const QString &name, const
     gradient.setColorAt(0.72, lows[tone]);
     gradient.setColorAt(1.0, mixColor(tops[tone], QColor(0x06, 0x09, 0x13), 0.55));
     painter.fillRect(rect, gradient);
-    const qreal sunWidth = rect.width() * 0.46;
+    const qreal sunWidth = rect.width() * 0.46 * sunScale;
     const qreal sunHeight = sunWidth / 2.0;
     const QRectF sunRect(rect.center().x() - sunWidth / 2.0, horizon - sunHeight, sunWidth, sunHeight * 2.0);
     painter.save();
@@ -418,11 +418,16 @@ QPixmap backdropPixmap(const QString &name, const QString &artPath, const QSize 
   low.fill(Qt::transparent);
   {
     QPainter painter(&low);
-    paintCover(painter, QRect(QPoint(0, 0), small), name, artPath, false);
+    // A small sun here: the cover's own sun would stretch into a bright band
+    // behind the page's panel when a landscape backdrop is scaled up.
+    paintCover(painter, QRect(QPoint(0, 0), small), name, artPath, false, 0.28);
   }
   QPixmap result = low.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
   QPainter painter(&result);
-  painter.fillRect(result.rect(), QColor(6, 8, 16, 160));
+  QLinearGradient shade(0, 0, 0, size.height());
+  shade.setColorAt(0.0, QColor(6, 8, 16, 150));
+  shade.setColorAt(1.0, QColor(6, 8, 16, 210));
+  painter.fillRect(result.rect(), shade);
   return result;
 }
 
@@ -615,6 +620,14 @@ void Theme::Sky::paintEvent(QPaintEvent *) {
     painter.restore();
   }
   painter.fillRect(QRectF(area.left(), horizon, area.width(), area.bottom() - horizon), QColor(0x08, 0x0c, 0x16));
+  if (scrim_ > 0.0) {
+    QLinearGradient scrim(area.topLeft(), area.bottomLeft());
+    scrim.setColorAt(0.0, QColor(11, 16, 32, 0));
+    scrim.setColorAt(qBound<qreal>(0.0, horizon_ - 0.42, 1.0), QColor(11, 16, 32, 0));
+    scrim.setColorAt(qBound<qreal>(0.0, horizon_ - 0.04, 1.0), QColor(11, 16, 32, static_cast<int>(215 * scrim_)));
+    scrim.setColorAt(1.0, QColor(11, 16, 32, static_cast<int>(242 * scrim_)));
+    painter.fillRect(area, scrim);
+  }
 }
 
 // ---- the switch -----------------------------------------------------------------------
@@ -722,7 +735,7 @@ void Theme::CoverTile::paintEvent(QPaintEvent *) {
     painter.setPen(Theme::SunInk);
     painter.drawText(pill, Qt::AlignCenter, tag_);
   }
-  const int nameTop = cover.bottom() + 8;
+  const int nameTop = cover.bottom() + 6;
   int textLeft = 3;
   if (pinned_) {
     painter.save();
