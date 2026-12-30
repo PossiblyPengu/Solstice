@@ -3648,7 +3648,7 @@ void MainWindow::rebuildHostOverview() {
   hostLayout_->addWidget(Theme::label(QStringLiteral("This PC"), QStringLiteral("subhead"), hostContent_));
   QVBoxLayout *thisRows = nullptr;
   QFrame *thisCard = makeCard(hostContent_, &thisRows, 20, 8, 0);
-  auto *addressValue = Theme::label(host_->localAddress().isEmpty() ? QStringLiteral("No network") : host_->webUiAddress(),
+  auto *addressValue = Theme::label(host_->localAddress().isEmpty() ? QStringLiteral("No network") : host_->localAddress(),
                                     QStringLiteral("rowTitle"), thisCard);
   thisRows->addWidget(Theme::row(QStringLiteral("Address"),
     QStringLiteral("A Deck on the same network finds this PC by itself."), addressValue, thisCard));
@@ -3750,7 +3750,7 @@ void MainWindow::rebuildHostGames() {
       box->setObjectName(QStringLiteral("transparent"));
       auto *overlap = new QGridLayout(box);
       overlap->setContentsMargins(0, 0, 0, 0);
-      auto *tile = new Theme::CoverTile(app.name, app.art, QString(), false, 132, box);
+      auto *tile = new Theme::CoverTile(app.name, app.art, QString(), false, 154, box);
       connect(tile, &QAbstractButton::clicked, this, [this, app]() { showCoverSheet(app.index, app.name); });
       overlap->addWidget(tile, 0, 0);
       if (!app.id.isEmpty()) {
