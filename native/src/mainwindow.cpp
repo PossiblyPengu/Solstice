@@ -22,6 +22,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
@@ -764,7 +765,9 @@ QWidget *MainWindow::buildTopBar() {
   chipLayout->setSpacing(8);
   chipMark_ = new Theme::SunMark(pcChip_);
   chipName_ = Theme::label(QString(), QString(), pcChip_);
-  chipName_->setStyleSheet(QStringLiteral("font-weight: 600;"));
+  QFont chipFont = chipName_->font();
+  chipFont.setWeight(QFont::DemiBold);
+  chipName_->setFont(chipFont);
   chipLayout->addWidget(chipMark_);
   chipLayout->addWidget(chipName_);
   connect(pcChip_, &QPushButton::clicked, this, &MainWindow::showPcMenu);
@@ -993,7 +996,7 @@ void MainWindow::refreshTopBar() {
   // them: a push button's own size hint counts only its text and icon.
   if (QLayout *chipLayout = pcChip_->layout()) {
     chipLayout->activate();
-    pcChip_->setFixedWidth(chipLayout->sizeHint().width());
+    pcChip_->setFixedWidth(chipLayout->sizeHint().width() + 2);
   }
   const int answer = answers_.value(host->id, 0);
   chipMark_->setState(answer == 1 ? 1 : answer == 2 ? 0 : -1);
@@ -1943,7 +1946,8 @@ void MainWindow::rebuildPcs() {
       actions->addWidget(edit);
       actions->addWidget(remove);
       cardLayout->addLayout(actions);
-      grid->addWidget(card, index / 2, index % 2);
+      if (config_->hosts.size() == 1) grid->addWidget(card, 0, 0, 1, 2);
+      else grid->addWidget(card, index / 2, index % 2);
       index += 1;
       probeHostAnswer(hostId);
     }

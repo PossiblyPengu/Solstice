@@ -381,14 +381,16 @@ void paintCover(QPainter &painter, const QRect &rect, const QString &name, const
     gradient.setColorAt(1.0, mixColor(tops[tone], QColor(0x06, 0x09, 0x13), 0.55));
     painter.fillRect(rect, gradient);
     const qreal sunWidth = rect.width() * 0.46 * sunScale;
-    const qreal sunHeight = sunWidth / 2.0;
-    const QRectF sunRect(rect.center().x() - sunWidth / 2.0, horizon - sunHeight, sunWidth, sunHeight * 2.0);
-    painter.save();
-    painter.setClipRect(QRectF(rect.left(), rect.top(), rect.width(), horizon - rect.top()));
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(suns[tone]);
-    painter.drawEllipse(sunRect);
-    painter.restore();
+    if (sunWidth > 0.0) {
+      const qreal sunHeight = sunWidth / 2.0;
+      const QRectF sunRect(rect.center().x() - sunWidth / 2.0, horizon - sunHeight, sunWidth, sunHeight * 2.0);
+      painter.save();
+      painter.setClipRect(QRectF(rect.left(), rect.top(), rect.width(), horizon - rect.top()));
+      painter.setPen(Qt::NoPen);
+      painter.setBrush(suns[tone]);
+      painter.drawEllipse(sunRect);
+      painter.restore();
+    }
   }
   if (showName) {
     QFont font(QStringLiteral("Outfit"));
@@ -420,7 +422,7 @@ QPixmap backdropPixmap(const QString &name, const QString &artPath, const QSize 
     QPainter painter(&low);
     // A small sun here: the cover's own sun would stretch into a bright band
     // behind the page's panel when a landscape backdrop is scaled up.
-    paintCover(painter, QRect(QPoint(0, 0), small), name, artPath, false, 0.28);
+    paintCover(painter, QRect(QPoint(0, 0), small), name, artPath, false, 0.0);
   }
   QPixmap result = low.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
   QPainter painter(&result);
