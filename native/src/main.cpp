@@ -10,6 +10,7 @@
 #include "theme.h"
 #include "version.h"
 
+#include <QAbstractButton>
 #include <QApplication>
 #include <QDateTime>
 #include <QDir>
@@ -210,30 +211,33 @@ void runShotTest(MainWindow &window, QApplication &app, const QString &folder) {
   step->setInterval(400);
   auto index = std::make_shared<int>(0);
   const QList<QPair<QString, QString>> script = {
+    {QStringLiteral("wait"), QStringLiteral("host-overview")},
+    {QStringLiteral("tab"), QStringLiteral("Games")},
     {QStringLiteral("wait"), QStringLiteral("library")},
     {QStringLiteral("tab"), QStringLiteral("PCs")},
-    {QStringLiteral("shot"), QStringLiteral("pcs")},
+    {QStringLiteral("wait"), QStringLiteral("pcs")},
     {QStringLiteral("tab"), QStringLiteral("Settings")},
     {QStringLiteral("wait"), QStringLiteral("settings-quality")},
     {QStringLiteral("pane"), QStringLiteral("Controls")},
-    {QStringLiteral("shot"), QStringLiteral("settings-controls")},
+    {QStringLiteral("wait"), QStringLiteral("settings-controls")},
     {QStringLiteral("pane"), QStringLiteral("While streaming")},
-    {QStringLiteral("shot"), QStringLiteral("settings-stream")},
+    {QStringLiteral("wait"), QStringLiteral("settings-stream")},
     {QStringLiteral("pane"), QStringLiteral("Backup")},
-    {QStringLiteral("shot"), QStringLiteral("settings-backup")},
+    {QStringLiteral("wait"), QStringLiteral("settings-backup")},
     {QStringLiteral("pane"), QStringLiteral("Updates")},
-    {QStringLiteral("shot"), QStringLiteral("settings-updates")},
+    {QStringLiteral("wait"), QStringLiteral("settings-updates")},
     {QStringLiteral("pane"), QStringLiteral("Diagnostics")},
-    {QStringLiteral("shot"), QStringLiteral("settings-diagnostics")},
+    {QStringLiteral("wait"), QStringLiteral("settings-diagnostics")},
     {QStringLiteral("tab"), QStringLiteral("This PC")},
     {QStringLiteral("wait"), QStringLiteral("host-overview")},
     {QStringLiteral("subtab"), QStringLiteral("Games")},
-    {QStringLiteral("shot"), QStringLiteral("host-games")},
+    {QStringLiteral("wait"), QStringLiteral("host-games")},
     {QStringLiteral("subtab"), QStringLiteral("Devices")},
-    {QStringLiteral("shot"), QStringLiteral("host-devices")},
+    {QStringLiteral("wait"), QStringLiteral("host-devices")},
     {QStringLiteral("subtab"), QStringLiteral("Settings")},
-    {QStringLiteral("shot"), QStringLiteral("host-settings")},
+    {QStringLiteral("wait"), QStringLiteral("host-settings")},
     {QStringLiteral("tab"), QStringLiteral("Games")},
+    {QStringLiteral("wait"), QStringLiteral("library")},
     {QStringLiteral("open"), QStringLiteral("Hades")},
     {QStringLiteral("wait"), QStringLiteral("detail")},
   };
@@ -249,8 +253,7 @@ void runShotTest(MainWindow &window, QApplication &app, const QString &folder) {
       return;
     }
     const auto &plan = script.at(at);
-    if (plan.first == QLatin1String("wait")) { snap(plan.second); return; }
-    if (plan.first == QLatin1String("shot")) { snap(plan.second); return; }
+    if (plan.first == QLatin1String("wait") || plan.first == QLatin1String("shot")) { snap(plan.second); return; }
     if (plan.first == QLatin1String("open")) {
       for (QAbstractButton *button : window.findChildren<QAbstractButton *>()) {
         if (auto *tile = dynamic_cast<Theme::CoverTile *>(button)) {
@@ -259,11 +262,10 @@ void runShotTest(MainWindow &window, QApplication &app, const QString &folder) {
       }
       return;
     }
-    const QStringList parts = plan.second.split(QLatin1Char('|'));
     const QString kind = plan.first;
     for (QPushButton *button : window.findChildren<QPushButton *>()) {
       if (!button->isVisible() || !button->isEnabled()) continue;
-      if (button->objectName() == kind && (parts.size() < 2 || button->text() == parts.at(1))) {
+      if (button->objectName() == kind && button->text() == plan.second) {
         button->click();
         return;
       }
