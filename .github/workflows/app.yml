@@ -40,52 +40,9 @@ jobs:
 
       - name: Look at the window
         run: |
-          sudo apt-get install -qy imagemagick xdotool
           mkdir -p shots
-          export XDG_CONFIG_HOME="$PWD/shots/config"
-          mkdir -p "$XDG_CONFIG_HOME/Solstice"
-          cat > "$XDG_CONFIG_HOME/Solstice/solstice.json" <<'JSON'
-          {
-            "hosts": [{"id":"h1","name":"Living room PC","address":"127.0.0.1","mac":"AA:BB:CC:DD:EE:FF","uid":"u1","app":"Hades",
-              "input":{"swapButtons":false,"captureSystemKeys":"fullscreen","absoluteMouse":false}}],
-            "hostId": "h1",
-            "presetMode": "handheld",
-            "games": {"h1": ["Hades","Hollow Knight","Celeste","Stardew Valley","Dead Cells","Slay the Spire"]},
-            "recent": {"h1": {"Hades": 1700000000000, "Celeste": 1700100000000}},
-            "pins": {"h1": ["Stardew Valley"]},
-            "gamePresets": {"h1": {"Hades": "docked"}},
-            "gameInputs": {"h1": {"Hollow Knight": {"swapButtons": true, "captureSystemKeys": "always", "absoluteMouse": false}}},
-            "gameCommands": {"h1": {"Dead Cells": "Dead Cells"}},
-            "statsOnStart": false,
-            "confirmQuit": true
-          }
-          JSON
-          xvfb-run -a -s '-screen 0 1280x800x24' bash -c '
-            python3 -m http.server 47989 --bind 127.0.0.1 >/dev/null 2>&1 &
-            native/build/solstice &
-            APP=$!
-            sleep 3
-            import -window root shots/library.png
-            WID=$(xdotool search --name "Solstice" | head -n1 || true)
-            if [ -n "$WID" ]; then
-              eval $(xdotool getwindowgeometry --shell "$WID")
-              xdotool windowfocus "$WID" || true
-              xdotool key Down
-              sleep 0.3
-              xdotool key Return
-              sleep 1
-              import -window root shots/game.png
-              xdotool key Escape
-              sleep 0.8
-              xdotool mousemove $((X+305)) $((Y+34)) click 1
-              sleep 1
-              import -window root shots/pcs.png
-              xdotool mousemove $((X+393)) $((Y+34)) click 1
-              sleep 1
-              import -window root shots/settings.png
-            fi
-            kill $APP || true
-          '
+          xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --shots shots
+          ls -la shots
 
       - uses: actions/upload-artifact@v4
         if: always()

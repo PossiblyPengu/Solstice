@@ -24,6 +24,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QTimer>
 #include <QWidget>
 #include <cstdio>
@@ -202,6 +203,80 @@ void uiTestLog(QtMsgType, const QMessageLogContext &, const QString &message) {
   fflush(stderr);
 }
 
+// Steps through the window's screens and writes a picture of each to the
+// folder given after --shots, so the layout can be looked at without a screen.
+void runShotTest(MainWindow &window, QApplication &app, const QString &folder) {
+  QDir().mkpath(folder);
+  auto *step = new QTimer(&app);
+  step->setInterval(400);
+  auto index = std::make_shared<int>(0);
+  const QList<QPair<QString, QString>> script = {
+    {QStringLiteral("wait"), QStringLiteral("library")},
+    {QStringLiteral("tab"), QStringLiteral("PCs")},
+    {QStringLiteral("shot"), QStringLiteral("pcs")},
+    {QStringLiteral("tab"), QStringLiteral("Settings")},
+    {QStringLiteral("wait"), QStringLiteral("settings-quality")},
+    {QStringLiteral("pane"), QStringLiteral("Controls")},
+    {QStringLiteral("shot"), QStringLiteral("settings-controls")},
+    {QStringLiteral("pane"), QStringLiteral("While streaming")},
+    {QStringLiteral("shot"), QStringLiteral("settings-stream")},
+    {QStringLiteral("pane"), QStringLiteral("Backup")},
+    {QStringLiteral("shot"), QStringLiteral("settings-backup")},
+    {QStringLiteral("pane"), QStringLiteral("Updates")},
+    {QStringLiteral("shot"), QStringLiteral("settings-updates")},
+    {QStringLiteral("pane"), QStringLiteral("Diagnostics")},
+    {QStringLiteral("shot"), QStringLiteral("settings-diagnostics")},
+    {QStringLiteral("tab"), QStringLiteral("This PC")},
+    {QStringLiteral("wait"), QStringLiteral("host-overview")},
+    {QStringLiteral("subtab"), QStringLiteral("Games")},
+    {QStringLiteral("shot"), QStringLiteral("host-games")},
+    {QStringLiteral("subtab"), QStringLiteral("Devices")},
+    {QStringLiteral("shot"), QStringLiteral("host-devices")},
+    {QStringLiteral("subtab"), QStringLiteral("Settings")},
+    {QStringLiteral("shot"), QStringLiteral("host-settings")},
+    {QStringLiteral("tab"), QStringLiteral("Games")},
+    {QStringLiteral("open"), QStringLiteral("Hades")},
+    {QStringLiteral("wait"), QStringLiteral("detail")},
+  };
+  auto snap = [&](const QString &name) {
+    window.grab().save(QDir(folder).filePath(name + QStringLiteral(".png")));
+  };
+  QObject::connect(step, &QTimer::timeout, &app, [&window, &app, step, index, script, folder, snap]() {
+    const int at = (*index)++;
+    if (at >= script.size()) {
+      step->stop();
+      qInfo().noquote() << QStringLiteral("shots done");
+      app.quit();
+      return;
+    }
+    const auto &plan = script.at(at);
+    if (plan.first == QLatin1String("wait")) { snap(plan.second); return; }
+    if (plan.first == QLatin1String("shot")) { snap(plan.second); return; }
+    if (plan.first == QLatin1String("open")) {
+      for (QAbstractButton *button : window.findChildren<QAbstractButton *>()) {
+        if (auto *tile = dynamic_cast<Theme::CoverTile *>(button)) {
+          if (tile->name() == plan.second) { tile->click(); return; }
+        }
+      }
+      return;
+    }
+    const QStringList parts = plan.second.split(QLatin1Char('|'));
+    const QString kind = plan.first;
+    for (QPushButton *button : window.findChildren<QPushButton *>()) {
+      if (!button->isVisible() || !button->isEnabled()) continue;
+      if (button->objectName() == kind && (parts.size() < 2 || button->text() == parts.at(1))) {
+        button->click();
+        return;
+      }
+    }
+  });
+  step->start();
+  QTimer::singleShot(60000, &app, []() {
+    qCritical() << "shots timed out";
+    QCoreApplication::exit(3);
+  });
+}
+
 // Changing tabs and panes, by the window's own buttons and by the controller,
 // with everything each screen builds happening in between. A crash ends the
 // run before it reports; the last screen reached is written to the log so a
@@ -335,12 +410,16 @@ int main(int argc, char **argv) {
     qputenv("XDG_CONFIG_HOME", root.toUtf8());
   }
   if (uiTest) prepareUiTest();
+  const int shotsAt = arguments.indexOf(QStringLiteral("--shots"));
+  const QString shotsFolder = shotsAt >= 0 && shotsAt + 1 < arguments.size() ? arguments.at(shotsAt + 1) : QString();
+  const bool shots = !shotsFolder.isEmpty();
+  if (shots) prepareUiTest();
 
   // One Solstice at a time: on a PC a second copy would stop the host engine
   // of the first when it closed, and on the Deck two copies would both stream
   // onto the same screen. The window already open comes forward instead, and
   // opens whatever this copy was started to open.
-  const bool testRun = smoke || uiTest;
+  const bool testRun = smoke || uiTest || shots;
   const QString singleName = singleInstanceName();
   if (!testRun) {
     QLocalSocket probe;
@@ -407,7 +486,7 @@ int main(int argc, char **argv) {
     if (single.hasPendingConnections()) accept();
   }
 
-  if (smoke || uiTest) {
+  if (smoke || uiTest || shots) {
     window.show();
   } else if (!hidden) {
     window.show();
@@ -416,6 +495,8 @@ int main(int argc, char **argv) {
     QTimer::singleShot(600, &app, &QCoreApplication::quit);
   } else if (uiTest) {
     runUiTest(window, app);
+  } else if (shots) {
+    runShotTest(window, app, shotsFolder);
   } else {
     window.handleStartupArgs(arguments);
     QTimer::singleShot(800, &window, &MainWindow::startHostingOnLaunch);
