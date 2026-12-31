@@ -3211,6 +3211,7 @@ void MainWindow::rebuildSettingsPane() {
       notes->setMarkdown(releaseNotes_);
       const int needed = static_cast<int>(measure.size().height()) + 36;
       notes->setFixedHeight(qBound(84, needed, 260));
+      notes->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
       notesLayout->addWidget(notes);
       auto *notesButtons = new QHBoxLayout();
       notesButtons->addStretch();
