@@ -33,6 +33,8 @@ class QTextEdit;
 class QTimer;
 class QVBoxLayout;
 class QWidget;
+class BatteryIndicator;
+class BatteryMonitor;
 class GlobalHotkeys;
 class NoticeCard;
 class OverlayWindow;
@@ -177,6 +179,8 @@ private:
   QPushButton *pcChip_ = nullptr;
   Theme::SunMark *chipMark_ = nullptr;
   QLabel *chipName_ = nullptr;
+  BatteryIndicator *topBattery_ = nullptr;
+  BatteryMonitor *batteryMonitor_ = nullptr;
 
   QLabel *toast_ = nullptr;
   QTimer *toastTimer_ = nullptr;

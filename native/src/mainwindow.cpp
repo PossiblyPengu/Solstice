@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "battery.h"
 #include "covers.h"
 #include "hotkeys.h"
 #include "overlay.h"
@@ -390,6 +391,13 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
   connect(overlay_, &OverlayWindow::statsRequested, this, [this]() { toggleStats(); });
   connect(overlay_, &OverlayWindow::pasteRequested, this, [this]() { pasteClipboard(); });
 
+  batteryMonitor_ = new BatteryMonitor(this);
+  connect(batteryMonitor_, &BatteryMonitor::changed, this, [this](bool present, int percent, bool charging) {
+    if (topBattery_) topBattery_->setBattery(present, percent, charging);
+    if (overlay_) overlay_->setBattery(present, percent, charging);
+  });
+  batteryMonitor_->start();
+
   sessionTimer_ = new QTimer(this);
   sessionTimer_->setInterval(1000);
   connect(sessionTimer_, &QTimer::timeout, this, &MainWindow::tickSession);
@@ -756,6 +764,9 @@ QWidget *MainWindow::buildTopBar() {
     connect(tabHost_, &QPushButton::clicked, this, &MainWindow::showHost);
   }
   layout->addStretch();
+  topBattery_ = new BatteryIndicator(bar);
+  layout->addWidget(topBattery_);
+  layout->addSpacing(8);
   pcChip_ = new QPushButton(bar);
   pcChip_->setObjectName(QStringLiteral("chip"));
   pcChip_->setCursor(Qt::PointingHandCursor);

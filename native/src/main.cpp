@@ -1,3 +1,4 @@
+#include "battery.h"
 #include "config.h"
 #include "controller.h"
 #include "engine.h"
@@ -117,6 +118,78 @@ int selfTest() {
     return 1;
   }
   QDir(logRoot).removeRecursively();
+  const QString batteryRoot = QDir::tempPath() + QStringLiteral("/solstice-battery-test");
+  QDir(batteryRoot).removeRecursively();
+  auto writeBattery = [](const QString &path, const QByteArray &data) {
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) file.write(data);
+  };
+  writeBattery(batteryRoot + QStringLiteral("/AC/type"), "Mains\n");
+  BatteryReading reading = Battery::readDirectory(batteryRoot);
+  if (reading.present || !reading.valid) {
+    qCritical() << "a machine without a battery should have no reading";
+    return 1;
+  }
+  writeBattery(batteryRoot + QStringLiteral("/BAT0/type"), "Battery\n");
+  reading = Battery::readDirectory(batteryRoot);
+  if (!reading.present || reading.valid) {
+    qCritical() << "an unreadable battery should say the read failed";
+    return 1;
+  }
+  writeBattery(batteryRoot + QStringLiteral("/BAT0/capacity"), "76\n");
+  writeBattery(batteryRoot + QStringLiteral("/BAT0/status"), "Charging\n");
+  reading = Battery::readDirectory(batteryRoot);
+  if (!reading.present || !reading.valid || reading.percent != 76 || !reading.charging) {
+    qCritical() << "battery capacity reading failed";
+    return 1;
+  }
+  writeBattery(batteryRoot + QStringLiteral("/BAT0/status"), "Discharging\n");
+  reading = Battery::readDirectory(batteryRoot);
+  if (!reading.valid || reading.percent != 76 || reading.charging) {
+    qCritical() << "battery charging state reading failed";
+    return 1;
+  }
+  QFile::remove(batteryRoot + QStringLiteral("/BAT0/capacity"));
+  writeBattery(batteryRoot + QStringLiteral("/BAT0/energy_now"), "300\n");
+  writeBattery(batteryRoot + QStringLiteral("/BAT0/energy_full"), "1000\n");
+  reading = Battery::readDirectory(batteryRoot);
+  if (!reading.valid || reading.percent != 30) {
+    qCritical() << "battery energy reading failed";
+    return 1;
+  }
+  if (Battery::summary(76, false) != QLatin1String("76%")
+      || Battery::summary(76, true) != QLatin1String("76%, charging")) {
+    qCritical() << "battery summary formatting failed";
+    return 1;
+  }
+#ifdef Q_OS_LINUX
+  qputenv("SOLSTICE_POWER_SUPPLY_DIR", batteryRoot.toUtf8());
+  BatteryMonitor monitor;
+  int batteryChanges = 0;
+  int batteryPercent = 0;
+  QObject::connect(&monitor, &BatteryMonitor::changed, [&](bool present, int percent, bool) {
+    if (!present) return;
+    batteryChanges += 1;
+    batteryPercent = percent;
+  });
+  monitor.refresh();
+  QFile::remove(batteryRoot + QStringLiteral("/BAT0/energy_now"));
+  QFile::remove(batteryRoot + QStringLiteral("/BAT0/energy_full"));
+  monitor.refresh();
+  if (batteryChanges != 1 || batteryPercent != 30) {
+    qCritical() << "battery monitor dropped its last reading";
+    return 1;
+  }
+  writeBattery(batteryRoot + QStringLiteral("/BAT0/capacity"), "50\n");
+  monitor.refresh();
+  if (batteryChanges != 2 || batteryPercent != 50) {
+    qCritical() << "battery monitor did not pick up a new reading";
+    return 1;
+  }
+  qunsetenv("SOLSTICE_POWER_SUPPLY_DIR");
+#endif
+  QDir(batteryRoot).removeRecursively();
   qInfo() << "self-test passed";
   return 0;
 }
@@ -194,6 +267,11 @@ void prepareUiTest() {
   qputenv("SOLSTICE_HOST_TEST", "1");
   qputenv("SOLSTICE_HOST_DIR", engine.toUtf8());
   qputenv("SOLSTICE_HOST_STATE", "running");
+  const QString powerSupply = root + QStringLiteral("/power_supply");
+  writeFile(powerSupply + QStringLiteral("/BAT1/type"), "Battery\n");
+  writeFile(powerSupply + QStringLiteral("/BAT1/capacity"), "76\n");
+  writeFile(powerSupply + QStringLiteral("/BAT1/status"), "Charging\n");
+  qputenv("SOLSTICE_POWER_SUPPLY_DIR", powerSupply.toUtf8());
 }
 
 void uiTestLog(QtMsgType, const QMessageLogContext &, const QString &message) {

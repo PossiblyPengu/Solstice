@@ -15,6 +15,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 
 qt_add_executable(solstice
   src/main.cpp
+  src/battery.cpp src/battery.h
   src/config.cpp src/config.h
   src/controller.cpp src/controller.h
   src/covers.cpp src/covers.h

@@ -4,6 +4,7 @@
 
 #include <QWidget>
 
+class BatteryIndicator;
 class QLabel;
 class QPushButton;
 
@@ -15,6 +16,7 @@ public:
   explicit OverlayWindow(QWidget *parent = nullptr);
   void setSession(const QString &app, const QString &host, const QString &mode, const QString &detail);
   void setElapsed(qint64 seconds);
+  void setBattery(bool present, int percent, bool charging);
   void setReconnect(int attempt);
   void setConfirmQuit(bool on) { confirmQuit_ = on; }
   void setShortcutHint(const QString &text);
@@ -41,6 +43,7 @@ private:
   QLabel *title_;
   QLabel *host_;
   QLabel *elapsed_;
+  BatteryIndicator *battery_;
   QLabel *status_;
   QLabel *presetDetail_;
   QLabel *shortcutHint_;

@@ -1,5 +1,7 @@
 #include "overlay.h"
 
+#include "battery.h"
+
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
@@ -74,11 +76,13 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   host_->setWordWrap(true);
   elapsed_ = new QLabel(QStringLiteral("0:00"), this);
   elapsed_->setObjectName(QStringLiteral("elapsed"));
+  battery_ = new BatteryIndicator(this);
   auto *close = cardButton(QStringLiteral("\u00d7"), QStringLiteral("plain"), this);
   connect(close, &QPushButton::clicked, this, &QWidget::hide);
   head->addWidget(title_);
   head->addWidget(host_);
   head->addStretch();
+  head->addWidget(battery_);
   head->addWidget(elapsed_);
   head->addWidget(close);
   layout->addLayout(head);
@@ -215,6 +219,10 @@ void OverlayWindow::setSession(const QString &app, const QString &host, const QS
 }
 
 void OverlayWindow::setElapsed(qint64 seconds) { elapsed_->setText(formatStreamTime(seconds)); }
+
+void OverlayWindow::setBattery(bool present, int percent, bool charging) {
+  if (battery_) battery_->setBattery(present, percent, charging);
+}
 
 void OverlayWindow::setReconnect(int attempt) {
   status_->setText(QStringLiteral("Reconnecting… (%1 of 2)").arg(attempt));
