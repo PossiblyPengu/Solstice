@@ -111,6 +111,7 @@ BatteryReading readDirectory(const QString &root) {
                          .compare(QLatin1String("Charging"), Qt::CaseInsensitive) == 0;
     return reading;
   }
+  if (!reading.present) reading.valid = true; // no battery entries: no battery
   return reading;
 }
 
