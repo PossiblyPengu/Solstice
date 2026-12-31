@@ -272,6 +272,13 @@ void prepareUiTest() {
   writeFile(powerSupply + QStringLiteral("/BAT1/capacity"), "76\n");
   writeFile(powerSupply + QStringLiteral("/BAT1/status"), "Charging\n");
   qputenv("SOLSTICE_POWER_SUPPLY_DIR", powerSupply.toUtf8());
+  const QString version = QString::fromLatin1(SOLSTICE_VERSION);
+  const QJsonObject testRelease{
+    {QStringLiteral("tag_name"), QStringLiteral("v%1").arg(version)},
+    {QStringLiteral("html_url"), QStringLiteral("https://github.com/PossiblyPengu/Solstice/releases/tag/v%1").arg(version)},
+    {QStringLiteral("body"), QStringLiteral("## Fixed\n\n- The library remembers each game's cover.\n- The stream overlay shows the battery.")},
+  };
+  qputenv("SOLSTICE_UPDATE_TEST", QJsonDocument(testRelease).toJson(QJsonDocument::Compact));
 }
 
 void uiTestLog(QtMsgType, const QMessageLogContext &, const QString &message) {

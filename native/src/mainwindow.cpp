@@ -5104,26 +5104,12 @@ void MainWindow::checkForUpdates(bool quiet) {
   if (updateBusy_) return;
   updateBusy_ = true;
   setUpdateStatus(QStringLiteral("Looking for a new version…"));
-  QNetworkRequest request{QUrl(QStringLiteral("https://api.github.com/repos/PossiblyPengu/Solstice/releases/latest"))};
-  request.setRawHeader("User-Agent", "solstice-native");
-  request.setRawHeader("Accept", "application/vnd.github+json");
-  QNetworkReply *reply = network_->get(request);
-  connect(reply, &QNetworkReply::finished, this, [this, reply, quiet]() {
-    reply->deleteLater();
-    updateBusy_ = false;
-    auto refreshUpdatesPane = [this]() {
-      if (stack_ && stack_->currentIndex() == settingsIndex_ && settingsPane_ == QLatin1String("updates")) {
-        rebuildSettingsPane();
-      }
-    };
-    if (reply->error() != QNetworkReply::NoError) {
-      setReleaseNotes(QString(), QString(), QString());
-      setUpdateStatus(QStringLiteral("Could not look for a new version."));
-      refreshUpdatesPane();
-      if (!quiet) notify(QStringLiteral("Could not look for a new version. Check the connection and try again."), true);
-      return;
+  auto refreshUpdatesPane = [this]() {
+    if (stack_ && stack_->currentIndex() == settingsIndex_ && settingsPane_ == QLatin1String("updates")) {
+      rebuildSettingsPane();
     }
-    const QJsonObject release = QJsonDocument::fromJson(reply->readAll()).object();
+  };
+  auto handleRelease = [this, quiet, refreshUpdatesPane](const QJsonObject &release) {
     const QString body = release.value(QStringLiteral("body")).toString();
     const QString releaseUrl = release.value(QStringLiteral("html_url")).toString();
     QString version = release.value(QStringLiteral("tag_name")).toString();
@@ -5161,6 +5147,31 @@ void MainWindow::checkForUpdates(bool quiet) {
       if (!quiet) notify(QStringLiteral("Solstice %1 is the newest version.").arg(QString::fromLatin1(SOLSTICE_VERSION)));
     }
     refreshUpdatesPane();
+  };
+  const QByteArray testRelease = qEnvironmentVariable("SOLSTICE_UPDATE_TEST").toUtf8();
+  if (!testRelease.isEmpty()) {
+    const QJsonObject release = QJsonDocument::fromJson(testRelease).object();
+    QTimer::singleShot(0, this, [this, release, handleRelease]() {
+      updateBusy_ = false;
+      handleRelease(release);
+    });
+    return;
+  }
+  QNetworkRequest request{QUrl(QStringLiteral("https://api.github.com/repos/PossiblyPengu/Solstice/releases/latest"))};
+  request.setRawHeader("User-Agent", "solstice-native");
+  request.setRawHeader("Accept", "application/vnd.github+json");
+  QNetworkReply *reply = network_->get(request);
+  connect(reply, &QNetworkReply::finished, this, [this, reply, quiet, refreshUpdatesPane, handleRelease]() {
+    reply->deleteLater();
+    updateBusy_ = false;
+    if (reply->error() != QNetworkReply::NoError) {
+      setReleaseNotes(QString(), QString(), QString());
+      setUpdateStatus(QStringLiteral("Could not look for a new version."));
+      refreshUpdatesPane();
+      if (!quiet) notify(QStringLiteral("Could not look for a new version. Check the connection and try again."), true);
+      return;
+    }
+    handleRelease(QJsonDocument::fromJson(reply->readAll()).object());
   });
 }
 
