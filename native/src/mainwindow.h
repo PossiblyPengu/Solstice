@@ -155,6 +155,7 @@ private:
   void downloadUpdate();
   void setUpdateStatus(const QString &text);
   void refreshUpdateChip();
+  void setReleaseNotes(const QString &version, const QString &url, const QString &body);
   QString formatLastPlayed(qint64 at) const;
   QString qualityText(const QString &mode) const;
   QString gameArt(const QString &hostId, const QString &game) const;
@@ -272,5 +273,8 @@ private:
   QNetworkAccessManager *network_ = nullptr;
   QString latestVersion_;
   QString latestAsset_;
+  QString releaseNotes_;
+  QString releaseNotesVersion_;
+  QString releaseNotesUrl_;
   bool updateBusy_ = false;
 };

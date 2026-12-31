@@ -57,6 +57,8 @@
 #include <QStackedWidget>
 #include <QStyle>
 #include <QSystemTrayIcon>
+#include <QTextBrowser>
+#include <QTextDocument>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
@@ -3180,6 +3182,47 @@ void MainWindow::rebuildSettingsPane() {
     buttons->addStretch();
     layout->addLayout(buttons);
     settingsBodyLayout_->addWidget(card);
+    if (!releaseNotes_.isEmpty()) {
+      QVBoxLayout *notesLayout = nullptr;
+      QFrame *notesCard = makeCard(body, &notesLayout, 24, 20, 10);
+      const QString heading = releaseNotesVersion_.isEmpty()
+          ? QStringLiteral("What's new")
+          : QStringLiteral("What's new in %1").arg(releaseNotesVersion_);
+      notesLayout->addWidget(Theme::label(heading, QStringLiteral("subhead"), notesCard));
+      QFont notesFont(QStringLiteral("Figtree"));
+      notesFont.setPixelSize(14);
+      QTextDocument measure;
+      measure.setDefaultFont(notesFont);
+      measure.setMarkdown(releaseNotes_);
+      measure.setTextWidth(680);
+      auto *notes = new QTextBrowser(notesCard);
+      notes->setObjectName(QStringLiteral("releaseNotes"));
+      notes->setFrameShape(QFrame::NoFrame);
+      notes->setOpenLinks(false);
+      notes->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+      notes->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+      notes->document()->setDefaultFont(notesFont);
+      notes->document()->setDefaultStyleSheet(QStringLiteral(
+        "body { color: #eef1f8; }"
+        "h1, h2, h3, h4 { color: #eef1f8; }"
+        "a { color: #ffb938; }"));
+      notes->setStyleSheet(QStringLiteral(
+        "QTextBrowser { background: #0b1222; border: 1px solid #273354; border-radius: 10px; padding: 10px 14px; color: #eef1f8; }"));
+      notes->setMarkdown(releaseNotes_);
+      const int needed = static_cast<int>(measure.size().height()) + 36;
+      notes->setFixedHeight(qBound(84, needed, 260));
+      notesLayout->addWidget(notes);
+      auto *notesButtons = new QHBoxLayout();
+      notesButtons->addStretch();
+      auto *openThisRelease = Theme::button(QStringLiteral("Open release"), QString(), notesCard);
+      const QString url = releaseNotesUrl_.isEmpty()
+          ? QStringLiteral("https://github.com/PossiblyPengu/Solstice/releases")
+          : releaseNotesUrl_;
+      connect(openThisRelease, &QPushButton::clicked, this, [url]() { QDesktopServices::openUrl(QUrl(url)); });
+      notesButtons->addWidget(openThisRelease);
+      notesLayout->addLayout(notesButtons);
+      settingsBodyLayout_->addWidget(notesCard);
+    }
     return;
   }
 
@@ -5044,6 +5087,19 @@ void MainWindow::refreshUpdateChip() {
   if (available) updateChip_->setText(QStringLiteral("Update %1").arg(latestVersion_));
 }
 
+void MainWindow::setReleaseNotes(const QString &version, const QString &url, const QString &body) {
+  const QString trimmed = body.trimmed();
+  if (trimmed.isEmpty()) {
+    releaseNotes_.clear();
+    releaseNotesVersion_.clear();
+    releaseNotesUrl_.clear();
+    return;
+  }
+  releaseNotes_ = trimmed;
+  releaseNotesVersion_ = version;
+  releaseNotesUrl_ = url;
+}
+
 void MainWindow::checkForUpdates(bool quiet) {
   if (updateBusy_) return;
   updateBusy_ = true;
@@ -5055,16 +5111,26 @@ void MainWindow::checkForUpdates(bool quiet) {
   connect(reply, &QNetworkReply::finished, this, [this, reply, quiet]() {
     reply->deleteLater();
     updateBusy_ = false;
+    auto refreshUpdatesPane = [this]() {
+      if (stack_ && stack_->currentIndex() == settingsIndex_ && settingsPane_ == QLatin1String("updates")) {
+        rebuildSettingsPane();
+      }
+    };
     if (reply->error() != QNetworkReply::NoError) {
+      setReleaseNotes(QString(), QString(), QString());
       setUpdateStatus(QStringLiteral("Could not look for a new version."));
+      refreshUpdatesPane();
       if (!quiet) notify(QStringLiteral("Could not look for a new version. Check the connection and try again."), true);
       return;
     }
     const QJsonObject release = QJsonDocument::fromJson(reply->readAll()).object();
+    const QString body = release.value(QStringLiteral("body")).toString();
+    const QString releaseUrl = release.value(QStringLiteral("html_url")).toString();
     QString version = release.value(QStringLiteral("tag_name")).toString();
     if (version.startsWith(QLatin1Char('v'))) version.remove(0, 1);
+    const QString installed = QString::fromLatin1(SOLSTICE_VERSION);
     latestAsset_.clear();
-    if (versionNewer(version, QString::fromLatin1(SOLSTICE_VERSION))) {
+    if (versionNewer(version, installed)) {
       latestVersion_ = version;
       for (const QJsonValue &value : release.value(QStringLiteral("assets")).toArray()) {
         const QJsonObject asset = value.toObject();
@@ -5078,6 +5144,7 @@ void MainWindow::checkForUpdates(bool quiet) {
           break;
         }
       }
+      setReleaseNotes(version, releaseUrl, body);
       setUpdateStatus(QStringLiteral("Version %1 is ready to download.").arg(version));
       refreshUpdateChip();
       if (updateDownload_) updateDownload_->setEnabled(!latestAsset_.isEmpty());
@@ -5086,11 +5153,14 @@ void MainWindow::checkForUpdates(bool quiet) {
       }
     } else {
       latestVersion_.clear();
+      if (!versionNewer(installed, version)) setReleaseNotes(version, releaseUrl, body);
+      else setReleaseNotes(QString(), QString(), QString());
       setUpdateStatus(QStringLiteral("This is the newest version."));
       refreshUpdateChip();
       if (updateDownload_) updateDownload_->setEnabled(false);
       if (!quiet) notify(QStringLiteral("Solstice %1 is the newest version.").arg(QString::fromLatin1(SOLSTICE_VERSION)));
     }
+    refreshUpdatesPane();
   });
 }
 
