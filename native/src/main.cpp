@@ -486,7 +486,9 @@ void runUiTest(MainWindow &window, QApplication &app) {
     }
   });
   step->start();
-  QTimer::singleShot(60000, &app, []() {
+  // The Windows runner rebuilds each screen slowly, so the steps can take far
+  // longer there than on Linux. This only has to catch a hang or a crash.
+  QTimer::singleShot(180000, &app, []() {
     qCritical() << "ui-test timed out";
     QCoreApplication::exit(3);
   });
