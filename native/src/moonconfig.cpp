@@ -1,5 +1,7 @@
 #include "moonconfig.h"
 
+#include "address.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -92,7 +94,7 @@ Located locate(const QList<QByteArray> &lines, const QString &address, const QSt
   const QStringList addressKeys = {QStringLiteral("manualaddress"), QStringLiteral("localaddress"),
                                    QStringLiteral("remoteaddress"), QStringLiteral("ipv6address")};
   const QByteArray wantedUid = uid.toLatin1();
-  const QByteArray wantedAddress = address.toLatin1();
+  const QByteArray wantedAddress = Address::split(address).host.toLatin1();
   auto is = [&](int number, const char *key, const QByteArray &value) {
     const QByteArray raw = out.entries.value(QByteArray::number(number) + '\\' + key);
     return sameText(MoonConfig::decode(raw), value);
@@ -267,7 +269,7 @@ bool saveComputer(const QString &where, const QString &address, int port, const 
     const QByteArray prefix = QByteArray::number(target) + '\\';
     set(prefix + "hostname", encode((name.isEmpty() ? address : name).toLatin1()));
     set(prefix + "uuid", encode(uid.toLatin1()));
-    set(prefix + "manualaddress", encode(address.toLatin1()));
+    set(prefix + "manualaddress", encode(Address::split(address).host.toLatin1()));
     set(prefix + "manualport", QByteArray::number(port));
     set("size", QByteArray::number(target));
   }

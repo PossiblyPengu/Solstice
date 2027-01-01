@@ -431,7 +431,7 @@ jobs:
           cmake -B build -G Ninja -S . \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/usr \
-            -DBUILD_TESTS=OFF \
+            -DBUILD_TESTS=ON \
             -DBUILD_DOCS=OFF \
             -DBUILD_WERROR=OFF \
             -DSUNSHINE_ASSETS_DIR=share/sunshine \
@@ -449,6 +449,10 @@ jobs:
             -DSUNSHINE_PUBLISHER_WEBSITE="https://github.com/PossiblyPengu/Solstice" \
             -DSUNSHINE_PUBLISHER_ISSUE_URL="https://github.com/PossiblyPengu/Solstice/issues"
           cmake --build build
+
+      - name: Test the host engine's pairing
+        working-directory: native/engine-src/sunshine/build/tests
+        run: ./test_sunshine --gtest_filter='ClientAuthorizationTest.*'
 
   linux:
     needs: moonlight-linux
@@ -584,9 +588,6 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if (-not (Test-Path native\bin\Moonlight.exe)) { throw 'The Moonlight build is missing Moonlight.exe.' }
-          # The build is portable like the official portable ZIP: keep Moonlight's
-          # paired PCs and settings beside its executable inside Solstice.
-          New-Item -ItemType File -Force native\bin\portable.dat | Out-Null
           Set-Content native\bin\version.txt 'v6.2.0'
           New-Item -ItemType Directory -Force engine-package\unpacked | Out-Null
           Expand-Archive -Path engine-package\Sunshine.zip -DestinationPath engine-package\unpacked -Force
@@ -595,7 +596,9 @@ jobs:
           Remove-Item -Recurse -Force native\host-engine -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force native\host-engine | Out-Null
           Copy-Item (Join-Path $sunshine.Directory.FullName '*') native\host-engine -Recurse -Force
-          Set-Content native\host-engine\version.txt 'v2026.914.233613-solstice.1'
+          # Any change to the engine's source gives a new version, so PCs are offered it.
+          $tree = (git rev-parse HEAD:native/engine-src/sunshine).Substring(0, 10)
+          Set-Content native\host-engine\version.txt "v2026.914.233613-$tree"
           if (-not (Test-Path native\host-engine\tools\sunshinesvc.exe)) { throw 'The Sunshine build is missing tools\sunshinesvc.exe.' }
           if (-not (Test-Path native\host-engine\assets)) { throw 'The Sunshine build is missing its assets.' }
 
@@ -707,7 +710,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [linux, windows]
+    needs: [linux, windows, sunshine-linux]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

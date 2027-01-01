@@ -9,8 +9,7 @@ workflow:
   toolchain) and for Windows (`moonlight-windows` produces the portable client).
 - `sunshine/` — Sunshine v2026.914.233613 with its submodules, built with
   Sunshine's MSYS2 UCRT64 toolchain as the Windows host (`sunshine-windows`)
-  and for Linux (`sunshine-linux`) so the real-engine test runs against
-  Solstice's own builds.
+  and for Linux (`sunshine-linux`), which also runs the engine's pairing tests.
 
 Both trees are Solstice's own copies: no upstream repository is followed, and
 changes go straight into these directories. A newer Moonlight or Sunshine is

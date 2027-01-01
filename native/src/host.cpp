@@ -1,5 +1,7 @@
 #include "host.h"
 
+#include "address.h"
+
 #include "covers.h"
 
 #include <QBuffer>
@@ -50,7 +52,6 @@ namespace {
 const QString kServiceName = QStringLiteral("SolsticeHost");
 const QString kFirewallRule = QStringLiteral("Solstice Host");
 const QString kEngineFolder = QStringLiteral("Solstice Host");
-const int kWebUiPort = 47990;
 
 using Covers::DbDetail;
 using Covers::DbEntry;
@@ -721,14 +722,31 @@ QString HostManager::localAddress() const {
   return QString();
 }
 
-QString HostManager::webUiUrl() const {
-  return QStringLiteral("https://localhost:%1").arg(kWebUiPort);
+// Sunshine's base port: the Web UI is one above it, and the rest are offsets too.
+int HostManager::configuredPort() const {
+  const int port = configValue(QStringLiteral("port")).toInt();
+  return port >= 1029 && port <= 65514 ? port : Address::kDefaultPort;
 }
 
-QString HostManager::webUiAddress() const {
+// The port the running engine started with: a changed setting waits for a restart.
+int HostManager::activePort() {
+  const int started = settings().value(QStringLiteral("startedPort")).toInt();
+  return started > 0 && running() ? started : configuredPort();
+}
+
+QString HostManager::displayAddress() {
   const QString address = localAddress();
-  return address.isEmpty() ? QStringLiteral("https://localhost:%1").arg(kWebUiPort)
-                           : QStringLiteral("https://%1:%2").arg(address).arg(kWebUiPort);
+  return address.isEmpty() ? address : Address::join(address, activePort());
+}
+
+QString HostManager::webUiUrl() {
+  return QStringLiteral("https://localhost:%1").arg(activePort() + 1);
+}
+
+QString HostManager::webUiAddress() {
+  const QString address = localAddress();
+  return address.isEmpty() ? webUiUrl()
+                           : QStringLiteral("https://%1:%2").arg(address).arg(activePort() + 1);
 }
 
 QString HostManager::closeCommand(const QString &folder) {
@@ -817,7 +835,7 @@ HostManager::Answer HostManager::ask(const QString &path, const QString &method,
     return answer;
   }
   asking_ = true;
-  QNetworkRequest request{QUrl(QStringLiteral("https://127.0.0.1:%1%2").arg(kWebUiPort).arg(path))};
+  QNetworkRequest request{QUrl(QStringLiteral("https://127.0.0.1:%1%2").arg(activePort() + 1).arg(path))};
   request.setRawHeader("User-Agent", "solstice");
   request.setRawHeader("Accept", "application/json, */*; q=0.01");
   const QByteArray basic = QByteArray(account.username.toUtf8() + ":" + account.password.toUtf8()).toBase64();
@@ -968,13 +986,16 @@ void HostManager::runElevated(const QString &script, std::function<void(int)> do
 }
 
 QString HostManager::firewallScript() const {
+  const int base = configuredPort();
   QStringList lines;
   const QString tcpName = quotePs(kFirewallRule + QStringLiteral(" (TCP)"));
   lines << QStringLiteral("Remove-NetFirewallRule -DisplayName %1 -ErrorAction SilentlyContinue").arg(tcpName);
-  lines << QStringLiteral("New-NetFirewallRule -DisplayName %1 -Direction Inbound -Action Allow -Protocol TCP -LocalPort 47984,47989,48010 -Profile Private | Out-Null").arg(tcpName);
+  lines << QStringLiteral("New-NetFirewallRule -DisplayName %1 -Direction Inbound -Action Allow -Protocol TCP -LocalPort %2,%3,%4 -Profile Private | Out-Null")
+    .arg(tcpName).arg(base - 5).arg(base).arg(base + 21);
   const QString udpName = quotePs(kFirewallRule + QStringLiteral(" (UDP)"));
   lines << QStringLiteral("Remove-NetFirewallRule -DisplayName %1 -ErrorAction SilentlyContinue").arg(udpName);
-  lines << QStringLiteral("New-NetFirewallRule -DisplayName %1 -Direction Inbound -Action Allow -Protocol UDP -LocalPort 47998-48000,48010 -Profile Private | Out-Null").arg(udpName);
+  lines << QStringLiteral("New-NetFirewallRule -DisplayName %1 -Direction Inbound -Action Allow -Protocol UDP -LocalPort %2-%3,%4 -Profile Private | Out-Null")
+    .arg(udpName).arg(base + 9).arg(base + 11).arg(base + 21);
   return lines.join(QLatin1Char('\n'));
 }
 
@@ -1145,6 +1166,9 @@ void HostManager::start() {
 
 void HostManager::launchServiceStart() {
   sawUnauthorized_ = false;
+  QJsonObject starting = settings();
+  starting.insert(QStringLiteral("startedPort"), configuredPort());
+  saveSettings(starting);
   stopStrayEngines([this]() {
     runSc({QStringLiteral("start"), kServiceName}, [this](int code) {
       cachedStateAt_ = 0;
@@ -1192,6 +1216,12 @@ void HostManager::stop() {
   launchServiceStop(false);
 }
 
+// Quitting does not wait for Windows: sc is left to finish on its own.
+void HostManager::stopForQuit() {
+  if (!supported() || !installed() || !running()) return;
+  QProcess::startDetached(QStringLiteral("sc"), {QStringLiteral("stop"), kServiceName});
+}
+
 void HostManager::restart() {
   if (!supported() || busy_) return;
   busy_ = true;
@@ -1233,8 +1263,13 @@ bool HostManager::firewallOpen() {
   QProcess process;
   process.start(QStringLiteral("netsh"), {QStringLiteral("advfirewall"), QStringLiteral("firewall"), QStringLiteral("show"),
                                           QStringLiteral("rule"), QStringLiteral("name=%1 (TCP)").arg(kFirewallRule)});
-  firewallCache_ = process.waitForFinished(3000) && process.exitCode() == 0
-    && QString::fromUtf8(process.readAllStandardOutput()).contains(QStringLiteral("%1 (TCP)").arg(kFirewallRule));
+  firewallCache_ = false;
+  if (process.waitForFinished(3000) && process.exitCode() == 0) {
+    const QString rule = QString::fromUtf8(process.readAllStandardOutput());
+    // A rule left over from another port does not open this one.
+    firewallCache_ = rule.contains(QStringLiteral("%1 (TCP)").arg(kFirewallRule))
+      && (configuredPort() == Address::kDefaultPort || rule.contains(QString::number(configuredPort())));
+  }
   return firewallCache_;
 }
 

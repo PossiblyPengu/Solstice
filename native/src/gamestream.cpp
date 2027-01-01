@@ -1,5 +1,7 @@
 #include "gamestream.h"
 
+#include "address.h"
+
 #include <QDateTime>
 #include <QCryptographicHash>
 #include <QEventLoop>
@@ -175,7 +177,7 @@ Asked askUrl(const QString &address, int port, const QString &path, const QList<
   Asked out;
   QUrl url;
   url.setScheme(known ? QStringLiteral("https") : QStringLiteral("http"));
-  url.setHost(address);
+  url.setHost(Address::split(address).host);
   url.setPort(port);
   url.setPath(QStringLiteral("/") + path);
   QUrlQuery params;
@@ -332,7 +334,8 @@ QString machineName() {
 ServerInfo identify(const QString &address, int timeoutMs, int port) {
   ServerInfo out;
 #ifndef Q_OS_WIN
-  const Asked got = askUrl(address, port, QStringLiteral("serverinfo"),
+  const Address::Parts parts = Address::split(address);
+  const Asked got = askUrl(address, parts.hasPort ? parts.port : port, QStringLiteral("serverinfo"),
                            {{QStringLiteral("uniqueid"), QStringLiteral("0123456789ABCDEF")}},
                            nullptr, timeoutMs, nullptr, 64 * 1024);
   if (!got.ok) return out;
@@ -400,7 +403,7 @@ QByteArray picture(const Known &known, int id, QString *error) {
   }
   QUrl url;
   url.setScheme(QStringLiteral("https"));
-  url.setHost(known.address);
+  url.setHost(Address::split(known.address).host);
   url.setPort(known.securePort);
   url.setPath(QStringLiteral("/appasset"));
   QUrlQuery params;
@@ -465,7 +468,7 @@ PairResult pair(const QString &address, const QString &pin, const QByteArray &ce
     query.append({QStringLiteral("devicename"), name});
     query.append({QStringLiteral("updateState"), QStringLiteral("1")});
     query.append(extra);
-    return askUrl(address, kHostPort, QStringLiteral("pair"), query, nullptr, timeoutMs, cancelled);
+    return askUrl(address, Address::split(address).port, QStringLiteral("pair"), query, nullptr, timeoutMs, cancelled);
   };
   auto accepted = [](const Asked &answer, const QString &what, QString *refusal) {
     if (!answer.ok) {
@@ -567,7 +570,7 @@ PairResult pair(const QString &address, const QString &pin, const QByteArray &ce
   }
   PairResult out;
   out.ok = true;
-  out.port = kHostPort;
+  out.port = Address::split(address).port;
   out.uid = info.uid;
   out.name = info.name;
   out.certificate = serverCertificate;

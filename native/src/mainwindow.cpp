@@ -3560,7 +3560,7 @@ void MainWindow::rebuildHostOverview() {
   titles->addWidget(Theme::label(QStringLiteral("HOST"), QStringLiteral("overline"), hostContent_));
   titles->addWidget(Theme::label(QStringLiteral("This PC is a host"), QStringLiteral("title"), hostContent_));
   auto *engineLine = Theme::label(QStringLiteral("Engine %1%2").arg(installedVersion.isEmpty() ? QStringLiteral("installed") : installedVersion,
-      host_->localAddress().isEmpty() ? QString() : QStringLiteral(" · this PC is %1").arg(host_->localAddress())),
+      host_->localAddress().isEmpty() ? QString() : QStringLiteral(" · this PC is %1").arg(host_->displayAddress())),
       QStringLiteral("muted"), hostContent_);
   engineLine->setWordWrap(true);
   titles->addWidget(engineLine);
@@ -3760,7 +3760,7 @@ void MainWindow::rebuildHostOverview() {
   hostLayout_->addWidget(Theme::label(QStringLiteral("This PC"), QStringLiteral("subhead"), hostContent_));
   QVBoxLayout *thisRows = nullptr;
   QFrame *thisCard = makeCard(hostContent_, &thisRows, 20, 8, 0);
-  auto *addressValue = Theme::label(host_->localAddress().isEmpty() ? QStringLiteral("No network") : host_->localAddress(),
+  auto *addressValue = Theme::label(host_->localAddress().isEmpty() ? QStringLiteral("No network") : host_->displayAddress(),
                                     QStringLiteral("rowTitle"), thisCard);
   thisRows->addWidget(Theme::row(QStringLiteral("Address"),
     QStringLiteral("A Deck on the same network finds this PC by itself."), addressValue, thisCard));
@@ -4411,7 +4411,7 @@ void MainWindow::setupTray() {
   addAction(QStringLiteral("Stop hosting"), [this]() { host_->stop(); });
   addAction(QStringLiteral("Web UI"), [this]() { QDesktopServices::openUrl(QUrl(host_->webUiUrl())); });
   menu->addSeparator();
-  addAction(QStringLiteral("Quit"), [this]() { closing_ = true; qApp->quit(); });
+  addAction(QStringLiteral("Quit"), [this]() { closing_ = true; host_->stopForQuit(); qApp->quit(); });
   tray_->setContextMenu(menu);
   tray_->setToolTip(QStringLiteral("Solstice"));
   connect(tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
@@ -4437,6 +4437,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     event->ignore();
     return;
   }
+  // Closing the window is quitting where there is no tray to stay in.
+  if (!closing_) host_->stopForQuit();
   closing_ = true;
   if (overlay_) overlay_->hide();
   if (statsCard_) statsCard_->hide();
@@ -5295,6 +5297,8 @@ void MainWindow::downloadUpdate() {
     file.close();
     setUpdateStatus(QStringLiteral("Installing the update…"));
     QProcess::startDetached(target, {QStringLiteral("/S"), QStringLiteral("/R")});
+    // Without this the window hides to the tray and the quit is refused.
+    closing_ = true;
     QApplication::quit();
 #else
     const QString temporary = appImage + QStringLiteral(".update");

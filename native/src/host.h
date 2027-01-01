@@ -94,8 +94,8 @@ public:
   bool needsRestart();
   QString controllerDriver() const;
   QString localAddress() const;
-  QString webUiUrl() const;
-  QString webUiAddress() const;
+  QString webUiUrl();
+  QString webUiAddress();
   QString closeCommand(const QString &folder);
   const QStringList &errors() const { return errors_; }
 
@@ -105,6 +105,9 @@ public:
   void restart();
   void openFirewall();
   bool firewallOpen();
+  void stopForQuit();
+  // This PC's address as a Deck adds it, with the port if it was changed.
+  QString displayAddress();
   bool startAtLogin() const;
   void setStartAtLogin(bool enabled);
   HostOptions options();
@@ -189,6 +192,8 @@ private:
   void setSystemAwake(bool awake);
   QString installScript(const QString &source, const QString &before, const QString &username, const QString &password) const;
   QString firewallScript() const;
+  int configuredPort() const;
+  int activePort();
   void parseGames(const QByteArray &raw);
   bool addGame(const HostGame &game, QString *message);
   bool setCoverEntry(int index, const QString &file, QString *message);

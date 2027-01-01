@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include "gamestream.h"
+#include "address.h"
 #include "moonconfig.h"
 #include "streamlog.h"
 
@@ -174,7 +175,7 @@ bool readDnsName(const QByteArray &buffer, int start, QString *name, int *next) 
   return false;
 }
 
-bool parseMdnsAnswer(const QByteArray &buffer, QStringList *addresses) {
+bool parseMdnsAnswer(const QByteArray &buffer, QStringList *addresses, int *port) {
   if (buffer.size() < 12 || !(read16(buffer, 2) & 0x8000)) return false;
   const int questions = read16(buffer, 4);
   const int records = read16(buffer, 6) + read16(buffer, 8) + read16(buffer, 10);
@@ -197,6 +198,8 @@ bool parseMdnsAnswer(const QByteArray &buffer, QStringList *addresses) {
     if (data + size > buffer.size()) return false;
     if (type == 12 && name == QLatin1String("_nvstream._tcp.local") && ttl > 0) {
       announced = true;
+    } else if (type == 33 && size >= 6 && ttl > 0 && name.endsWith(QLatin1String("._nvstream._tcp.local"))) {
+      *port = read16(buffer, data + 4);
     } else if (type == 1 && size == 4 && ttl > 0) {
       addresses->append(QStringLiteral("%1.%2.%3.%4")
         .arg(static_cast<unsigned char>(buffer.at(data)))
@@ -526,7 +529,9 @@ void Engine::listApps(const QString &address) {
   }
   const Command listing = commandFor(listingArgs(address));
   const QString configFile = engineConfigFile();
-  QThread *worker = QThread::create([this, workers = workers_, address, listing, configFile]() {
+  // Moonlight writes its settings file as it ends: not while a stream's own run has it.
+  const bool inStream = streamProc_ || (reconnectTimer_ && reconnectTimer_->isActive());
+  QThread *worker = QThread::create([this, workers = workers_, address, listing, configFile, inStream]() {
     QStringList apps;
     QString error;
 #ifndef Q_OS_WIN
@@ -553,7 +558,9 @@ void Engine::listApps(const QString &address) {
       }
     }
 #endif
-    if (apps.isEmpty()) {
+    if (apps.isEmpty() && inStream) {
+      error = QStringLiteral("The list cannot be refreshed while a stream is running.");
+    } else if (apps.isEmpty()) {
       // Moonlight 6.1 can print its list before it has got it; an empty one is
       // asked for once more.
       CliResult listed;
@@ -594,7 +601,8 @@ void Engine::listArt(const QString &address, const QString &hostId) {
   const Command listing = commandFor(listingArgs(address, true));
   const QString configFile = engineConfigFile();
   const QString folder = artDir();
-  QThread *worker = QThread::create([this, workers = workers_, address, hostId, listing, configFile, folder]() {
+  const bool inStream = streamProc_ || (reconnectTimer_ && reconnectTimer_->isActive());
+  QThread *worker = QThread::create([this, workers = workers_, address, hostId, listing, configFile, folder, inStream]() {
     QHash<QString, QString> art;
     QHash<QString, int> ids;
     bool fetched = false;
@@ -715,6 +723,10 @@ void Engine::pair(const QString &address) {
   if (pairCancel_) pairCancel_->store(true);
   pairCancel_.reset();
 #endif
+  if (streamProc_ || (reconnectTimer_ && reconnectTimer_->isActive())) {
+    emit pairingFinished(false, QStringLiteral("End the stream before pairing."));
+    return;
+  }
   const int generation = ++pairGeneration_;
   const QString pin = QString::number(QRandomGenerator::global()->bounded(1000, 10000));
   const Command command = resolve();
@@ -1421,7 +1433,7 @@ void Engine::probeAsync(const QString &address, int timeoutMs, std::function<voi
   connect(socket, &QTcpSocket::errorOccurred, this, [finish](QAbstractSocket::SocketError) { finish(false); });
   connect(timer, &QTimer::timeout, this, [finish]() { finish(false); });
   timer->start(timeoutMs);
-  socket->connectToHost(address, HOST_PORT);
+  socket->connectToHost(Address::split(address).host, static_cast<quint16>(Address::split(address).port));
 }
 
 void Engine::testConnection(const QString &address, std::function<void(bool, int, const QString &)> done) {
@@ -1450,7 +1462,7 @@ void Engine::testConnection(const QString &address, std::function<void(bool, int
   connect(socket, &QTcpSocket::errorOccurred, this, [finish](QAbstractSocket::SocketError) { finish(false, 0); });
   connect(timer, &QTimer::timeout, this, [finish]() { finish(false, 0); });
   timer->start(800);
-  socket->connectToHost(address, HOST_PORT);
+  socket->connectToHost(Address::split(address).host, static_cast<quint16>(Address::split(address).port));
 }
 
 void Engine::wake(const QString &address, const QString &mac) {
@@ -1465,7 +1477,7 @@ void Engine::wake(const QString &address, const QString &mac) {
   }
   QUdpSocket udp;
   QStringList targets{QStringLiteral("255.255.255.255")};
-  const QStringList parts = address.split(QLatin1Char('.'));
+  const QStringList parts = Address::split(address).host.split(QLatin1Char('.'));
   if (parts.size() == 4) targets << QStringLiteral("%1.%2.%3.255").arg(parts[0], parts[1], parts[2]);
   bool sent = false;
   for (int port : {9, 7}) {
@@ -1529,7 +1541,7 @@ void Engine::discover() {
   };
   auto check = std::make_shared<std::function<void(const QString &, int)>>();
   *check = [this, own, state, finishIfDone](const QString &address, int timeoutMs) {
-    if (own->contains(address)) return;
+    if (own->contains(Address::split(address).host)) return;
     state->pending += 1;
     auto *socket = new QTcpSocket(this);
     auto *timer = new QTimer(this);
@@ -1547,7 +1559,7 @@ void Engine::discover() {
     };
     connect(socket, &QTcpSocket::connected, this, [socket, address]() {
       socket->write(QByteArray("GET /serverinfo?uniqueid=0123456789ABCDEF HTTP/1.0\r\nHost: ")
-                    + address.toUtf8() + QByteArray("\r\n\r\n"));
+                    + Address::split(address).host.toUtf8() + QByteArray("\r\n\r\n"));
     });
     connect(socket, &QTcpSocket::readyRead, this, [this, socket, state, address]() {
       const QString response = QString::fromUtf8(socket->readAll());
@@ -1555,14 +1567,14 @@ void Engine::discover() {
       if (!uid.isEmpty() && !state->uids.contains(uid)) {
         state->uids.insert(uid);
         const QString name = xmlField(response, QStringLiteral("hostname")).left(64);
-        emit discovered(address, name.isEmpty() ? address : name, uid, hardwareAddressFor(address));
+        emit discovered(address, name.isEmpty() ? address : name, uid, hardwareAddressFor(Address::split(address).host));
       }
     });
     connect(socket, &QTcpSocket::disconnected, this, [finish]() { finish(); });
     connect(socket, &QTcpSocket::errorOccurred, this, [finish](QAbstractSocket::SocketError) { finish(); });
     connect(timer, &QTimer::timeout, this, [finish]() { finish(); });
     timer->start(timeoutMs);
-    socket->connectToHost(address, HOST_PORT);
+    socket->connectToHost(Address::split(address).host, static_cast<quint16>(Address::split(address).port));
   };
   auto sweep = [this, own, state, check, interfaceAddresses, finishIfDone]() {
     if (state->swept) return;
@@ -1599,11 +1611,14 @@ void Engine::discover() {
       while (socket->hasPendingDatagrams()) {
         const QNetworkDatagram datagram = socket->receiveDatagram();
         QStringList listed;
-        if (!parseMdnsAnswer(datagram.data(), &listed)) continue;
+        int port = Address::kDefaultPort;
+        if (!parseMdnsAnswer(datagram.data(), &listed, &port)) continue;
         QStringList all = listed;
         all.prepend(datagram.senderAddress().toString());
-        for (const QString &address : all) {
-          if (!address.isEmpty() && !candidates->contains(address)) candidates->append(address);
+        for (const QString &host : all) {
+          if (host.isEmpty()) continue;
+          const QString address = Address::join(host, port);
+          if (!candidates->contains(address)) candidates->append(address);
         }
       }
     });
@@ -1630,7 +1645,7 @@ void Engine::discover() {
     sockets->clear();
     QStringList targets;
     for (const QString &address : *candidates) {
-      if (!own->contains(address) && !targets.contains(address)) targets.append(address);
+      if (!own->contains(Address::split(address).host) && !targets.contains(address)) targets.append(address);
     }
     for (const QString &address : targets) (*check)(address, 1000);
     if (targets.isEmpty()) {
