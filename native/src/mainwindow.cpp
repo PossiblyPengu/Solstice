@@ -548,7 +548,13 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
       });
     }
   });
-  connect(engine_, &Engine::statsChanged, this, [this](const StatsInfo &stats) { statsCard_->setStats(stats); });
+  connect(engine_, &Engine::statsChanged, this, [this](const StatsInfo &stats) {
+    statsCard_->setStats(stats);
+    if (!engine_->streaming() || reconnectAttempt_ > 0) return;
+    if (streamWatch_.feed(QDateTime::currentMSecsSinceEpoch(), stats.hasLoss, stats.loss, stats.hasMs, stats.ms)) {
+      showStreamNotice(QStringLiteral("The connection is struggling. Use a wired or 5 GHz connection, or switch to the Handheld preset."));
+    }
+  });
   connect(engine_, &Engine::pasteFinished, this, [this](const QString &result, bool truncated, int limit) {
     if (result == QLatin1String("sent")) {
       if (truncated) {
@@ -574,6 +580,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
     const bool quitByUser = quitRequested_;
     quitRequested_ = false;
     reconnectAttempt_ = 0;
+    streamWatch_.reset();
     if (failed && !message.isEmpty()) {
       logError(QStringLiteral("Stream"), message);
       failedHostId_ = config_->hostId;
@@ -599,6 +606,7 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
   });
   connect(engine_, &Engine::reconnecting, this, [this](int attempt) {
     reconnectAttempt_ = attempt;
+    streamWatch_.reset();
     failedHostId_ = config_->hostId;
     failedApp_ = engine_->currentApp();
     failedReason_ = QStringLiteral("Reconnecting… (%1 of 2)").arg(attempt);
@@ -4511,6 +4519,7 @@ void MainWindow::startStreamNow(const QString &hostId, const QString &name) {
   failedReason_.clear();
   failedHostId_.clear();
   reconnectAttempt_ = 0;
+  streamWatch_.reset();
   const QString mode = config_->streamingPresetMode(host->id, name, isDocked());
   StreamOptions options;
   options.address = host->address;
@@ -4579,6 +4588,7 @@ void MainWindow::switchSessionPreset(const QString &mode) {
   options.backgroundGamepad = config_->backgroundGamepad;
   options.touchscreenTrackpad = config_->touchscreenTrackpad;
   options.packetSize = config_->packetSize;
+  streamWatch_.reset();
   engine_->switchStreamPreset(options);
   refreshOverlaySession();
 }

@@ -28,6 +28,7 @@ qt_add_executable(solstice
   src/hotkeys.cpp src/hotkeys.h
   src/steam.cpp src/steam.h
   src/streamlog.cpp src/streamlog.h
+  src/streamwatch.cpp src/streamwatch.h
   src/theme.cpp src/theme.h
   resources.qrc
 )

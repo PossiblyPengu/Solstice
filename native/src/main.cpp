@@ -8,6 +8,7 @@
 #include "moonconfig.h"
 #include "overlay.h"
 #include "streamlog.h"
+#include "streamwatch.h"
 #include "theme.h"
 #include "version.h"
 
@@ -191,6 +192,65 @@ int selfTest() {
   qunsetenv("SOLSTICE_POWER_SUPPLY_DIR");
 #endif
   QDir(batteryRoot).removeRecursively();
+  {
+    StreamWatch watch;
+    auto at = [&watch](qint64 ms, bool hasLoss, double loss, bool hasMs, double rtt) {
+      return watch.feed(1000000 + ms, hasLoss, loss, hasMs, rtt);
+    };
+    // Above the loss limit for under five seconds, then good: no warning.
+    if (at(0, true, 2.5, true, 20) || at(4000, true, 2.5, true, 20) || at(5000, true, 0.2, true, 20)) {
+      qCritical() << "connection watch warned before five poor seconds";
+      return 1;
+    }
+    // Slow for five seconds warns once, and stays quiet while poor.
+    for (qint64 ms : {6000, 9000, 10999}) {
+      if (at(ms, true, 0.2, true, 90)) {
+        qCritical() << "connection watch warned before five slow seconds";
+        return 1;
+      }
+    }
+    if (!at(11000, true, 0.2, true, 90)) {
+      qCritical() << "connection watch did not warn after five slow seconds";
+      return 1;
+    }
+    if (at(12000, true, 0.2, true, 90) || at(13000, true, 0.2, true, 90)) {
+      qCritical() << "connection watch warned twice for one poor stretch";
+      return 1;
+    }
+    // Good values re-arm it only after ten seconds, and then a new poor
+    // stretch of five seconds warns again.
+    for (qint64 ms : {14000, 23999}) {
+      if (at(ms, true, 0.2, true, 20)) {
+        qCritical() << "connection watch warned while values were good";
+        return 1;
+      }
+    }
+    if (at(24000, true, 0.2, true, 20) || at(25000, true, 2.1, true, 20) || at(29999, true, 2.1, true, 20)) {
+      qCritical() << "connection watch warned again too soon";
+      return 1;
+    }
+    if (!at(30000, true, 2.1, true, 20)) {
+      qCritical() << "connection watch did not warn again after ten good seconds";
+      return 1;
+    }
+    // A reset drops the stretch in progress, as a reconnect does.
+    watch.reset();
+    if (at(31000, true, 5.0, true, 200) || at(35000, true, 5.0, true, 200)) {
+      qCritical() << "connection watch warned before five poor seconds after a reset";
+      return 1;
+    }
+    if (!at(36000, true, 5.0, true, 200)) {
+      qCritical() << "connection watch did not warn after a reset";
+      return 1;
+    }
+    // Exactly at the limits is good, and nothing reported is never poor.
+    watch.reset();
+    if (at(40000, true, 2.0, true, 80) || at(46000, true, 2.0, true, 80)
+        || at(53000, false, 99.0, false, 999.0)) {
+      qCritical() << "connection watch warned on good or missing values";
+      return 1;
+    }
+  }
   Theme::setLook(QStringLiteral("dusk"));
   if (!Theme::isDusk() || Theme::Ground.name() != QLatin1String("#1f1d2e")
       || !Theme::resolveColors(QStringLiteral("color: @accent;")).contains(Theme::Accent.name())) {

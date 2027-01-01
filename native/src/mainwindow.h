@@ -3,6 +3,7 @@
 #include "config.h"
 #include "engine.h"
 #include "host.h"
+#include "streamwatch.h"
 #include "theme.h"
 
 #include <QHash>
@@ -270,6 +271,7 @@ private:
   QString failedReason_;
   int reconnectAttempt_ = 0;
   bool quitRequested_ = false;
+  StreamWatch streamWatch_;
   QVector<ErrorEntry> errors_;
 
   QNetworkAccessManager *network_ = nullptr;
