@@ -60,7 +60,7 @@ QLabel#kbd { background: #ece4f6; color: #3a3150; border: none; border-radius: 1
 QLabel#toast { background: #ffffff; color: #3a3150; border: 1px solid #eee7f4; border-radius: 22px; padding: 14px 24px; font-size: 17px; font-weight: 700; }
 QLabel#toast[error="true"] { background: #f2a39a; color: #4a221c; border-color: #f2a39a; }
 QLabel#hintBanner { background: #fbe3ec; color: #3a1f2e; border-radius: 14px; padding: 8px 12px; }
-QPushButton { background: #ece4f6; color: #3a3150; border: 3px solid #ece4f6; border-radius: 29px; padding: 9px 26px; min-height: 20px; font-size: 17px; font-weight: 700; }
+QPushButton { background: #ece4f6; color: #3a3150; border: 3px solid #ece4f6; border-radius: 20px; padding: 9px 26px; min-height: 20px; font-size: 17px; font-weight: 700; }
 QPushButton:hover { background: #e2d7f0; border-color: #e2d7f0; }
 QPushButton:pressed { background: #f4a8c0; border-color: #f4a8c0; color: #3a1f2e; }
 QPushButton:focus { background: #f08fae; border-color: #3a3150; color: #3a1f2e; }
@@ -72,16 +72,16 @@ QPushButton#primary:disabled { background: #f6f0fc; border-color: #f6f0fc; color
 QPushButton#danger { background: #ffffff; border-color: #eee7f4; color: #c0566a; }
 QPushButton#danger:hover { background: #fbe3ec; border-color: #f2a39a; }
 QPushButton#danger:focus { background: #f2a39a; border-color: #3a3150; color: #3a1f2e; }
-QPushButton#plain { background: transparent; color: #7d7394; border-color: transparent; padding: 7px 16px; }
+QPushButton#plain { background: transparent; color: #7d7394; border-color: transparent; padding: 7px 16px; border-radius: 18px; }
 QPushButton#plain:hover { background: #ece4f6; color: #3a3150; }
 QPushButton#plain:focus { background: #f08fae; border-color: #3a3150; color: #3a1f2e; }
-QPushButton#small { padding: 6px 18px; font-size: 15px; border-radius: 22px; border-width: 2px; min-height: 18px; }
+QPushButton#small { padding: 6px 18px; font-size: 15px; border-radius: 18px; border-width: 2px; min-height: 18px; }
 QPushButton#big { padding: 14px 34px; font-family: "Nunito"; font-size: 22px; font-weight: 800; border-radius: 30px; border-width: 3px; }
 QPushButton#bigPrimary { background: #f08fae; border-color: #f08fae; color: #3a1f2e; padding: 14px 34px; font-family: "Nunito"; font-size: 22px; font-weight: 800; border-radius: 30px; border-width: 3px; }
 QPushButton#bigPrimary:hover { background: #f4a8c0; border-color: #f4a8c0; }
 QPushButton#bigPrimary:focus { border-color: #3a3150; }
 QPushButton#bigPrimary:disabled { background: #f6f0fc; border-color: #f6f0fc; color: #a9a0bd; }
-QPushButton#tab { background: transparent; color: #7d7394; border: 2px solid transparent; border-radius: 22px; padding: 8px 14px; font-family: "Nunito"; font-size: 16px; font-weight: 700; }
+QPushButton#tab { background: transparent; color: #7d7394; border: 2px solid transparent; border-radius: 20px; padding: 8px 14px; font-family: "Nunito"; font-size: 16px; font-weight: 700; }
 QPushButton#tab:hover { color: #3a3150; background: #ece4f6; }
 QPushButton#tab[on="true"] { background: #3a3150; color: #ffffff; border-color: #3a3150; }
 QPushButton#tab:focus { background: #f08fae; color: #3a1f2e; border-color: #3a3150; }
@@ -89,15 +89,15 @@ QPushButton#subtab { background: transparent; color: #7d7394; border: 2px solid 
 QPushButton#subtab:hover { color: #3a3150; background: #ece4f6; }
 QPushButton#subtab[on="true"] { background: #3a3150; color: #ffffff; border-color: #3a3150; }
 QPushButton#subtab:focus { background: #f08fae; color: #3a1f2e; border-color: #3a3150; }
-QPushButton#chip { background: #ffffff; border: 2px solid #eee7f4; border-radius: 24px; padding: 0; }
+QPushButton#chip { background: #ffffff; border: 2px solid #eee7f4; border-radius: 16px; padding: 0; }
 QPushButton#chip:hover, QPushButton#chip[open="true"] { background: #ffffff; border-color: #f08fae; }
 QPushButton#chip:focus { border-color: #3a3150; }
-QPushButton#pane { background: transparent; color: #3a3150; text-align: left; padding: 8px 14px; border: 2px solid transparent; border-radius: 26px; font-family: "Nunito"; font-size: 18px; font-weight: 700; }
+QPushButton#pane { background: transparent; color: #3a3150; text-align: left; padding: 8px 14px; border: 2px solid transparent; border-radius: 25px; font-family: "Nunito"; font-size: 18px; font-weight: 700; }
 QPushButton#pane:hover { background: #ece4f6; }
 QPushButton#pane[on="true"] { background: #3a3150; color: #ffffff; border-color: #3a3150; }
 QPushButton#pane:focus { border-color: #f08fae; }
 QPushButton#pane[on="true"]:focus { border-color: #f08fae; }
-QPushButton#option { background: #f6f0fc; text-align: left; padding: 12px 18px; border-radius: 20px; border: 3px solid #f6f0fc; }
+QPushButton#option { background: #f6f0fc; text-align: left; padding: 12px 18px; border-radius: 22px; border: 3px solid #f6f0fc; }
 QPushButton#option:hover { background: #ece4f6; border-color: #ece4f6; }
 QPushButton#option:focus { background: #fbe3ec; border-color: #f08fae; }
 QPushButton#mode { background: #f6f0fc; text-align: left; padding: 13px 18px; border-radius: 20px; border: 3px solid #f6f0fc; }
@@ -107,7 +107,7 @@ QPushButton#choice { background: #f6f0fc; text-align: left; padding: 11px 16px; 
 QPushButton#choice:hover { background: #ece4f6; border-color: #ece4f6; }
 QPushButton#choice[on="true"] { border-color: #f08fae; background: #fbe3ec; }
 QPushButton#choice:focus { background: #fbe3ec; border-color: #f08fae; }
-QPushButton#pick { padding: 7px 14px; font-size: 15px; border-radius: 22px; }
+QPushButton#pick { padding: 7px 14px; font-size: 15px; border-radius: 18px; }
 QPushButton#remove { background: rgba(58, 49, 80, 210); border: 2px solid rgba(255, 255, 255, 90); border-radius: 16px; padding: 0; color: #ffffff; }
 QPushButton#remove:hover { background: #f2a39a; border-color: #ffffff; color: #3a1f2e; }
 QToolButton#coverchoice { background: #f6f0fc; color: #3a3150; border: 3px solid #f6f0fc; border-radius: 18px; padding: 8px 4px; font-weight: 700; font-size: 14px; }

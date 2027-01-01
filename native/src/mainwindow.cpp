@@ -1010,7 +1010,7 @@ void MainWindow::refreshTopBar() {
     return;
   }
   pcChip_->show();
-  const QString name = chipName_->fontMetrics().elidedText(host->name, Qt::ElideRight, 110);
+  const QString name = chipName_->fontMetrics().elidedText(host->name, Qt::ElideRight, 170);
   chipName_->setText(name);
   pcChip_->setToolTip(host->name);
   // The button holds its mark and name in a layout, so it has to be sized to

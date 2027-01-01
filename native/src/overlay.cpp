@@ -20,7 +20,7 @@ QLabel#quiet { color: #7d7394; font-size: 14px; }
 QLabel#notice { color: #3a3150; font-size: 15px; font-weight: 700; }
 QLabel#num { font-family: "Fraunces"; font-size: 30px; font-weight: 600; color: #3a3150; }
 QLabel#numLabel { color: #7d7394; font-size: 12px; font-weight: 800; }
-QPushButton { background: #ece4f6; color: #3a3150; border: 3px solid #ece4f6; border-radius: 24px; padding: 8px 18px; font-family: "Nunito"; font-size: 15px; font-weight: 700; }
+QPushButton { background: #ece4f6; color: #3a3150; border: 3px solid #ece4f6; border-radius: 20px; padding: 8px 18px; font-family: "Nunito"; font-size: 15px; font-weight: 700; }
 QPushButton:hover { background: #e2d7f0; border-color: #e2d7f0; }
 QPushButton:focus { background: #f08fae; border-color: #3a3150; color: #3a1f2e; }
 QPushButton#plain { background: transparent; color: #7d7394; border-color: transparent; padding: 4px 10px; }
