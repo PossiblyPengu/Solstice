@@ -312,6 +312,8 @@ void Config::fromJson(const QJsonObject &object) {
   packetSize = qBound(0, object.value(QStringLiteral("packetSize")).toInt(0), 65535);
   const QString storedRole = object.value(QStringLiteral("role")).toString();
   role = (storedRole == QLatin1String("host") || storedRole == QLatin1String("client")) ? storedRole : QString();
+  const QString storedLook = object.value(QStringLiteral("look")).toString(QStringLiteral("cloud"));
+  look = storedLook == QLatin1String("dusk") ? QStringLiteral("dusk") : QStringLiteral("cloud");
 }
 
 QJsonObject Config::toJson() const {
@@ -383,6 +385,7 @@ QJsonObject Config::toJson() const {
   out.insert(QStringLiteral("packetSize"), packetSize);
   if (role.isEmpty()) out.insert(QStringLiteral("role"), QJsonValue::Null);
   else out.insert(QStringLiteral("role"), role);
+  out.insert(QStringLiteral("look"), look == QLatin1String("dusk") ? QStringLiteral("dusk") : QStringLiteral("cloud"));
   return out;
 }
 

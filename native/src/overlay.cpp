@@ -1,6 +1,7 @@
 #include "overlay.h"
 
 #include "battery.h"
+#include "theme.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -12,29 +13,33 @@
 
 namespace {
 const char *kCardStyle = R"(
-QWidget { background: transparent; color: #3a3150; }
-QLabel#oname { font-family: "Fraunces"; font-size: 24px; font-weight: 600; color: #3a3150; }
-QLabel#ohost { color: #7d7394; font-size: 15px; }
-QLabel#elapsed { font-family: "Fraunces"; font-size: 20px; font-weight: 600; color: #b24e74; }
-QLabel#quiet { color: #7d7394; font-size: 14px; }
-QLabel#notice { color: #3a3150; font-size: 15px; font-weight: 700; }
-QLabel#num { font-family: "Fraunces"; font-size: 30px; font-weight: 600; color: #3a3150; }
-QLabel#numLabel { color: #7d7394; font-size: 12px; font-weight: 800; }
-QPushButton { background: #ece4f6; color: #3a3150; border: 3px solid #ece4f6; border-radius: 20px; padding: 8px 18px; font-family: "Nunito"; font-size: 15px; font-weight: 700; }
-QPushButton:hover { background: #e2d7f0; border-color: #e2d7f0; }
-QPushButton:focus { background: #f08fae; border-color: #3a3150; color: #3a1f2e; }
-QPushButton#plain { background: transparent; color: #7d7394; border-color: transparent; padding: 4px 10px; }
-QPushButton#plain:hover { background: #ece4f6; color: #3a3150; }
-QPushButton#plain:focus { background: #f08fae; border-color: #3a3150; color: #3a1f2e; }
-QPushButton#primary { background: #f08fae; border-color: #f08fae; color: #3a1f2e; }
-QPushButton#primary:hover { background: #f4a8c0; border-color: #f4a8c0; }
-QPushButton#primary:focus { background: #f08fae; border-color: #3a3150; }
-QPushButton#danger { background: #fbe3ec; border-color: #f2a39a; color: #8f3145; }
-QPushButton#danger:hover { background: #f2a39a; border-color: #f2a39a; color: #4a221c; }
-QPushButton#danger:focus { background: #f2a39a; border-color: #3a3150; color: #3a1f2e; }
+QWidget { background: transparent; color: @text; }
+QLabel#oname { font-family: "Fraunces"; font-size: 24px; font-weight: 600; color: @text; }
+QLabel#ohost { color: @muted; font-size: 15px; }
+QLabel#elapsed { font-family: "Fraunces"; font-size: 20px; font-weight: 600; color: @accentDeep; }
+QLabel#quiet { color: @muted; font-size: 14px; }
+QLabel#notice { color: @text; font-size: 15px; font-weight: 700; }
+QLabel#num { font-family: "Fraunces"; font-size: 30px; font-weight: 600; color: @text; }
+QLabel#numLabel { color: @muted; font-size: 12px; font-weight: 800; }
+QPushButton { background: @raised; color: @text; border: 3px solid @raised; border-radius: 20px; padding: 8px 18px; font-family: "Nunito"; font-size: 15px; font-weight: 700; }
+QPushButton:hover { background: @raisedHi; border-color: @raisedHi; }
+QPushButton:focus { background: @accent; border-color: @accentInk; color: @accentInk; }
+QPushButton#plain { background: transparent; color: @muted; border-color: transparent; padding: 4px 10px; }
+QPushButton#plain:hover { background: @raised; color: @text; }
+QPushButton#plain:focus { background: @accent; border-color: @accentInk; color: @accentInk; }
+QPushButton#primary { background: @accent; border-color: @accent; color: @accentInk; }
+QPushButton#primary:hover { background: @accentHi; border-color: @accentHi; }
+QPushButton#primary:focus { background: @accent; border-color: @accentInk; }
+QPushButton#danger { background: @surface; border-color: @line; color: @danger; }
+QPushButton#danger:hover { background: @accentSoft; border-color: @warn; }
+QPushButton#danger:focus { background: @warn; border-color: @accentInk; color: @accentInk; }
 QPushButton#op { padding: 10px 14px; border-radius: 22px; }
-QPushButton#op[on="true"] { background: #fbe3ec; border-color: #f08fae; color: #3a3150; }
+QPushButton#op[on="true"] { background: @accentSoft; border-color: @accent; color: @text; }
 )";
+
+QString cardStyle() {
+  return Theme::resolveColors(QString::fromLatin1(kCardStyle));
+}
 
 void repolish(QWidget *widget) {
   widget->style()->unpolish(widget);
@@ -65,7 +70,7 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   setAttribute(Qt::WA_TranslucentBackground, true);
   setFixedWidth(500);
   resize(500, 366);
-  setStyleSheet(QString::fromLatin1(kCardStyle));
+  setStyleSheet(cardStyle());
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(26, 24, 26, 22);
   layout->setSpacing(9);
@@ -173,9 +178,14 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
 void OverlayWindow::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(QColor(0xee, 0xe7, 0xf4), 1.0));
-  painter.setBrush(QColor(255, 255, 255, 248));
+  painter.setPen(QPen(Theme::Line, 1.0));
+  painter.setBrush(Theme::Surface);
   painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 30.0, 30.0);
+}
+
+void OverlayWindow::refreshTheme() {
+  setStyleSheet(cardStyle());
+  update();
 }
 
 void OverlayWindow::showConfirm(bool quitting) {
@@ -272,7 +282,7 @@ StatsCard::StatsCard(QWidget *parent) : QWidget(parent) {
   setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
   setAttribute(Qt::WA_TranslucentBackground, true);
   setFixedSize(376, 196);
-  setStyleSheet(QString::fromLatin1(kCardStyle));
+  setStyleSheet(cardStyle());
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(26, 22, 26, 22);
   layout->setSpacing(10);
@@ -311,9 +321,14 @@ StatsCard::StatsCard(QWidget *parent) : QWidget(parent) {
 void StatsCard::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(QColor(0xee, 0xe7, 0xf4), 1.0));
-  painter.setBrush(QColor(255, 255, 255, 248));
+  painter.setPen(QPen(Theme::Line, 1.0));
+  painter.setBrush(Theme::Surface);
   painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 26.0, 26.0);
+}
+
+void StatsCard::refreshTheme() {
+  setStyleSheet(cardStyle());
+  update();
 }
 
 void StatsCard::setStats(const StatsInfo &stats) {
@@ -352,7 +367,7 @@ NoticeCard::NoticeCard(QWidget *parent) : QWidget(parent) {
   setAttribute(Qt::WA_ShowWithoutActivating, true);
   setAttribute(Qt::WA_TransparentForMouseEvents, true);
   setFocusPolicy(Qt::NoFocus);
-  setStyleSheet(QString::fromLatin1(kCardStyle));
+  setStyleSheet(cardStyle());
   auto *layout = new QHBoxLayout(this);
   layout->setContentsMargins(22, 14, 22, 14);
   text_ = new QLabel(QString(), this);
@@ -372,7 +387,12 @@ void NoticeCard::showNotice(const QString &text) {
 void NoticeCard::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(QColor(0xf0, 0x8f, 0xae), 2.0));
-  painter.setBrush(QColor(255, 255, 255, 248));
+  painter.setPen(QPen(Theme::Accent, 2.0));
+  painter.setBrush(Theme::Surface);
   painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 22.0, 22.0);
+}
+
+void NoticeCard::refreshTheme() {
+  setStyleSheet(cardStyle());
+  update();
 }

@@ -42,22 +42,24 @@ jobs:
 
       - name: Look at the window
         run: |
-          mkdir -p shots
+          mkdir -p shots shots-dusk
           xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --shots shots
-          ls -la shots
+          SOLSTICE_LOOK=dusk xvfb-run -a -s '-screen 0 1280x800x24' native/build/solstice --shots shots-dusk
+          ls -la shots shots-dusk
 
       - name: Keep the pictures on the screenshots branch
         if: github.event_name == 'push'
         run: |
           set -e
-          rm -rf /tmp/shots && cp -r shots /tmp/shots
+          rm -rf /tmp/shots && cp -r shots /tmp/shots && cp -r shots-dusk /tmp/shots-dusk
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout --orphan shots-build
           git rm -rf --cached . >/dev/null
           find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
           cp -r /tmp/shots ./shots
-          git add shots
+          cp -r /tmp/shots-dusk ./shots-dusk
+          git add shots shots-dusk
           git commit -m "Review the window's screens"
           git push -f origin HEAD:refs/heads/screenshots
 
@@ -65,7 +67,9 @@ jobs:
         if: always()
         with:
           name: native-screens
-          path: shots/*.png
+          path: |
+            shots/*.png
+            shots-dusk/*.png
           if-no-files-found: ignore
 
   # The Windows window builds and moves between its tabs on its own, without

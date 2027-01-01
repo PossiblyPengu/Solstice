@@ -156,6 +156,7 @@ private:
   void setUpdateStatus(const QString &text);
   void refreshUpdateChip();
   void setReleaseNotes(const QString &version, const QString &url, const QString &body);
+  void applyLook();
   QString formatLastPlayed(qint64 at) const;
   QString qualityText(const QString &mode) const;
   QString gameArt(const QString &hostId, const QString &game) const;
@@ -180,6 +181,7 @@ private:
   QPushButton *pcChip_ = nullptr;
   Theme::SunMark *chipMark_ = nullptr;
   QLabel *chipName_ = nullptr;
+  QLabel *brandLabel_ = nullptr;
   BatteryIndicator *topBattery_ = nullptr;
   BatteryMonitor *batteryMonitor_ = nullptr;
 

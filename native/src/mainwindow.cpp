@@ -184,6 +184,7 @@ QString paneIconName(const QString &id) {
   if (id == QLatin1String("quality")) return QStringLiteral("sliders");
   if (id == QLatin1String("controls")) return QStringLiteral("gamepad");
   if (id == QLatin1String("stream")) return QStringLiteral("play");
+  if (id == QLatin1String("look")) return QStringLiteral("sun");
   if (id == QLatin1String("backup")) return QStringLiteral("archive");
   if (id == QLatin1String("updates")) return QStringLiteral("download");
   if (id == QLatin1String("diagnostics")) return QStringLiteral("pulse");
@@ -194,6 +195,7 @@ Theme::Pastel pastelForPane(const QString &id) {
   if (id == QLatin1String("quality")) return Theme::pastelAt(5); // lavender
   if (id == QLatin1String("controls")) return Theme::pastelAt(3); // mint
   if (id == QLatin1String("stream")) return Theme::pastelAt(4); // sky
+  if (id == QLatin1String("look")) return Theme::pastelAt(7); // rose
   if (id == QLatin1String("backup")) return Theme::pastelAt(1); // butter
   if (id == QLatin1String("updates")) return Theme::pastelAt(6); // pink
   if (id == QLatin1String("diagnostics")) return Theme::pastelAt(0); // peach
@@ -745,8 +747,10 @@ QWidget *MainWindow::buildTopBar() {
   auto *layout = new QHBoxLayout(bar);
   layout->setContentsMargins(40, 0, 40, 0);
   layout->setSpacing(6);
-  auto *brand = Theme::label(QStringLiteral("Solstice<span style=\"color:#f08fae\">.</span>"), QStringLiteral("brand"), bar);
+  auto *brand = Theme::label(QStringLiteral("Solstice<span style=\"color:%1\">.</span>").arg(Theme::Accent.name()),
+                             QStringLiteral("brand"), bar);
   brand->setTextFormat(Qt::RichText);
+  brandLabel_ = brand;
   layout->addWidget(brand);
   layout->addSpacing(22);
   auto addTab = [&](const QString &text, const QString &iconName, int pastelIndex) {
@@ -899,6 +903,7 @@ QWidget *MainWindow::buildSettingsPage() {
     {QStringLiteral("quality"), QStringLiteral("Stream quality")},
     {QStringLiteral("controls"), QStringLiteral("Controls")},
     {QStringLiteral("stream"), QStringLiteral("While streaming")},
+    {QStringLiteral("look"), QStringLiteral("Look and feel")},
     {QStringLiteral("backup"), QStringLiteral("Backup")},
     {QStringLiteral("updates"), QStringLiteral("Updates")},
     {QStringLiteral("diagnostics"), QStringLiteral("Diagnostics")},
@@ -1682,7 +1687,7 @@ void MainWindow::rebuildDetail() {
     auto *timer = Theme::label(QStringLiteral("Streaming — %1").arg(formatStreamTime(streamElapsed())),
                                QStringLiteral("rowTitle"), body);
     timer->setObjectName(QStringLiteral("streamStatus"));
-    timer->setStyleSheet(QStringLiteral("color: #b24e74; font-weight: 700;"));
+    timer->setStyleSheet(QStringLiteral("color: %1; font-weight: 700;").arg(Theme::AccentDeep.name()));
     column->addWidget(timer);
   }
 
@@ -2071,7 +2076,7 @@ void MainWindow::showPcMenu() {
     row->addWidget(address);
     if (host.id == config_->hostId) {
       auto *current = Theme::label(QStringLiteral("Current"), QString(), item);
-      current->setStyleSheet(QStringLiteral("color: #b24e74; font-weight: 700;"));
+      current->setStyleSheet(QStringLiteral("color: %1; font-weight: 700;").arg(Theme::AccentDeep.name()));
       row->addWidget(current);
     }
     action->setDefaultWidget(item);
@@ -3026,6 +3031,35 @@ void MainWindow::rebuildSettingsPane() {
     return;
   }
 
+  if (settingsPane_ == QLatin1String("look")) {
+    settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("Look and feel"), QStringLiteral("section"), body));
+    auto *lead = Theme::label(QStringLiteral("Solstice shares its colours, fonts and shapes with Arcadia and Deckhand. Cloud is the light pastel look; Dusk is the same pastels on a deep violet for playing in the dark."), QStringLiteral("muted"), body);
+    lead->setWordWrap(true);
+    settingsBodyLayout_->addWidget(lead);
+    QVBoxLayout *rows = nullptr;
+    QFrame *card = makeCard(body, &rows, 20, 8, 0);
+    const bool dusk = config_->look == QLatin1String("dusk");
+    auto *colours = Theme::button(dusk ? QStringLiteral("Dusk  \u203a") : QStringLiteral("Cloud  \u203a"), QStringLiteral("pick"), card);
+    connect(colours, &QPushButton::clicked, this, [this]() {
+      chooseValue(QStringLiteral("Colours"),
+                  {{QStringLiteral("cloud"), QStringLiteral("Cloud — light pastels")},
+                   {QStringLiteral("dusk"), QStringLiteral("Dusk — pastels in the dark")}},
+                  config_->look, [this](const QString &value) {
+                    config_->look = value == QLatin1String("dusk") ? QStringLiteral("dusk") : QStringLiteral("cloud");
+                    config_->save();
+                    applyLook();
+                  });
+    });
+    rows->addWidget(Theme::row(QStringLiteral("Colours"),
+      QStringLiteral("Cloud is light pastels; Dusk is the same pastels on a deep violet. The change applies straight away."), colours, card));
+    settingsBodyLayout_->addWidget(card);
+    auto *note = Theme::label(QStringLiteral("Both schemes are Arcadia's: the same pastel cards, white or dark surfaces and one pink accent, sized for the Deck's screen."),
+                              QStringLiteral("muted"), body);
+    note->setWordWrap(true);
+    settingsBodyLayout_->addWidget(note);
+    return;
+  }
+
   if (settingsPane_ == QLatin1String("backup")) {
     settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("Backup"), QStringLiteral("section"), body));
     auto *quiet = Theme::label(QStringLiteral("Save your PCs, quality presets, each game's preset, input choices and launch command, pins and recent games to a JSON file, and load it on another Deck."),
@@ -3055,8 +3089,7 @@ void MainWindow::rebuildSettingsPane() {
         return;
       }
       notify(QStringLiteral("Settings restored."));
-      rebuildAll();
-      rebuildSettingsPane();
+      applyLook();
     });
     rows->addWidget(Theme::row(QStringLiteral("Load backup"),
       QStringLiteral("Replace these settings with a backup file. Only a valid Solstice backup is accepted."), loadBackup, card));
@@ -3213,11 +3246,12 @@ void MainWindow::rebuildSettingsPane() {
       notes->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
       notes->document()->setDefaultFont(notesFont);
       notes->document()->setDefaultStyleSheet(QStringLiteral(
-        "body { color: #3a3150; }"
-        "h1, h2, h3, h4 { color: #3a3150; }"
-        "a { color: #b24e74; }"));
+        "body { color: %1; }"
+        "h1, h2, h3, h4 { color: %1; }"
+        "a { color: %2; }").arg(Theme::Text.name(), Theme::AccentDeep.name()));
       notes->setStyleSheet(QStringLiteral(
-        "QTextBrowser { background: #f6f0fc; border: 2px solid #eee7f4; border-radius: 20px; padding: 12px 16px; color: #3a3150; }"));
+        "QTextBrowser { background: %1; border: 2px solid %2; border-radius: 20px; padding: 12px 16px; color: %3; }")
+        .arg(Theme::MenuRaised.name(), Theme::Line.name(), Theme::Text.name()));
       notes->setMarkdown(releaseNotes_);
       const int needed = static_cast<int>(measure.size().height()) + 36;
       notes->setFixedHeight(qBound(84, needed, 260));
@@ -4050,7 +4084,7 @@ void MainWindow::showScannedGames() {
   if (!errors.isEmpty()) {
     auto *warning = Theme::label(errors.join(QStringLiteral("  ")), QString(), sheet);
     warning->setWordWrap(true);
-    warning->setStyleSheet(QStringLiteral("color: #a84355; font-weight: 700;"));
+    warning->setStyleSheet(QStringLiteral("color: %1; font-weight: 700;").arg(Theme::WarnDeep.name()));
     sheet->content()->addWidget(warning);
   }
   auto *scroll = new QScrollArea(sheet);
@@ -5101,6 +5135,21 @@ void MainWindow::refreshUpdateChip() {
   const bool available = !latestVersion_.isEmpty() && !latestAsset_.isEmpty();
   updateChip_->setVisible(available);
   if (available) updateChip_->setText(QStringLiteral("Update %1").arg(latestVersion_));
+}
+
+void MainWindow::applyLook() {
+  config_->look = config_->look == QLatin1String("dusk") ? QStringLiteral("dusk") : QStringLiteral("cloud");
+  Theme::setLook(config_->look);
+  Theme::apply(qApp);
+  if (brandLabel_) {
+    brandLabel_->setText(QStringLiteral("Solstice<span style=\"color:%1\">.</span>").arg(Theme::Accent.name()));
+  }
+  if (overlay_) overlay_->refreshTheme();
+  if (statsCard_) statsCard_->refreshTheme();
+  if (noticeCard_) noticeCard_->refreshTheme();
+  if (topBattery_) topBattery_->update();
+  rebuildAll();
+  update();
 }
 
 void MainWindow::setReleaseNotes(const QString &version, const QString &url, const QString &body) {

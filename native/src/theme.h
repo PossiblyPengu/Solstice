@@ -24,28 +24,33 @@ class QVBoxLayout;
 
 // Solstice follows Arcadia's design language (Arcadia DESIGN.md): a pale lavender
 // ground, white cards, soft pastels, rounded shapes, plum text and one pink accent.
+// Its two schemes are Arcadia's cloud (light pastels) and dusk (pastels in the dark).
 namespace Theme {
 
-inline const QColor Ground{0xf4, 0xef, 0xf8};
-inline const QColor Surface{0xff, 0xff, 0xff};
-inline const QColor Raised{0xec, 0xe4, 0xf6};
-inline const QColor RaisedHi{0xe2, 0xd7, 0xf0};
-inline const QColor MenuRaised{0xf6, 0xf0, 0xfc};
-inline const QColor Line{0xee, 0xe7, 0xf4};
-inline const QColor Text{0x3a, 0x31, 0x50};
-inline const QColor Muted{0x7d, 0x73, 0x94};
-inline const QColor Faint{0xa9, 0xa0, 0xbd};
-inline const QColor Accent{0xf0, 0x8f, 0xae};
-inline const QColor AccentHi{0xf4, 0xa8, 0xc0};
-inline const QColor AccentSoft{0xfb, 0xe3, 0xec};
-inline const QColor AccentInk{0x3a, 0x1f, 0x2e};
-inline const QColor AccentDeep{0xb2, 0x4e, 0x74};
-inline const QColor Ok{0x86, 0xbf, 0x7f};
-inline const QColor OkInk{0x1d, 0x3a, 0x1a};
-inline const QColor OkDeep{0x4d, 0x8a, 0x47};
-inline const QColor Warn{0xd9, 0x70, 0x7f};
-inline const QColor WarnDeep{0xa8, 0x43, 0x55};
-inline const QColor Pill{0x3a, 0x31, 0x50};
+inline QColor Ground{0xf4, 0xef, 0xf8};
+inline QColor Surface{0xff, 0xff, 0xff};
+inline QColor Raised{0xec, 0xe4, 0xf6};
+inline QColor RaisedHi{0xe2, 0xd7, 0xf0};
+inline QColor MenuRaised{0xf6, 0xf0, 0xfc};
+inline QColor Line{0xee, 0xe7, 0xf4};
+inline QColor Text{0x3a, 0x31, 0x50};
+inline QColor Muted{0x7d, 0x73, 0x94};
+inline QColor Faint{0xa9, 0xa0, 0xbd};
+inline QColor Accent{0xf0, 0x8f, 0xae};
+inline QColor AccentHi{0xf4, 0xa8, 0xc0};
+inline QColor AccentSoft{0xfb, 0xe3, 0xec};
+inline QColor AccentInk{0x3a, 0x1f, 0x2e};
+inline QColor AccentDeep{0xb2, 0x4e, 0x74};
+inline QColor AccentSoftText{0x3a, 0x1f, 0x2e};
+inline QColor Ok{0x86, 0xbf, 0x7f};
+inline QColor OkInk{0x1d, 0x3a, 0x1a};
+inline QColor OkDeep{0x4d, 0x8a, 0x47};
+inline QColor Warn{0xd9, 0x70, 0x7f};
+inline QColor WarnDeep{0xa8, 0x43, 0x55};
+inline QColor Pill{0x3a, 0x31, 0x50};
+inline QColor PillText{0xff, 0xff, 0xff};
+inline QColor Danger{0xc0, 0x56, 0x6a};
+inline QColor Scroll{0xd4, 0xce, 0xe0};
 
 struct Pastel {
   QColor fill;
@@ -53,6 +58,12 @@ struct Pastel {
 };
 
 void apply(QApplication *app);
+// Switches every colour between Arcadia's two schemes ("cloud" or "dusk").
+void setLook(const QString &look);
+QString look();
+bool isDusk();
+// Replaces the @colour tokens a stylesheet template uses with the scheme's colours.
+QString resolveColors(QString style);
 
 // The pastel pair for a name, the same one for the same name every time.
 int toneFor(const QString &name);

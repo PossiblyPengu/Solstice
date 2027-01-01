@@ -21,6 +21,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QPointer>
@@ -190,6 +191,17 @@ int selfTest() {
   qunsetenv("SOLSTICE_POWER_SUPPLY_DIR");
 #endif
   QDir(batteryRoot).removeRecursively();
+  Theme::setLook(QStringLiteral("dusk"));
+  if (!Theme::isDusk() || Theme::Ground.name() != QLatin1String("#1f1d2e")
+      || !Theme::resolveColors(QStringLiteral("color: @accent;")).contains(Theme::Accent.name())) {
+    qCritical() << "dusk colour scheme failed";
+    return 1;
+  }
+  Theme::setLook(QStringLiteral("cloud"));
+  if (Theme::isDusk() || Theme::Ground.name() != QLatin1String("#f4eff8")) {
+    qCritical() << "cloud colour scheme failed";
+    return 1;
+  }
   qInfo() << "self-test passed";
   return 0;
 }
@@ -305,6 +317,8 @@ void runShotTest(MainWindow &window, QApplication &app, const QString &folder) {
     {QStringLiteral("wait"), QStringLiteral("settings-quality")},
     {QStringLiteral("pane"), QStringLiteral("Controls")},
     {QStringLiteral("wait"), QStringLiteral("settings-controls")},
+    {QStringLiteral("pane"), QStringLiteral("Look and feel")},
+    {QStringLiteral("wait"), QStringLiteral("settings-look")},
     {QStringLiteral("pane"), QStringLiteral("While streaming")},
     {QStringLiteral("wait"), QStringLiteral("settings-stream")},
     {QStringLiteral("pane"), QStringLiteral("Backup")},
@@ -381,6 +395,12 @@ void runUiTest(MainWindow &window, QApplication &app) {
     {QStringLiteral("pane"), QStringLiteral("Updates")},
     {QStringLiteral("pane"), QStringLiteral("Stream quality")},
     {QStringLiteral("pane"), QStringLiteral("Controls")},
+    {QStringLiteral("pane"), QStringLiteral("Look and feel")},
+    {QStringLiteral("pick"), QStringLiteral("Cloud  \u203a")},
+    {QStringLiteral("choice"), QStringLiteral("Dusk — pastels in the dark")},
+    {QStringLiteral("pane"), QStringLiteral("Look and feel")},
+    {QStringLiteral("pick"), QStringLiteral("Dusk  \u203a")},
+    {QStringLiteral("choice"), QStringLiteral("Cloud — light pastels")},
     {QStringLiteral("pane"), QStringLiteral("While streaming")},
     {QStringLiteral("pane"), QStringLiteral("Backup")},
     {QStringLiteral("pane"), QStringLiteral("Diagnostics")},
@@ -428,7 +448,15 @@ void runUiTest(MainWindow &window, QApplication &app) {
       }
       for (QPushButton *button : window.findChildren<QPushButton *>()) {
         if (!button->isVisible() || !button->isEnabled()) continue;
-        if (button->objectName() != plan.first || button->text() != plan.second) continue;
+        if (button->objectName() != plan.first) continue;
+        if (button->text() != plan.second) {
+          // A choice button carries its words in the label inside it.
+          bool named = false;
+          for (QLabel *inside : button->findChildren<QLabel *>()) {
+            if (inside->text() == plan.second) { named = true; break; }
+          }
+          if (!named) continue;
+        }
         note(QStringLiteral("click %1").arg(plan.second));
         button->click();
         note(QStringLiteral("click %1 done").arg(plan.second));
@@ -535,6 +563,10 @@ int main(int argc, char **argv) {
   }
 
   Config config;
+  const QString lookOverride = qEnvironmentVariable("SOLSTICE_LOOK");
+  if (lookOverride == QLatin1String("cloud") || lookOverride == QLatin1String("dusk")) config.look = lookOverride;
+  Theme::setLook(config.look);
+  Theme::apply(&app);
   Engine engine;
   HostManager host;
   GlobalHotkeys hotkeys;

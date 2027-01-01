@@ -73,6 +73,7 @@ public:
   bool touchscreenTrackpad = false;
   int packetSize = 0;
   QString role;
+  QString look = QStringLiteral("cloud");
 
   Host *selectedHost();
   const Host *selectedHost() const;

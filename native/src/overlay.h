@@ -17,6 +17,7 @@ public:
   void setSession(const QString &app, const QString &host, const QString &mode, const QString &detail);
   void setElapsed(qint64 seconds);
   void setBattery(bool present, int percent, bool charging);
+  void refreshTheme();
   void setReconnect(int attempt);
   void setConfirmQuit(bool on) { confirmQuit_ = on; }
   void setShortcutHint(const QString &text);
@@ -66,6 +67,7 @@ class StatsCard : public QWidget {
 public:
   explicit StatsCard(QWidget *parent = nullptr);
   void setStats(const StatsInfo &stats);
+  void refreshTheme();
 
 protected:
   void paintEvent(QPaintEvent *event) override;
@@ -87,6 +89,7 @@ class NoticeCard : public QWidget {
 public:
   explicit NoticeCard(QWidget *parent = nullptr);
   void showNotice(const QString &text);
+  void refreshTheme();
 
 protected:
   void paintEvent(QPaintEvent *event) override;
