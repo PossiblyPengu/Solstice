@@ -3859,7 +3859,7 @@ void MainWindow::rebuildHostGames() {
       overlap->addWidget(tile, 0, 0);
       if (!app.id.isEmpty()) {
         auto *remove = Theme::button(QString(), QStringLiteral("remove"), box);
-        remove->setIcon(Theme::icon(QStringLiteral("close"), Theme::Text, 14));
+        remove->setIcon(Theme::icon(QStringLiteral("close"), Theme::PillText, 14));
         remove->setIconSize(QSize(14, 14));
         remove->setFixedSize(28, 28);
         remove->setToolTip(QStringLiteral("Stop offering %1").arg(app.name));
