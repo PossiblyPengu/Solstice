@@ -595,7 +595,7 @@ jobs:
           Remove-Item -Recurse -Force native\host-engine -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force native\host-engine | Out-Null
           Copy-Item (Join-Path $sunshine.Directory.FullName '*') native\host-engine -Recurse -Force
-          Set-Content native\host-engine\version.txt 'v2026.914.233613'
+          Set-Content native\host-engine\version.txt 'v2026.914.233613-solstice.1'
           if (-not (Test-Path native\host-engine\tools\sunshinesvc.exe)) { throw 'The Sunshine build is missing tools\sunshinesvc.exe.' }
           if (-not (Test-Path native\host-engine\assets)) { throw 'The Sunshine build is missing its assets.' }
 
