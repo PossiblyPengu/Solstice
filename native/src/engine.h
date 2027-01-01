@@ -179,6 +179,7 @@ private:
   StreamOptions switchOptions_;
   int reconnectAttempts_ = 0;
   QString lastStreamError_;
+  QString qmlError_;
   QString currentAddressForWake_;
   QString outputBuffer_;
   QString sdlStep_;

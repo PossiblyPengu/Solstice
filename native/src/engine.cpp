@@ -894,6 +894,7 @@ void Engine::startStream(const StreamOptions &options) {
   userStop_ = false;
   onScreen_ = false;
   lastStreamError_.clear();
+  qmlError_.clear();
   outputBuffer_.clear();
   sdlStep_.clear();
   sdlFailure_.clear();
@@ -908,12 +909,16 @@ void Engine::startStream(const StreamOptions &options) {
 
 void Engine::launchStream() {
   if (stopping_) return;
-  const Command command = commandFor(streamArgs(activeOptions_), {
+  // Moonlight's own dialogs are drawn with its Qt Quick Controls Material
+  // theme. Solstice gives it the night-sky background with a light ink on top
+  // and the sun gold for accents, so the words of an error it shows can be read.
+  const QHash<QString, QString> material = {
     {QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_BACKGROUND"), QStringLiteral("#0e1220")},
-    {QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_PRIMARY"), QStringLiteral("#0e1220")},
-    {QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_FOREGROUND"), QStringLiteral("#0e1220")},
+    {QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_PRIMARY"), QStringLiteral("#ffb938")},
+    {QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_FOREGROUND"), QStringLiteral("#f3f6fc")},
     {QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_ACCENT"), QStringLiteral("#ffb938")},
-  });
+  };
+  const Command command = commandFor(streamArgs(activeOptions_), material);
   if (command.program.isEmpty()) {
     const QString reason = QStringLiteral("The streaming engine is not installed.");
     StreamLog::finish(reason);
@@ -929,14 +934,12 @@ void Engine::launchStream() {
   // stream look failed, and a stream that already reached the screen would
   // skip looking for errors on the new try.
   lastStreamError_.clear();
+  qmlError_.clear();
   onScreen_ = false;
   streamProc_ = new QProcess(this);
   streamProc_->setProcessChannelMode(QProcess::SeparateChannels);
   QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-  environment.insert(QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_BACKGROUND"), QStringLiteral("#0e1220"));
-  environment.insert(QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_PRIMARY"), QStringLiteral("#0e1220"));
-  environment.insert(QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_FOREGROUND"), QStringLiteral("#0e1220"));
-  environment.insert(QStringLiteral("QT_QUICK_CONTROLS_MATERIAL_ACCENT"), QStringLiteral("#ffb938"));
+  for (auto it = material.begin(); it != material.end(); ++it) environment.insert(it.key(), it.value());
   streamProc_->setProcessEnvironment(environment);
 #ifdef Q_OS_UNIX
   streamProc_->setChildProcessModifier([]() { ::setpgid(0, 0); });
@@ -981,6 +984,15 @@ void Engine::launchStream() {
       launchStream();
       return;
     }
+    // A start that failed before the stream ever reached the screen, with the
+    // engine's own interface saying why: tell the user instead of retrying the
+    // same thing twice without a word.
+    bool launchFailure = false;
+    if (!onScreen_ && lastStreamError_.isEmpty() && !qmlError_.isEmpty()
+        && !stats_.hasFps && !stats_.hasMbps) {
+      lastStreamError_ = qmlError_;
+      launchFailure = true;
+    }
     const bool crashed = status != QProcess::NormalExit || code != 0;
     const bool hadError = !lastStreamError_.isEmpty();
     const bool quitting = quitting_;
@@ -1001,7 +1013,7 @@ void Engine::launchStream() {
       return;
     }
     const bool failed = hadError || crashed;
-    if (failed && reconnectAttempts_ < 2) {
+    if (failed && reconnectAttempts_ < 2 && !launchFailure) {
       reconnectAttempts_ += 1;
       reconnectTimer_->start(1200);
       return;
@@ -1015,8 +1027,10 @@ void Engine::launchStream() {
   });
   QPointer<QProcess> launched(streamProc_);
   streamProc_->start(command.program, command.args);
+  // Engines that report status say themselves when a frame is on the screen;
+  // the rest get the benefit of the doubt after a while.
   QTimer::singleShot(12000, this, [this, launched]() {
-    if (launched && streamProc_ == launched.data() && !onScreen_) {
+    if (launched && streamProc_ == launched.data() && !onScreen_ && !activeOptions_.statusEvents) {
       onScreen_ = true;
       emit sessionChanged();
     }
@@ -1063,6 +1077,13 @@ void Engine::feedStats(const QByteArray &chunk) {
         }
         continue;
       }
+    }
+    // Moonlight's interface writes a failed start (the PC not paired, not
+    // answering, the game not in its list) as an error line and then waits on
+    // its own dialog, so that line is all Solstice gets to hear of it.
+    if (!onScreen_ && line.startsWith(QStringLiteral("qml: "))) {
+      qmlError_ = line.mid(5).trimmed().left(400);
+      continue;
     }
     const QRegularExpression sdlRe(QStringLiteral(" - SDL \\w+ \\(\\d+\\): (.*)$"));
     const auto sdl = sdlRe.match(line);
@@ -1266,6 +1287,7 @@ void Engine::switchStreamPreset(const StreamOptions &options) {
     stopping_ = false;
     reconnectAttempts_ = 0;
     lastStreamError_.clear();
+    qmlError_.clear();
     cleanupError_.clear();
     cleanupSeen_ = false;
     outputBuffer_.clear();
