@@ -40,7 +40,7 @@ bool readNumber(const QString &path, qint64 *out) {
 }
 
 int textWidth() {
-  QFont font(QStringLiteral("Figtree"));
+  QFont font(QStringLiteral("Nunito"));
   font.setPixelSize(13);
   font.setWeight(QFont::DemiBold);
   return QFontMetrics(font).horizontalAdvance(QStringLiteral("100%"));
@@ -187,7 +187,7 @@ void BatteryIndicator::paintEvent(QPaintEvent *) {
   if (!present_) return;
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  const QColor ink(0xc7, 0xd0, 0xe6);
+  const QColor ink = Theme::Muted;
   const QRectF body(1.0, 4.0, 21.0, 14.0);
   painter.setPen(QPen(ink, 1.6));
   painter.setBrush(Qt::NoBrush);
@@ -199,15 +199,15 @@ void BatteryIndicator::paintEvent(QPaintEvent *) {
   const qreal innerRight = body.right() - 2.4;
   const qreal innerWidth = (innerRight - innerLeft) * percent_ / 100.0;
   if (innerWidth > 0.5) {
-    painter.setBrush(charging_ ? Theme::Sun : ink);
+    painter.setBrush(charging_ ? Theme::Accent : ink);
     painter.drawRoundedRect(QRectF(innerLeft, body.top() + 2.4, innerWidth, body.height() - 4.8), 1.2, 1.2);
   }
   if (charging_) {
     painter.setPen(Qt::NoPen);
-    painter.setBrush(Theme::SunInk);
+    painter.setBrush(Theme::AccentInk);
     painter.drawPath(boltPath());
   }
-  QFont font(QStringLiteral("Figtree"));
+  QFont font(QStringLiteral("Nunito"));
   font.setPixelSize(13);
   font.setWeight(QFont::DemiBold);
   painter.setFont(font);

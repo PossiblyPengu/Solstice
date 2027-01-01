@@ -12,25 +12,28 @@
 
 namespace {
 const char *kCardStyle = R"(
-QWidget { background: transparent; }
-QLabel#oname { font-family: "Outfit"; font-size: 20px; font-weight: 600; color: #eef1f8; }
-QLabel#ohost { color: #9aa5c2; font-size: 14px; }
-QLabel#elapsed { font-family: "Outfit"; font-size: 18px; font-weight: 600; color: #ffb938; }
-QLabel#quiet { color: #9aa5c2; font-size: 13px; }
-QLabel#notice { color: #eef1f8; font-size: 14px; font-weight: 600; }
-QLabel#num { font-family: "Outfit"; font-size: 28px; font-weight: 600; color: #eef1f8; }
-QLabel#numLabel { color: #9aa5c2; font-size: 12px; }
-QPushButton { background: #1b2440; color: #eef1f8; border: 1px solid #2a3554; border-radius: 11px; padding: 8px 14px; font-weight: 600; }
-QPushButton:hover { background: #233052; border-color: #3a4a75; }
-QPushButton:focus { border: 2px solid #eef1f8; }
-QPushButton#plain { background: transparent; color: #9aa5c2; border-color: transparent; padding: 4px 10px; }
-QPushButton#plain:hover { background: #19213a; color: #eef1f8; }
-QPushButton#primary { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #ffc65c, stop:1 #f5a623); color: #2a1c02; border-color: #ffd07a; }
-QPushButton#primary:hover { background: #ffca62; }
-QPushButton#danger { background: #e2654b; color: #240a04; border-color: #ff8b70; }
-QPushButton#danger:hover { background: #f0775d; }
-QPushButton#op { padding: 10px 14px; border-radius: 12px; }
-QPushButton#op[on="true"] { border-color: #ffb938; }
+QWidget { background: transparent; color: #3a3150; }
+QLabel#oname { font-family: "Fraunces"; font-size: 24px; font-weight: 600; color: #3a3150; }
+QLabel#ohost { color: #7d7394; font-size: 15px; }
+QLabel#elapsed { font-family: "Fraunces"; font-size: 20px; font-weight: 600; color: #b24e74; }
+QLabel#quiet { color: #7d7394; font-size: 14px; }
+QLabel#notice { color: #3a3150; font-size: 15px; font-weight: 700; }
+QLabel#num { font-family: "Fraunces"; font-size: 30px; font-weight: 600; color: #3a3150; }
+QLabel#numLabel { color: #7d7394; font-size: 12px; font-weight: 800; }
+QPushButton { background: #ece4f6; color: #3a3150; border: 3px solid #ece4f6; border-radius: 24px; padding: 8px 18px; font-family: "Nunito"; font-size: 15px; font-weight: 700; }
+QPushButton:hover { background: #e2d7f0; border-color: #e2d7f0; }
+QPushButton:focus { background: #f08fae; border-color: #3a3150; color: #3a1f2e; }
+QPushButton#plain { background: transparent; color: #7d7394; border-color: transparent; padding: 4px 10px; }
+QPushButton#plain:hover { background: #ece4f6; color: #3a3150; }
+QPushButton#plain:focus { background: #f08fae; border-color: #3a3150; color: #3a1f2e; }
+QPushButton#primary { background: #f08fae; border-color: #f08fae; color: #3a1f2e; }
+QPushButton#primary:hover { background: #f4a8c0; border-color: #f4a8c0; }
+QPushButton#primary:focus { background: #f08fae; border-color: #3a3150; }
+QPushButton#danger { background: #fbe3ec; border-color: #f2a39a; color: #8f3145; }
+QPushButton#danger:hover { background: #f2a39a; border-color: #f2a39a; color: #4a221c; }
+QPushButton#danger:focus { background: #f2a39a; border-color: #3a3150; color: #3a1f2e; }
+QPushButton#op { padding: 10px 14px; border-radius: 22px; }
+QPushButton#op[on="true"] { background: #fbe3ec; border-color: #f08fae; color: #3a3150; }
 )";
 
 void repolish(QWidget *widget) {
@@ -170,9 +173,9 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
 void OverlayWindow::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(QColor(42, 54, 84, 190), 1.0));
-  painter.setBrush(QColor(11, 16, 32, 246));
-  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 22.0, 22.0);
+  painter.setPen(QPen(QColor(0xee, 0xe7, 0xf4), 1.0));
+  painter.setBrush(QColor(255, 255, 255, 248));
+  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 30.0, 30.0);
 }
 
 void OverlayWindow::showConfirm(bool quitting) {
@@ -308,9 +311,9 @@ StatsCard::StatsCard(QWidget *parent) : QWidget(parent) {
 void StatsCard::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(QColor(42, 54, 84, 190), 1.0));
-  painter.setBrush(QColor(11, 16, 32, 246));
-  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 22.0, 22.0);
+  painter.setPen(QPen(QColor(0xee, 0xe7, 0xf4), 1.0));
+  painter.setBrush(QColor(255, 255, 255, 248));
+  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 26.0, 26.0);
 }
 
 void StatsCard::setStats(const StatsInfo &stats) {
@@ -369,7 +372,7 @@ void NoticeCard::showNotice(const QString &text) {
 void NoticeCard::paintEvent(QPaintEvent *) {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing, true);
-  painter.setPen(QPen(QColor(58, 74, 117, 220), 1.0));
-  painter.setBrush(QColor(11, 16, 32, 240));
-  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 16.0, 16.0);
+  painter.setPen(QPen(QColor(0xf0, 0x8f, 0xae), 2.0));
+  painter.setBrush(QColor(255, 255, 255, 248));
+  painter.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 22.0, 22.0);
 }

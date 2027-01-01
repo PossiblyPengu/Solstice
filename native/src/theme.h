@@ -22,36 +22,56 @@ class QPushButton;
 class QShowEvent;
 class QVBoxLayout;
 
-// What every Solstice window shares: the night sky it is set in, its one warm
-// colour, its type and its buttons.
+// Solstice follows Arcadia's design language (Arcadia DESIGN.md): a pale lavender
+// ground, white cards, soft pastels, rounded shapes, plum text and one pink accent.
 namespace Theme {
 
-inline const QColor Night{0x0e, 0x12, 0x20};
-inline const QColor Dusk{0x17, 0x1d, 0x30};
-inline const QColor Raise{0x22, 0x2a, 0x43};
-inline const QColor Line{0x30, 0x3a, 0x5a};
-inline const QColor Text{0xf1, 0xf2, 0xf7};
-inline const QColor Quiet{0xa7, 0xaf, 0xc8};
-inline const QColor Sun{0xff, 0xb9, 0x38};
-inline const QColor SunInk{0x25, 0x1a, 0x04};
-inline const QColor Ember{0xff, 0x85, 0x66};
+inline const QColor Ground{0xf4, 0xef, 0xf8};
+inline const QColor Surface{0xff, 0xff, 0xff};
+inline const QColor Raised{0xec, 0xe4, 0xf6};
+inline const QColor RaisedHi{0xe2, 0xd7, 0xf0};
+inline const QColor MenuRaised{0xf6, 0xf0, 0xfc};
+inline const QColor Line{0xee, 0xe7, 0xf4};
+inline const QColor Text{0x3a, 0x31, 0x50};
+inline const QColor Muted{0x7d, 0x73, 0x94};
+inline const QColor Faint{0xa9, 0xa0, 0xbd};
+inline const QColor Accent{0xf0, 0x8f, 0xae};
+inline const QColor AccentHi{0xf4, 0xa8, 0xc0};
+inline const QColor AccentSoft{0xfb, 0xe3, 0xec};
+inline const QColor AccentInk{0x3a, 0x1f, 0x2e};
+inline const QColor AccentDeep{0xb2, 0x4e, 0x74};
+inline const QColor Ok{0x86, 0xbf, 0x7f};
+inline const QColor OkInk{0x1d, 0x3a, 0x1a};
+inline const QColor OkDeep{0x4d, 0x8a, 0x47};
+inline const QColor Warn{0xd9, 0x70, 0x7f};
+inline const QColor WarnDeep{0xa8, 0x43, 0x55};
+inline const QColor Pill{0x3a, 0x31, 0x50};
+
+struct Pastel {
+  QColor fill;
+  QColor ink;
+};
 
 void apply(QApplication *app);
 
-// The sky and the sun of a drawn cover, the same one for the same name every time.
+// The pastel pair for a name, the same one for the same name every time.
 int toneFor(const QString &name);
+const Pastel &pastelAt(int index);
+Pastel pastelFor(const QString &name);
 
-// Paints a 2:3 cover into rect: the game's own picture when it has one, or the
-// sky with the sun on the horizon and the name over it.
+// Paints a 2:3 cover into rect: the game's own picture when it has one, or a pastel
+// tile with its name or initials, so a library with no art still looks finished.
 void paintCover(QPainter &painter, const QRect &rect, const QString &name, const QString &artPath, bool showName = true, qreal sunScale = 1.0);
 QPixmap coverPixmap(const QString &name, const QString &artPath, const QSize &size, bool showName = true);
-// The same cover, softened and darkened, for the back of a game's page.
+// A soft pastel wash behind a game's page.
 QPixmap backdropPixmap(const QString &name, const QString &artPath, const QSize &size);
 
 QLabel *label(const QString &text, const QString &role = QString(), QWidget *parent = nullptr);
 QPushButton *button(const QString &text, const QString &kind = QString(), QWidget *parent = nullptr);
 // The small line marks the window draws: a pin, a tick, a cross, a chevron.
 QIcon icon(const QString &name, const QColor &color = Text, int size = 18);
+// The same mark in the dark ink of a pastel chip, as the settings rail and tabs use it.
+QIcon badgeIcon(const QString &name, const Pastel &pastel, int size = 34);
 // One line of a settings or host list: what it is, a quiet word about it and
 // the control on the right.
 QWidget *row(const QString &title, const QString &hint, QWidget *control, QWidget *parent = nullptr);
@@ -61,7 +81,7 @@ QPushButton *optionButton(const QString &title, const QString &hint, QWidget *pa
 // A button that is nothing but text and a small mark, for quiet actions.
 QLabel *kbd(const QString &text, QWidget *parent = nullptr);
 
-// The sun as a sign of life: up, on its way, or set.
+// The status mark: up (green), on its way (accent) or down (muted ring).
 class SunMark : public QWidget {
 public:
   explicit SunMark(QWidget *parent = nullptr);
@@ -75,7 +95,7 @@ private:
   int state_ = -1;
 };
 
-// The sky of the host's overview: the sun's place is the state of things.
+// The pastel banner at the top of the host's overview: its state sets the pastel.
 class Sky : public QWidget {
 public:
   explicit Sky(QWidget *parent = nullptr);
@@ -83,7 +103,7 @@ public:
   void setRadius(int radius);
   void setHorizon(qreal fraction);
   void setSunScale(qreal fraction);
-  // Darkens the lower part for text over the sky, clipped to the rounded shape.
+  // Darkens the lower part for text over the card, clipped to the rounded shape.
   void setScrim(qreal fraction) { scrim_ = fraction; }
 protected:
   void paintEvent(QPaintEvent *event) override;

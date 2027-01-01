@@ -190,6 +190,16 @@ QString paneIconName(const QString &id) {
   return QStringLiteral("pcs");
 }
 
+Theme::Pastel pastelForPane(const QString &id) {
+  if (id == QLatin1String("quality")) return Theme::pastelAt(5); // lavender
+  if (id == QLatin1String("controls")) return Theme::pastelAt(3); // mint
+  if (id == QLatin1String("stream")) return Theme::pastelAt(4); // sky
+  if (id == QLatin1String("backup")) return Theme::pastelAt(1); // butter
+  if (id == QLatin1String("updates")) return Theme::pastelAt(6); // pink
+  if (id == QLatin1String("diagnostics")) return Theme::pastelAt(0); // peach
+  return Theme::pastelAt(2); // sage
+}
+
 QString presetLabel(const QString &mode) {
   if (mode == QLatin1String("handheld")) return QStringLiteral("Handheld");
   if (mode == QLatin1String("docked")) return QStringLiteral("Docked");
@@ -731,38 +741,29 @@ QWidget *MainWindow::buildTopBar() {
   auto *bar = new QWidget(this);
   bar->setObjectName(QStringLiteral("topBar"));
   bar->setAttribute(Qt::WA_StyledBackground, true);
-  bar->setFixedHeight(72);
+  bar->setFixedHeight(84);
   auto *layout = new QHBoxLayout(bar);
-  layout->setContentsMargins(28, 0, 28, 0);
-  layout->setSpacing(4);
-  auto *icon = new QLabel(bar);
-  icon->setPixmap(QPixmap(QStringLiteral(":/solstice/resources/solstice.png"))
-                    .scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-  auto *brand = Theme::label(QStringLiteral("Solstice"), QStringLiteral("brand"), bar);
-  layout->addWidget(icon);
+  layout->setContentsMargins(40, 0, 40, 0);
+  layout->setSpacing(6);
+  auto *brand = Theme::label(QStringLiteral("Solstice<span style=\"color:#f08fae\">.</span>"), QStringLiteral("brand"), bar);
+  brand->setTextFormat(Qt::RichText);
   layout->addWidget(brand);
-  layout->addSpacing(18);
-  auto addTab = [&](const QString &text, const QString &iconName) {
+  layout->addSpacing(22);
+  auto addTab = [&](const QString &text, const QString &iconName, int pastelIndex) {
     auto *tab = Theme::button(text, QStringLiteral("tab"), bar);
-    tab->setIcon(Theme::icon(iconName, Theme::Quiet, 16));
-    tab->setIconSize(QSize(16, 16));
+    tab->setIcon(Theme::badgeIcon(iconName, Theme::pastelAt(pastelIndex), 28));
+    tab->setIconSize(QSize(28, 28));
     layout->addWidget(tab);
     return tab;
   };
-  tabGames_ = addTab(QStringLiteral("Games"), QStringLiteral("gamepad"));
-  tabPcs_ = addTab(QStringLiteral("PCs"), QStringLiteral("pcs"));
-  tabSettings_ = Theme::button(QStringLiteral("Settings"), QStringLiteral("tab"), bar);
-  tabSettings_->setIcon(Theme::icon(QStringLiteral("settings"), Theme::Quiet, 16));
-  tabSettings_->setIconSize(QSize(16, 16));
-  layout->addWidget(tabSettings_);
+  tabGames_ = addTab(QStringLiteral("Games"), QStringLiteral("gamepad"), 2);
+  tabPcs_ = addTab(QStringLiteral("PCs"), QStringLiteral("pcs"), 4);
+  tabSettings_ = addTab(QStringLiteral("Settings"), QStringLiteral("settings"), 5);
   connect(tabGames_, &QPushButton::clicked, this, &MainWindow::showLibrary);
   connect(tabPcs_, &QPushButton::clicked, this, &MainWindow::showPcs);
   connect(tabSettings_, &QPushButton::clicked, this, [this]() { showSettings(); });
   if (host_->supported()) {
-    tabHost_ = Theme::button(QStringLiteral("This PC"), QStringLiteral("tab"), bar);
-    tabHost_->setIcon(Theme::icon(QStringLiteral("host"), Theme::Quiet, 16));
-    tabHost_->setIconSize(QSize(16, 16));
-    layout->addWidget(tabHost_);
+    tabHost_ = addTab(QStringLiteral("This PC"), QStringLiteral("host"), 0);
     connect(tabHost_, &QPushButton::clicked, this, &MainWindow::showHost);
   }
   layout->addStretch();
@@ -815,7 +816,7 @@ QWidget *MainWindow::buildLibraryPage() {
   searchRow_ = new QWidget(page);
   searchRow_->setObjectName(QStringLiteral("transparent"));
   auto *searchLayout = new QHBoxLayout(searchRow_);
-  searchLayout->setContentsMargins(32, 10, 32, 6);
+  searchLayout->setContentsMargins(40, 8, 40, 8);
   searchLayout->setSpacing(12);
   auto *title = Theme::label(QStringLiteral("Games"), QStringLiteral("pageTitle"), searchRow_);
   searchLayout->addWidget(title, 0, Qt::AlignVCenter);
@@ -845,8 +846,8 @@ QWidget *MainWindow::buildLibraryPage() {
   libraryContent_ = new QWidget(libraryScroll_);
   libraryContent_->setObjectName(QStringLiteral("transparent"));
   libraryLayout_ = new QVBoxLayout(libraryContent_);
-  libraryLayout_->setContentsMargins(32, 4, 32, 24);
-  libraryLayout_->setSpacing(8);
+  libraryLayout_->setContentsMargins(40, 4, 40, 28);
+  libraryLayout_->setSpacing(12);
   libraryScroll_->setWidget(libraryContent_);
   layout->addWidget(libraryScroll_, 1);
   return page;
@@ -872,7 +873,7 @@ QWidget *MainWindow::buildPcsPage() {
   pcsContent_ = new QWidget(scroll);
   pcsContent_->setObjectName(QStringLiteral("transparent"));
   pcsLayout_ = new QVBoxLayout(pcsContent_);
-  pcsLayout_->setContentsMargins(32, 10, 32, 32);
+  pcsLayout_->setContentsMargins(40, 10, 40, 32);
   pcsLayout_->setSpacing(16);
   scroll->setWidget(pcsContent_);
   layout->addWidget(scroll, 1);
@@ -883,17 +884,17 @@ QWidget *MainWindow::buildSettingsPage() {
   auto *page = new QWidget(this);
   page->setObjectName(QStringLiteral("page"));
   auto *layout = new QHBoxLayout(page);
-  layout->setContentsMargins(32, 16, 32, 0);
-  layout->setSpacing(28);
+  layout->setContentsMargins(40, 18, 40, 0);
+  layout->setSpacing(30);
   auto *nav = new QFrame(page);
   nav->setObjectName(QStringLiteral("sideNav"));
-  nav->setFixedWidth(232);
+  nav->setFixedWidth(264);
   auto *navLayout = new QVBoxLayout(nav);
-  navLayout->setContentsMargins(12, 14, 12, 14);
-  navLayout->setSpacing(4);
-  auto *navTitle = Theme::label(QStringLiteral("SETTINGS"), QStringLiteral("overline"), nav);
-  navTitle->setContentsMargins(8, 0, 0, 4);
+  navLayout->setContentsMargins(0, 14, 0, 18);
+  navLayout->setSpacing(6);
+  auto *navTitle = Theme::label(QStringLiteral("Settings"), QStringLiteral("title"), nav);
   navLayout->addWidget(navTitle);
+  navLayout->addSpacing(10);
   const QList<QPair<QString, QString>> panes = {
     {QStringLiteral("quality"), QStringLiteral("Stream quality")},
     {QStringLiteral("controls"), QStringLiteral("Controls")},
@@ -905,21 +906,24 @@ QWidget *MainWindow::buildSettingsPage() {
   for (const auto &pane : panes) {
     auto *entry = Theme::button(pane.second, QStringLiteral("pane"), nav);
     entry->setCheckable(false);
-    entry->setIcon(Theme::icon(paneIconName(pane.first), Theme::Quiet, 17));
-    entry->setIconSize(QSize(17, 17));
+    entry->setIcon(Theme::badgeIcon(paneIconName(pane.first), pastelForPane(pane.first), 34));
+    entry->setIconSize(QSize(34, 34));
     connect(entry, &QPushButton::clicked, this, [this, id = pane.first]() { showSettings(id); });
     paneButtons_.insert(pane.first, entry);
     navLayout->addWidget(entry);
   }
   if (host_->supported()) {
     auto *entry = Theme::button(QStringLiteral("This PC"), QStringLiteral("pane"), nav);
-    entry->setIcon(Theme::icon(QStringLiteral("pcs"), Theme::Quiet, 17));
-    entry->setIconSize(QSize(17, 17));
+    entry->setIcon(Theme::badgeIcon(QStringLiteral("pcs"), pastelForPane(QStringLiteral("role")), 34));
+    entry->setIconSize(QSize(34, 34));
     connect(entry, &QPushButton::clicked, this, [this]() { showSettings(QStringLiteral("role")); });
     paneButtons_.insert(QStringLiteral("role"), entry);
     navLayout->addWidget(entry);
   }
   navLayout->addStretch();
+  auto *version = Theme::label(QStringLiteral("Solstice %1").arg(QString::fromLatin1(SOLSTICE_VERSION)),
+                               QStringLiteral("caption"), nav);
+  navLayout->addWidget(version);
   layout->addWidget(nav);
   auto *scroll = new QScrollArea(page);
   scroll->setWidgetResizable(true);
@@ -946,7 +950,7 @@ QWidget *MainWindow::buildHostPage() {
   hostContent_ = new QWidget(scroll);
   hostContent_->setObjectName(QStringLiteral("transparent"));
   hostLayout_ = new QVBoxLayout(hostContent_);
-  hostLayout_->setContentsMargins(32, 12, 32, 32);
+  hostLayout_->setContentsMargins(40, 12, 40, 32);
   hostLayout_->setSpacing(18);
   hostLayout_->setAlignment(Qt::AlignTop);
   scroll->setWidget(hostContent_);
@@ -988,7 +992,11 @@ void MainWindow::setActiveTab(QPushButton *active) {
       : tab == tabPcs_ ? QStringLiteral("pcs")
       : tab == tabSettings_ ? QStringLiteral("settings")
       : tab == tabHost_ ? QStringLiteral("host") : QString();
-    if (!iconName.isEmpty()) tab->setIcon(Theme::icon(iconName, on ? Theme::Sun : Theme::Quiet, 16));
+    const int pastel = tab == tabGames_ ? 2 : tab == tabPcs_ ? 4 : tab == tabSettings_ ? 5 : 0;
+    if (!iconName.isEmpty()) {
+      tab->setIcon(Theme::badgeIcon(iconName, Theme::pastelAt(pastel), 28));
+      tab->setIconSize(QSize(28, 28));
+    }
     tab->style()->unpolish(tab);
     tab->style()->polish(tab);
   }
@@ -1330,7 +1338,7 @@ void MainWindow::rebuildLibrary() {
     actions->setSpacing(10);
     auto *search = Theme::button(discoveryRunning_ ? QStringLiteral("Searching…") : QStringLiteral("Search for PCs"),
                                  QStringLiteral("primary"), welcome.card);
-    search->setIcon(Theme::icon(QStringLiteral("refresh"), Theme::SunInk, 16));
+    search->setIcon(Theme::icon(QStringLiteral("refresh"), Theme::AccentInk, 16));
     search->setIconSize(QSize(16, 16));
     search->setEnabled(!discoveryRunning_);
     connect(search, &QPushButton::clicked, this, &MainWindow::discoverHosts);
@@ -1632,7 +1640,7 @@ void MainWindow::rebuildDetail() {
   auto *topLayout = new QHBoxLayout(top);
   topLayout->setContentsMargins(32, 14, 32, 0);
   auto *back = Theme::button(QStringLiteral("All games"), QStringLiteral("plain"), top);
-  back->setIcon(Theme::icon(QStringLiteral("back"), Theme::Quiet, 16));
+  back->setIcon(Theme::icon(QStringLiteral("back"), Theme::Muted, 16));
   back->setIconSize(QSize(16, 16));
   connect(back, &QPushButton::clicked, this, &MainWindow::showLibrary);
   topLayout->addWidget(back, 0, Qt::AlignLeft);
@@ -1674,7 +1682,7 @@ void MainWindow::rebuildDetail() {
     auto *timer = Theme::label(QStringLiteral("Streaming — %1").arg(formatStreamTime(streamElapsed())),
                                QStringLiteral("rowTitle"), body);
     timer->setObjectName(QStringLiteral("streamStatus"));
-    timer->setStyleSheet(QStringLiteral("color: #ffb938; font-weight: 600;"));
+    timer->setStyleSheet(QStringLiteral("color: #b24e74; font-weight: 700;"));
     column->addWidget(timer);
   }
 
@@ -1832,19 +1840,19 @@ void MainWindow::rebuildPcs() {
   header->setSpacing(10);
   auto *heading = new QVBoxLayout();
   heading->setSpacing(2);
-  heading->addWidget(Theme::label(QStringLiteral("PCs"), QStringLiteral("section"), pcsContent_));
+  heading->addWidget(Theme::label(QStringLiteral("PCs"), QStringLiteral("pageTitle"), pcsContent_));
   auto *sub = Theme::label(QStringLiteral("The computers that can stream their games to this Deck."), QStringLiteral("muted"), pcsContent_);
   sub->setWordWrap(true);
   heading->addWidget(sub);
   header->addLayout(heading, 1);
   auto *search = Theme::button(discoveryRunning_ ? QStringLiteral("Searching…") : QStringLiteral("Search network"),
                                QStringLiteral("small"), pcsContent_);
-  search->setIcon(Theme::icon(QStringLiteral("refresh"), Theme::Quiet, 15));
+  search->setIcon(Theme::icon(QStringLiteral("refresh"), Theme::Muted, 15));
   search->setIconSize(QSize(15, 15));
   search->setEnabled(!discoveryRunning_);
   connect(search, &QPushButton::clicked, this, &MainWindow::discoverHosts);
   auto *byAddress = Theme::button(QStringLiteral("Add by address"), QStringLiteral("primary"), pcsContent_);
-  byAddress->setIcon(Theme::icon(QStringLiteral("plus"), Theme::SunInk, 16));
+  byAddress->setIcon(Theme::icon(QStringLiteral("plus"), Theme::AccentInk, 16));
   byAddress->setIconSize(QSize(16, 16));
   connect(byAddress, &QPushButton::clicked, this, [this]() { addHostDialog(); });
   header->addWidget(search, 0, Qt::AlignVCenter);
@@ -2063,7 +2071,7 @@ void MainWindow::showPcMenu() {
     row->addWidget(address);
     if (host.id == config_->hostId) {
       auto *current = Theme::label(QStringLiteral("Current"), QString(), item);
-      current->setStyleSheet(QStringLiteral("color: #ffb938; font-weight: 600;"));
+      current->setStyleSheet(QStringLiteral("color: #b24e74; font-weight: 700;"));
       row->addWidget(current);
     }
     action->setDefaultWidget(item);
@@ -2598,7 +2606,7 @@ void MainWindow::chooseValue(const QString &title, const QList<QPair<QString, QS
     row->addWidget(text, 1);
     if (chosen) {
       auto *mark = new QLabel(button);
-      mark->setPixmap(Theme::icon(QStringLiteral("check"), Theme::Sun, 18).pixmap(18, 18));
+      mark->setPixmap(Theme::icon(QStringLiteral("check"), Theme::Accent, 18).pixmap(18, 18));
       mark->setAttribute(Qt::WA_TransparentForMouseEvents, true);
       row->addWidget(mark);
     }
@@ -2732,7 +2740,8 @@ void MainWindow::rebuildSettingsPane() {
   for (auto it = paneButtons_.begin(); it != paneButtons_.end(); ++it) {
     const bool on = it.key() == settingsPane_;
     it.value()->setProperty("on", on);
-    it.value()->setIcon(Theme::icon(paneIconName(it.key()), on ? Theme::Sun : Theme::Quiet, 17));
+    it.value()->setIcon(Theme::badgeIcon(paneIconName(it.key()), pastelForPane(it.key()), 34));
+    it.value()->setIconSize(QSize(34, 34));
     it.value()->style()->unpolish(it.value());
     it.value()->style()->polish(it.value());
   }
@@ -3189,8 +3198,9 @@ void MainWindow::rebuildSettingsPane() {
           ? QStringLiteral("What's new")
           : QStringLiteral("What's new in %1").arg(releaseNotesVersion_);
       notesLayout->addWidget(Theme::label(heading, QStringLiteral("subhead"), notesCard));
-      QFont notesFont(QStringLiteral("Figtree"));
-      notesFont.setPixelSize(14);
+      QFont notesFont(QStringLiteral("Nunito"));
+      notesFont.setPixelSize(15);
+      notesFont.setWeight(QFont::DemiBold);
       QTextDocument measure;
       measure.setDefaultFont(notesFont);
       measure.setMarkdown(releaseNotes_);
@@ -3203,11 +3213,11 @@ void MainWindow::rebuildSettingsPane() {
       notes->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
       notes->document()->setDefaultFont(notesFont);
       notes->document()->setDefaultStyleSheet(QStringLiteral(
-        "body { color: #eef1f8; }"
-        "h1, h2, h3, h4 { color: #eef1f8; }"
-        "a { color: #ffb938; }"));
+        "body { color: #3a3150; }"
+        "h1, h2, h3, h4 { color: #3a3150; }"
+        "a { color: #b24e74; }"));
       notes->setStyleSheet(QStringLiteral(
-        "QTextBrowser { background: #0b1222; border: 1px solid #273354; border-radius: 10px; padding: 10px 14px; color: #eef1f8; }"));
+        "QTextBrowser { background: #f6f0fc; border: 2px solid #eee7f4; border-radius: 20px; padding: 12px 16px; color: #3a3150; }"));
       notes->setMarkdown(releaseNotes_);
       const int needed = static_cast<int>(measure.size().height()) + 36;
       notes->setFixedHeight(qBound(84, needed, 260));
@@ -3373,14 +3383,18 @@ void MainWindow::rebuildHost() {
     const bool on = hostScreen_ == entry.first;
     auto *tab = Theme::button(entry.second, QStringLiteral("subtab"), navBar);
     tab->setProperty("on", on);
-    tab->setIcon(Theme::icon(hostScreenIcon(entry.first), on ? Theme::Sun : Theme::Quiet, 16));
-    tab->setIconSize(QSize(16, 16));
+    const QString iconName = hostScreenIcon(entry.first);
+    const int pastel = entry.first == QLatin1String("games") ? 2
+      : entry.first == QLatin1String("devices") ? 4
+      : entry.first == QLatin1String("settings") ? 5 : 0;
+    tab->setIcon(Theme::badgeIcon(iconName, Theme::pastelAt(pastel), 28));
+    tab->setIconSize(QSize(28, 28));
     connect(tab, &QPushButton::clicked, this, [this, id = entry.first]() { showHostScreen(id); });
     nav->addWidget(tab);
   }
   nav->addStretch();
   auto *refresh = Theme::button(QStringLiteral("Refresh"), QStringLiteral("small"), navBar);
-  refresh->setIcon(Theme::icon(QStringLiteral("refresh"), Theme::Quiet, 15));
+  refresh->setIcon(Theme::icon(QStringLiteral("refresh"), Theme::Muted, 15));
   refresh->setIconSize(QSize(15, 15));
   connect(refresh, &QPushButton::clicked, this, [this]() { rebuildHost(); });
   nav->addWidget(refresh);
@@ -3550,9 +3564,10 @@ void MainWindow::rebuildHostOverview() {
   heroTextLayout->setContentsMargins(28, 16, 28, 22);
   heroTextLayout->setSpacing(4);
   auto *stateTitle = Theme::label(stateText, QStringLiteral("title"), heroText);
-  stateTitle->setStyleSheet(QStringLiteral("font-size: 32px;"));
+  stateTitle->setStyleSheet(QStringLiteral("font-family: \"Fraunces\"; font-size: 34px; color: #3a3150;"));
   heroTextLayout->addWidget(stateTitle);
   auto *stateSub = Theme::label(stateHint, QStringLiteral("lead"), heroText);
+  stateSub->setStyleSheet(QStringLiteral("color: #3a3150; font-weight: 600;"));
   stateSub->setWordWrap(true);
   heroTextLayout->addWidget(stateSub);
   heroLayout->addWidget(heroText);
@@ -3764,7 +3779,7 @@ void MainWindow::rebuildHostGames() {
   });
   auto *findGames = Theme::button(host_->scanBusy() ? QStringLiteral("Looking for games…") : QStringLiteral("Find games on this PC"),
                                   QStringLiteral("primary"), hostContent_);
-  findGames->setIcon(Theme::icon(QStringLiteral("search"), Theme::SunInk, 16));
+  findGames->setIcon(Theme::icon(QStringLiteral("search"), Theme::AccentInk, 16));
   findGames->setIconSize(QSize(16, 16));
   findGames->setEnabled(!host_->scanBusy());
   connect(findGames, &QPushButton::clicked, this, [this]() { findGamesOnThisPc(); });
@@ -4035,7 +4050,7 @@ void MainWindow::showScannedGames() {
   if (!errors.isEmpty()) {
     auto *warning = Theme::label(errors.join(QStringLiteral("  ")), QString(), sheet);
     warning->setWordWrap(true);
-    warning->setStyleSheet(QStringLiteral("color: #ffbe7a;"));
+    warning->setStyleSheet(QStringLiteral("color: #a84355; font-weight: 700;"));
     sheet->content()->addWidget(warning);
   }
   auto *scroll = new QScrollArea(sheet);

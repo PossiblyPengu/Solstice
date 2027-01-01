@@ -2,9 +2,9 @@
 <RCC version="1.0">
   <qresource prefix="/solstice">
     <file>resources/solstice.png</file>
-    <file>resources/fonts/Outfit-SemiBold.ttf</file>
-    <file>resources/fonts/Outfit-Bold.ttf</file>
-    <file>resources/fonts/Figtree-Regular.ttf</file>
-    <file>resources/fonts/Figtree-SemiBold.ttf</file>
+    <file>resources/fonts/Fraunces-SemiBold.ttf</file>
+    <file>resources/fonts/Nunito-Bold.ttf</file>
+    <file>resources/fonts/Nunito-ExtraBold.ttf</file>
+    <file>resources/fonts/Nunito-SemiBold.ttf</file>
   </qresource>
 </RCC>
