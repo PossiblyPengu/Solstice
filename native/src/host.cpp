@@ -1323,6 +1323,8 @@ QList<HostDevice> HostManager::pairedClients() {
     item.name = device.value(QStringLiteral("name")).toString();
     if (item.name.isEmpty()) item.name = item.uuid.isEmpty() ? QStringLiteral("Unknown device") : item.uuid;
     item.address.clear();
+    // The engine writes this as a bool or as the text "false".
+    item.enabled = device.value(QStringLiteral("enabled")).toVariant().toString() != QLatin1String("false");
     out.push_back(item);
   }
   return out;

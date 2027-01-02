@@ -131,9 +131,22 @@ TEST_F(ClientAuthorizationTest, MultipleClientsPersistAndUnpairIndependently) {
   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(expired_credentials.x509));
 }
 
-TEST_F(ClientAuthorizationTest, DuplicateCertificateIdentityFailsClosed) {
+TEST_F(ClientAuthorizationTest, PairingAgainReplacesTheOldRecord) {
   const auto credentials = test_utils::certificates::generate_ca_credentials();
-  ASSERT_FALSE(nvhttp::test_support::add_client("first", credentials.x509, true).empty());
+  const auto first = nvhttp::test_support::add_client("first", credentials.x509, true);
+  const auto second = nvhttp::test_support::add_client("second", credentials.x509, true);
+  ASSERT_FALSE(first.empty());
+  ASSERT_FALSE(second.empty());
+
+  EXPECT_TRUE(nvhttp::test_support::authorize_client_certificate(credentials.x509));
+  EXPECT_FALSE(nvhttp::unpair_client(first));
+  EXPECT_TRUE(nvhttp::unpair_client(second));
+  EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(credentials.x509));
+}
+
+TEST_F(ClientAuthorizationTest, PairingAgainDoesNotEnableADisabledClient) {
+  const auto credentials = test_utils::certificates::generate_ca_credentials();
+  ASSERT_FALSE(nvhttp::test_support::add_client("first", credentials.x509, false).empty());
   ASSERT_FALSE(nvhttp::test_support::add_client("second", credentials.x509, true).empty());
 
   EXPECT_FALSE(nvhttp::test_support::authorize_client_certificate(credentials.x509));

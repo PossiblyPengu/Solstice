@@ -404,7 +404,7 @@ jobs:
           Copy-Item (Join-Path $built 'assets') native\host-engine\assets -Recurse -Force
           $zlib = Get-ChildItem $built -Filter 'zlib*.dll' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($zlib) { Copy-Item $zlib.FullName native\host-engine -Force }
-          Set-Content native\host-engine\version.txt 'v2026.914.233613'
+          Set-Content native\host-engine\version.txt 'v2026.914.233613-solstice.1'
           if (-not (Test-Path native\host-engine\assets)) { throw 'The host engine is missing its assets.' }
 
       - name: Set release version

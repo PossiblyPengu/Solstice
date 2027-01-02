@@ -17,6 +17,8 @@ struct HostDevice {
   QString uuid;
   QString name;
   QString address;
+  // A disabled device is still listed, but the engine turns it away.
+  bool enabled = true;
 };
 
 struct HostPending {

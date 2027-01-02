@@ -3920,7 +3920,9 @@ void MainWindow::rebuildHostDevices() {
       else notify(QStringLiteral("%1 unpaired.").arg(client.name));
       rebuildHost();
     });
-    clientRows->addWidget(Theme::row(client.name, QStringLiteral("Can stream from this PC."), unpair, clientCard));
+    clientRows->addWidget(Theme::row(client.name, client.enabled
+      ? QStringLiteral("Can stream from this PC.")
+      : QStringLiteral("Disabled: cannot stream. Unpair it, then pair again."), unpair, clientCard));
   }
   hostLayout_->addWidget(clientCard);
   const QList<HostDevice> trusted = host_->trustedDevices();

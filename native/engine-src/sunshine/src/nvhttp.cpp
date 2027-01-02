@@ -303,6 +303,35 @@ namespace nvhttp {
   }
 
   /**
+   * @brief Remove every paired-client record that holds the same certificate.
+   *
+   * A certificate with two records is refused, so a client that pairs again must
+   * replace its old record rather than gain a second one.
+   *
+   * @param devices Paired-client records to search.
+   * @param cert_pem PEM-encoded certificate to remove.
+   * @return `false` if any removed record was disabled, so that it stays disabled.
+   * @note The caller must hold `client_auth_mutex()` when `devices` is shared.
+   */
+  bool remove_client_certificate(std::vector<named_cert_t> &devices, const std::string &cert_pem) {
+    bool enabled = true;
+    const auto certificate = crypto::x509(cert_pem);
+    if (!certificate) {
+      return enabled;
+    }
+
+    std::erase_if(devices, [&](const named_cert_t &device) {
+      const auto stored = crypto::x509(device.cert);
+      if (!stored || X509_cmp(stored.get(), certificate.get()) != 0) {
+        return false;
+      }
+      enabled = enabled && device.enabled;
+      return true;
+    });
+    return enabled;
+  }
+
+  /**
    * @brief Rebuild the GameStream trust stores from enabled paired-client records.
    *
    * @note The caller must hold `client_auth_mutex()`.
@@ -419,16 +448,27 @@ namespace nvhttp {
       }
     }
 
+    // Older builds added a record on every pairing: keep only the newest of each certificate.
+    std::vector<named_cert_t> unique_devices;
     for (auto &named_cert : client.named_devices) {
       auto canonical_certificate = canonical_certificate_pem(named_cert.cert);
       if (!canonical_certificate.empty()) {
         named_cert.cert = std::move(canonical_certificate);
       }
+      const bool enabled = remove_client_certificate(unique_devices, named_cert.cert);
+      named_cert.enabled = named_cert.enabled && enabled;
+      unique_devices.emplace_back(std::move(named_cert));
     }
+    const bool removed_duplicates = unique_devices.size() != client.named_devices.size();
+    client.named_devices = std::move(unique_devices);
 
     std::lock_guard lock {client_auth_mutex()};
     client_root = std::move(client);
     rebuild_client_cert_chain();
+    // Write the cleaned list back, so the devices listed are the ones that exist.
+    if (removed_duplicates) {
+      save_state();
+    }
   }
 
   /**
@@ -450,6 +490,7 @@ namespace nvhttp {
     named_cert.uuid = uuid_util::uuid_t::generate().string();
 
     std::lock_guard lock {client_auth_mutex()};
+    named_cert.enabled = remove_client_certificate(client_root.named_devices, named_cert.cert);
     client_root.named_devices.emplace_back(std::move(named_cert));
     rebuild_client_cert_chain();
 
