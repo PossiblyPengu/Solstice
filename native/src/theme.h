@@ -7,12 +7,15 @@
 #include <QIcon>
 #include <QLabel>
 #include <QPixmap>
+#include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 #include <QtGlobal>
 
 class QApplication;
 class QEnterEvent;
+class QEvent;
 class QFrame;
 class QHBoxLayout;
 class QKeyEvent;
@@ -87,10 +90,27 @@ QIcon badgeIcon(const QString &name, const Pastel &pastel, int size = 34);
 // the control on the right.
 QWidget *row(const QString &title, const QString &hint, QWidget *control, QWidget *parent = nullptr);
 QFrame *divider(QWidget *parent = nullptr);
-// A choice that says what it is and, quietly, what it does.
-QPushButton *optionButton(const QString &title, const QString &hint, QWidget *parent = nullptr);
+// A choice that says what it is and, quietly, what it does. With an icon it
+// carries a pastel badge beside the words, for choices picked by sight.
+QPushButton *optionButton(const QString &title, const QString &hint, QWidget *parent = nullptr,
+                          const QString &iconName = QString(), int pastelIndex = -1);
 // A button that is nothing but text and a small mark, for quiet actions.
 QLabel *kbd(const QString &text, QWidget *parent = nullptr);
+
+// A controller button drawn as a pastel badge: the face buttons as coloured
+// rounds, the shoulders and menu buttons as quiet pills.
+class PadGlyph : public QWidget {
+public:
+  explicit PadGlyph(const QString &name, QWidget *parent = nullptr);
+  QSize sizeHint() const override;
+protected:
+  void paintEvent(QPaintEvent *event) override;
+private:
+  QString name_;
+};
+QWidget *padGlyph(const QString &name, QWidget *parent = nullptr);
+// Several controller buttons with quiet plus signs between them.
+QWidget *padCombo(const QStringList &names, QWidget *parent = nullptr);
 
 // The status mark: up (green), on its way (accent) or down (muted ring).
 class SunMark : public QWidget {
@@ -164,19 +184,31 @@ private:
   bool selected_ = false;
 };
 
-// A panel that opens over the app, as the sheets of the old window did.
+// A panel that opens over the app, dimming the app behind it, as the sheets of
+// the old window did.
 class Sheet : public QDialog {
 public:
   explicit Sheet(QWidget *parent = nullptr, bool wide = false);
   void setSheetTitle(const QString &title);
+  void setPadHints(bool on, const QString &extra = QString());
   QVBoxLayout *content() const { return content_; }
   QHBoxLayout *actions() const { return actions_; }
 protected:
   void showEvent(QShowEvent *event) override;
+  void paintEvent(QPaintEvent *event) override;
+  bool eventFilter(QObject *watched, QEvent *event) override;
 private:
+  void adjustGeometry();
   QLabel *title_ = nullptr;
   QVBoxLayout *content_ = nullptr;
   QHBoxLayout *actions_ = nullptr;
+  QWidget *card_ = nullptr;
+  QWidget *padHints_ = nullptr;
+  QHBoxLayout *padHintsLayout_ = nullptr;
+  QPointer<QWidget> ownerWindow_;
+  bool wide_ = false;
+  bool padHintsOn_ = false;
+  QString padHintsExtra_;
 };
 
 } // namespace Theme

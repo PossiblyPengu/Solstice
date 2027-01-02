@@ -376,12 +376,12 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
   stack_->addWidget(buildHostPage());
   rootLayout->addWidget(stack_, 1);
   padBar_ = new QWidget(root);
-  padBar_->setObjectName(QStringLiteral("transparent"));
+  padBar_->setObjectName(QStringLiteral("padBar"));
+  padBar_->setAttribute(Qt::WA_StyledBackground, true);
   padBarLayout_ = new QHBoxLayout(padBar_);
-  padBarLayout_->setContentsMargins(30, 6, 30, 10);
-  padBarLayout_->setSpacing(22);
+  padBarLayout_->setContentsMargins(16, 8, 16, 8);
+  padBarLayout_->setSpacing(16);
   padBar_->hide();
-  rootLayout->addWidget(padBar_);
   setCentralWidget(root);
 
   toast_ = new QLabel(root);
@@ -1176,47 +1176,107 @@ void MainWindow::refreshOverlaySession() {
 void MainWindow::refreshPadBar() {
   if (!padBar_) return;
   while (QLayoutItem *item = padBarLayout_->takeAt(0)) {
-    if (QWidget *widget = item->widget()) widget->deleteLater();
+    if (QWidget *widget = item->widget()) {
+      widget->hide();
+      widget->deleteLater();
+    }
     delete item;
   }
+  updateSheetHints();
   if (!padMode_) {
     padBar_->hide();
     return;
   }
-  padBarLayout_->addStretch();
-  auto addHint = [this](const QString &glyph, const QString &text) {
+  if (activeSheet()) {
+    // The sheet carries its own hints on its scrim, above the app.
+    padBar_->hide();
+    return;
+  }
+  auto addHint = [this](const QStringList &glyphs, const QString &text) {
     auto *box = new QWidget(padBar_);
     box->setObjectName(QStringLiteral("transparent"));
     auto *row = new QHBoxLayout(box);
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(8);
-    row->addWidget(Theme::kbd(glyph, box));
-    row->addWidget(Theme::label(text, QStringLiteral("muted"), box));
+    row->setSpacing(7);
+    for (const QString &glyph : glyphs) row->addWidget(Theme::padGlyph(glyph, box));
+    row->addWidget(Theme::label(text, QStringLiteral("padHint"), box));
     padBarLayout_->addWidget(box);
   };
-  const bool games = stack_->currentIndex() == libraryIndex_ || stack_->currentIndex() == detailIndex_;
-  if (activeSheet() || (overlay_ && overlay_->isVisible() && overlay_->isActiveWindow())) {
-    // Over something: the controller only moves about what is in front.
-    addHint(QStringLiteral("A"), QStringLiteral("Choose"));
-    addHint(QStringLiteral("B"), QStringLiteral("Close"));
-    padBar_->show();
-    return;
-  }
+  const bool inLibrary = stack_->currentIndex() == libraryIndex_;
+  const bool inDetail = stack_->currentIndex() == detailIndex_;
+  const bool games = inLibrary || inDetail;
   const Host *host = config_->selectedHost();
   const bool hasGames = host && !config_->games.value(host->id).isEmpty();
-  addHint(QStringLiteral("A"), stack_->currentIndex() == libraryIndex_ ? QStringLiteral("Open") : QStringLiteral("Choose"));
-  if (games && hasGames) {
-    const QString game = currentGame();
-    const bool pinned = host && config_->isPinned(host->id, game);
-    addHint(QStringLiteral("X"), pinned ? QStringLiteral("Unpin") : QStringLiteral("Pin"));
-    addHint(QStringLiteral("Y"), QStringLiteral("Quality"));
-    if (stack_->currentIndex() == libraryIndex_ && config_->games.value(host->id).size() > 21) {
-      addHint(QStringLiteral("L2 R2"), QStringLiteral("Next letter"));
+  const bool overlayFront = overlay_ && overlay_->isVisible() && overlay_->isActiveWindow();
+  if (overlayFront) {
+    addHint({QStringLiteral("a")}, QStringLiteral("Choose"));
+    addHint({QStringLiteral("b")}, QStringLiteral("Close"));
+    addHint({QStringLiteral("start")}, QStringLiteral("Hide"));
+  } else {
+    addHint({QStringLiteral("a")}, inLibrary ? QStringLiteral("Open") : QStringLiteral("Choose"));
+    if (games && hasGames) {
+      const QString game = currentGame();
+      const bool pinned = host && config_->isPinned(host->id, game);
+      addHint({QStringLiteral("x")}, pinned ? QStringLiteral("Unpin") : QStringLiteral("Pin"));
+      addHint({QStringLiteral("y")}, QStringLiteral("Quality"));
+    }
+    if (inLibrary && hasGames && config_->games.value(host->id).size() > 21) {
+      addHint({QStringLiteral("l2"), QStringLiteral("r2")}, QStringLiteral("Jump letter"));
+    }
+    if (inDetail && hasGames && config_->games.value(host->id).size() > 1) {
+      addHint({QStringLiteral("l2"), QStringLiteral("r2")}, QStringLiteral("Games"));
+    }
+    if (stack_->currentIndex() == settingsIndex_) {
+      addHint({QStringLiteral("l2"), QStringLiteral("r2")}, QStringLiteral("Section"));
+    }
+    if (stack_->currentIndex() == hostIndex_ && host_->supported() && host_->installed()) {
+      addHint({QStringLiteral("l2"), QStringLiteral("r2")}, QStringLiteral("Screen"));
+    }
+    addHint({QStringLiteral("b")}, inLibrary ? QStringLiteral("To the top") : QStringLiteral("Back"));
+    addHint({QStringLiteral("l1"), QStringLiteral("r1")}, QStringLiteral("Screens"));
+    if (engine_->streaming()) {
+      addHint({QStringLiteral("start")}, QStringLiteral("Menu"));
+      addHint({QStringLiteral("select")}, QStringLiteral("Stats"));
+    } else {
+      addHint({QStringLiteral("start")}, QStringLiteral("Controls"));
     }
   }
-  addHint(QStringLiteral("B"), stack_->currentIndex() == libraryIndex_ ? QStringLiteral("To the top") : QStringLiteral("Back"));
-  addHint(QStringLiteral("L1 R1"), QStringLiteral("Screens"));
+  padBar_->adjustSize();
+  repositionPadBar();
   padBar_->show();
+  padBar_->raise();
+}
+
+void MainWindow::repositionPadBar() {
+  if (!padBar_ || !centralWidget()) return;
+  QSize hint = padBar_->sizeHint();
+  padBar_->resize(hint);
+  padBar_->move((centralWidget()->width() - hint.width()) / 2,
+                qMax(8, centralWidget()->height() - hint.height() - 14));
+}
+
+void MainWindow::updateSheetHints() {
+  QDialog *current = activeSheet();
+  if (!current) {
+    for (QWidget *top : QApplication::topLevelWidgets()) {
+      if (!top || !top->isVisible()) continue;
+      if (dynamic_cast<Theme::Sheet *>(top)) {
+        current = qobject_cast<QDialog *>(top);
+        break;
+      }
+    }
+  }
+  auto *sheet = dynamic_cast<Theme::Sheet *>(current);
+  if (!sheet) return;
+  bool scrollable = false;
+  for (QScrollArea *area : sheet->findChildren<QScrollArea *>()) {
+    if (!area || !area->isVisible()) continue;
+    if (area->verticalScrollBar() && area->verticalScrollBar()->maximum() > 0) {
+      scrollable = true;
+      break;
+    }
+  }
+  sheet->setPadHints(padMode_, scrollable ? QStringLiteral("Scroll") : QString());
 }
 
 void MainWindow::notify(const QString &text, bool error) {
@@ -1235,7 +1295,7 @@ void MainWindow::notify(const QString &text, bool error) {
 
 void MainWindow::repositionToast() {
   if (!toast_ || !centralWidget()) return;
-  const int bar = (padBar_ && padBar_->isVisible()) ? padBar_->height() : 0;
+  const int bar = (padBar_ && padBar_->isVisible()) ? padBar_->height() + 10 : 0;
   const QSize hint = toast_->sizeHint();
   const int available = qMax(200, centralWidget()->width() - 80);
   const int width = qMin(hint.width(), available);
@@ -1253,6 +1313,7 @@ void MainWindow::logError(const QString &source, const QString &text) {
 void MainWindow::resizeEvent(QResizeEvent *event) {
   QMainWindow::resizeEvent(event);
   repositionToast();
+  repositionPadBar();
   // Only the backdrop is drawn to the page's size; the controls on it do not
   // need to be built again while the window is being dragged.
   if (!detailGame_.isEmpty() && detailPage_) {
@@ -1443,9 +1504,10 @@ void MainWindow::rebuildLibrary() {
     libraryLayout_->addWidget(banner);
   } else {
     auto *banner = new QFrame(libraryContent_);
-    banner->setObjectName(QStringLiteral("card"));
+    banner->setObjectName(QStringLiteral("statusStrip"));
+    banner->setProperty("down", answer == 2);
     auto *line = new QHBoxLayout(banner);
-    line->setContentsMargins(18, 10, 18, 10);
+    line->setContentsMargins(18, 12, 18, 12);
     line->setSpacing(12);
     auto *mark = new Theme::SunMark(banner);
     mark->setState(answer == 1 ? 1 : answer == 2 ? 0 : -1);
@@ -1654,12 +1716,18 @@ void MainWindow::rebuildDetail() {
   bodyLayout->setContentsMargins(40, 8, 40, 28);
   bodyLayout->setSpacing(36);
 
-  auto *art = new QLabel(body);
+  auto *mat = new QFrame(body);
+  mat->setObjectName(QStringLiteral("coverMat"));
+  auto *matLayout = new QVBoxLayout(mat);
+  matLayout->setContentsMargins(10, 10, 10, 10);
+  matLayout->setSpacing(0);
+  auto *art = new QLabel(mat);
   const QSize artSize(260, 390);
   art->setFixedSize(artSize);
   art->setPixmap(Theme::coverPixmap(game, artPath, artSize, false));
   art->setStyleSheet(QStringLiteral("background: transparent;"));
-  bodyLayout->addWidget(art, 0, Qt::AlignTop);
+  matLayout->addWidget(art);
+  bodyLayout->addWidget(mat, 0, Qt::AlignTop);
 
   auto *column = new QVBoxLayout();
   column->setSpacing(8);
@@ -1681,10 +1749,9 @@ void MainWindow::rebuildDetail() {
   column->addSpacing(2);
   if (streamingThis) {
     auto *timer = Theme::label(QStringLiteral("Streaming — %1").arg(formatStreamTime(streamElapsed())),
-                               QStringLiteral("rowTitle"), body);
-    timer->setObjectName(QStringLiteral("streamStatus"));
-    timer->setStyleSheet(QStringLiteral("color: %1; font-weight: 700;").arg(Theme::AccentDeep.name()));
-    column->addWidget(timer);
+                               QStringLiteral("streamStatus"), body);
+    timer->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    column->addWidget(timer, 0, Qt::AlignLeft);
   }
 
   if (streamingThis) {
@@ -1767,8 +1834,9 @@ void MainWindow::rebuildDetail() {
   options->setHorizontalSpacing(10);
   options->setVerticalSpacing(10);
   int optionIndex = 0;
-  auto addOption = [&](const QString &title, const QString &hint, std::function<void()> action) {
-    auto *button = Theme::optionButton(title, hint, panel);
+  auto addOption = [&](const QString &title, const QString &hint, std::function<void()> action,
+                       const QString &iconName = QString(), int pastelIndex = -1) {
+    auto *button = Theme::optionButton(title, hint, panel, iconName, pastelIndex);
     connect(button, &QPushButton::clicked, this, [action]() { if (action) action(); });
     options->addWidget(button, optionIndex / 2, optionIndex % 2);
     optionIndex += 1;
@@ -1778,41 +1846,44 @@ void MainWindow::rebuildDetail() {
     if (mode != QLatin1String("auto")) {
       const QString other = mode == QLatin1String("handheld") ? QStringLiteral("docked") : QStringLiteral("handheld");
       addOption(QStringLiteral("Switch to %1").arg(presetLabel(other)), qualityText(other),
-                [this, other]() { switchSessionPreset(other); });
+                [this, other]() { switchSessionPreset(other); }, QStringLiteral("sliders"), 4);
     }
-    addOption(QStringLiteral("Quit game on PC"), QStringLiteral("Ends the stream too"), [this]() { quitGame(); });
+    addOption(QStringLiteral("Quit game on PC"), QStringLiteral("Ends the stream too"), [this]() { quitGame(); },
+              QStringLiteral("stop"), 7);
   } else {
     const QString hostMode = host->presetMode.isEmpty() ? QStringLiteral("auto") : host->presetMode;
     const QString own = config_->gamePresets.value(host->id).value(game);
     const QString mode = own.isEmpty() ? hostMode : own;
     addOption(QStringLiteral("Quality: %1").arg(own.isEmpty() ? presetLabel(hostMode) : presetLabel(own)),
-              qualityText(mode), [this, game]() { showGameQualitySheet(game); });
+              qualityText(mode), [this, game]() { showGameQualitySheet(game); },
+              QStringLiteral("sliders"), 5);
     const bool pinned = config_->isPinned(host->id, game);
     addOption(pinned ? QStringLiteral("Unpin") : QStringLiteral("Pin"),
               pinned ? QStringLiteral("At the top of your games") : QStringLiteral("Keep it at the top of your games"),
-              [this, game]() { togglePin(game); });
+              [this, game]() { togglePin(game); }, QStringLiteral("pin"), 1);
     addOption(QStringLiteral("Add to Steam"), QStringLiteral("Start it from your Steam library"), [this, game]() {
       QString message;
       if (addGameToSteam(config_->hostId, game, &message)) notify(message);
       else notify(message, true);
-    });
+    }, QStringLiteral("play"), 3);
     addOption(QStringLiteral("Input"), config_->gameInputs.value(host->id).contains(game)
       ? QStringLiteral("This game's own choices") : QStringLiteral("Same as %1's Controls").arg(host->name),
-      [this, game]() { showGameInputSheet(game); });
+      [this, game]() { showGameInputSheet(game); }, QStringLiteral("gamepad"), 2);
     const QString command = config_->gameCommands.value(host->id).value(game);
     const QString commandHint = command.isEmpty() ? game : command;
     addOption(QStringLiteral("Launch command"),
               commandHint.size() > 32 ? commandHint.left(31) + QStringLiteral("…") : commandHint,
-              [this, game]() { showGameCommandSheet(game); });
+              [this, game]() { showGameCommandSheet(game); }, QStringLiteral("terminal"), 0);
     if (openHere) {
-      addOption(QStringLiteral("Quit game on PC"), QStringLiteral("Closes it there"), [this]() { quitGame(); });
+      addOption(QStringLiteral("Quit game on PC"), QStringLiteral("Closes it there"), [this]() { quitGame(); },
+                QStringLiteral("stop"), 7);
     }
   }
   const QString chosenCover = config_->covers.value(host->id).value(game);
   const bool ownCover = !chosenCover.isEmpty() && QFileInfo::exists(chosenCover);
   addOption(QStringLiteral("Cover"),
             ownCover ? QStringLiteral("Chosen on this Deck") : QStringLiteral("The picture the PC sends"),
-            [this, game]() { showDeckCoverSheet(game); });
+            [this, game]() { showDeckCoverSheet(game); }, QStringLiteral("image"), 6);
 
   panelLayout->addLayout(options);
   column->addWidget(panel);
@@ -1833,6 +1904,7 @@ void MainWindow::rebuildDetail() {
       if (guard && guard->isVisible()) guard->setFocus();
     });
   }
+  restoreFocusMemory(detailPage_);
   refreshPadBar();
 }
 
@@ -2048,6 +2120,7 @@ void MainWindow::rebuildPcs() {
   }
   pcsLayout_->addWidget(netCard);
   pcsLayout_->addStretch(1);
+  restoreFocusMemory(pcsContent_);
   refreshPadBar();
 }
 
@@ -2728,11 +2801,14 @@ void MainWindow::rebuildSettingsPane() {
   rebuildingSettings_ = true;
   auto done = qScopeGuard([this]() {
     rebuildingSettings_ = false;
-    if (!settingsRebuildQueued_) return;
-    settingsRebuildQueued_ = false;
-    QTimer::singleShot(0, this, [this]() {
-      if (settingsBodyLayout_ && stack_ && stack_->currentIndex() == settingsIndex_) rebuildSettingsPane();
-    });
+    if (settingsRebuildQueued_) {
+      settingsRebuildQueued_ = false;
+      QTimer::singleShot(0, this, [this]() {
+        if (settingsBodyLayout_ && stack_ && stack_->currentIndex() == settingsIndex_) rebuildSettingsPane();
+      });
+      return;
+    }
+    restoreFocusMemory(settingsBody_);
   });
   settingsBodyLayout_->setAlignment(Qt::AlignTop);
   clearLayout(settingsBodyLayout_);
@@ -2867,13 +2943,17 @@ void MainWindow::rebuildSettingsPane() {
     QVBoxLayout *streamRows = nullptr;
     QFrame *streamCard = makeCard(body, &streamRows, 20, 8, 0);
     streamRows->addWidget(Theme::row(QStringLiteral("End the stream"),
-      QStringLiteral("The game stays open on the PC, to resume or quit from here."), Theme::kbd(QStringLiteral("Start + Select + L1 + R1"), streamCard), streamCard));
+      QStringLiteral("The game stays open on the PC, to resume or quit from here."),
+      Theme::padCombo({QStringLiteral("start"), QStringLiteral("select"), QStringLiteral("l1"), QStringLiteral("r1")}, streamCard), streamCard));
     streamRows->addWidget(Theme::row(QStringLiteral("Detailed stats"),
-      QStringLiteral("Frame rate, delays and lost frames, drawn by the engine."), Theme::kbd(QStringLiteral("Select + L1 + R1 + X"), streamCard), streamCard));
+      QStringLiteral("Frame rate, delays and lost frames, drawn by the engine."),
+      Theme::padCombo({QStringLiteral("select"), QStringLiteral("l1"), QStringLiteral("r1"), QStringLiteral("x")}, streamCard), streamCard));
     streamRows->addWidget(Theme::row(QStringLiteral("Paste the clipboard"),
-      QStringLiteral("Type the Deck's copied text on the PC, up to 2000 characters."), Theme::kbd(QStringLiteral("Select + L1 + R1 + Y"), streamCard), streamCard));
+      QStringLiteral("Type the Deck's copied text on the PC, up to 2000 characters."),
+      Theme::padCombo({QStringLiteral("select"), QStringLiteral("l1"), QStringLiteral("r1"), QStringLiteral("y")}, streamCard), streamCard));
     streamRows->addWidget(Theme::row(QStringLiteral("Use the stick as a mouse"),
-      QStringLiteral("Hold the button for a second, and again to go back."), Theme::kbd(QStringLiteral("Start"), streamCard), streamCard));
+      QStringLiteral("Hold the button for a second, and again to go back."),
+      Theme::padCombo({QStringLiteral("start")}, streamCard), streamCard));
     statsOnStart_ = new Theme::Switch(streamCard);
     statsOnStart_->setChecked(config_->statsOnStart);
     connect(statsOnStart_, &Theme::Switch::toggled, this, [this](bool on) { config_->statsOnStart = on; config_->save(); });
@@ -3328,7 +3408,10 @@ void MainWindow::showPcs() {
 }
 
 void MainWindow::showSettings(const QString &pane) {
-  if (!pane.isEmpty()) settingsPane_ = pane;
+  if (!pane.isEmpty() && pane != settingsPane_) {
+    settingsPane_ = pane;
+    if (focusMemoryPage_ == settingsBody_) focusMemoryPage_ = nullptr;
+  }
   stack_->setCurrentIndex(settingsIndex_);
   setActiveTab(tabSettings_);
   rebuildSettingsPane();
@@ -3362,13 +3445,18 @@ void MainWindow::rebuildHost() {
   rebuildingHost_ = true;
   auto done = qScopeGuard([this]() {
     rebuildingHost_ = false;
-    if (!hostRebuildQueued_) return;
-    hostRebuildQueued_ = false;
-    QTimer::singleShot(0, this, [this]() {
-      if (hostLayout_ && hostPage_ && host_->supported() && stack_ && stack_->currentIndex() == hostIndex_) rebuildHost();
-    });
+    if (hostRebuildQueued_) {
+      hostRebuildQueued_ = false;
+      QTimer::singleShot(0, this, [this]() {
+        if (hostLayout_ && hostPage_ && host_->supported() && stack_ && stack_->currentIndex() == hostIndex_) rebuildHost();
+      });
+      return;
+    }
+    restoreFocusMemory(hostContent_);
   });
   clearLayout(hostLayout_);
+  hostNav_ = nullptr;
+  hostScreenButtons_.clear();
   if (!host_->installed()) {
     rebuildHostSetup();
     return;
@@ -3379,6 +3467,7 @@ void MainWindow::rebuildHost() {
   }
   auto *navBar = new QFrame(hostContent_);
   navBar->setObjectName(QStringLiteral("sideNav"));
+  hostNav_ = navBar;
   auto *nav = new QHBoxLayout(navBar);
   nav->setContentsMargins(8, 8, 8, 8);
   nav->setSpacing(4);
@@ -3405,6 +3494,7 @@ void MainWindow::rebuildHost() {
     tab->setIcon(Theme::badgeIcon(iconName, Theme::pastelAt(pastel), 28));
     tab->setIconSize(QSize(28, 28));
     connect(tab, &QPushButton::clicked, this, [this, id = entry.first]() { showHostScreen(id); });
+    hostScreenButtons_.insert(entry.first, tab);
     nav->addWidget(tab);
   }
   nav->addStretch();
@@ -3421,7 +3511,10 @@ void MainWindow::rebuildHost() {
 }
 
 void MainWindow::showHostScreen(const QString &screen) {
-  hostScreen_ = screen;
+  if (screen != hostScreen_) {
+    hostScreen_ = screen;
+    if (focusMemoryPage_ == hostContent_) focusMemoryPage_ = nullptr;
+  }
   rebuildHost();
 }
 
@@ -3547,6 +3640,7 @@ void MainWindow::rebuildHostOverview() {
   auto *startStop = Theme::button(busy ? QStringLiteral("Working…") : (running ? QStringLiteral("Stop hosting") : QStringLiteral("Start hosting")),
     running ? QStringLiteral("danger") : QStringLiteral("primary"), hostContent_);
   startStop->setEnabled(!busy);
+  startStop->setProperty("first", true);
   connect(startStop, &QPushButton::clicked, this, [this, running]() {
     if (running) host_->stop();
     else host_->start();
@@ -3797,6 +3891,7 @@ void MainWindow::rebuildHostGames() {
   findGames->setIcon(Theme::icon(QStringLiteral("search"), Theme::AccentInk, 16));
   findGames->setIconSize(QSize(16, 16));
   findGames->setEnabled(!host_->scanBusy());
+  findGames->setProperty("first", true);
   connect(findGames, &QPushButton::clicked, this, [this]() { findGamesOnThisPc(); });
   buttons->addWidget(addProgram);
   buttons->addWidget(findGames);
@@ -3839,18 +3934,23 @@ void MainWindow::rebuildHostGames() {
       connect(tile, &QAbstractButton::clicked, this, [this, app]() { showCoverSheet(app.index, app.name); });
       overlap->addWidget(tile, 0, 0);
       if (!app.id.isEmpty()) {
-        auto *remove = Theme::button(QString(), QStringLiteral("remove"), box);
-        remove->setIcon(Theme::icon(QStringLiteral("close"), Theme::PillText, 14));
-        remove->setIconSize(QSize(14, 14));
-        remove->setFixedSize(28, 28);
+        auto *remove = Theme::button(QStringLiteral("\u00d7"), QStringLiteral("remove"), box);
+        remove->setFixedSize(30, 30);
         remove->setToolTip(QStringLiteral("Stop offering %1").arg(app.name));
+        remove->setAccessibleName(QStringLiteral("Stop offering %1").arg(app.name));
         connect(remove, &QPushButton::clicked, this, [this, app]() {
           QString message;
           if (!host_->removeGame(app.id, &message)) notify(message, true);
           else notify(QStringLiteral("%1 removed from the list.").arg(app.name));
           rebuildHost();
         });
-        overlap->addWidget(remove, 0, 0, Qt::AlignTop | Qt::AlignRight);
+        auto *corner = new QWidget(box);
+        corner->setObjectName(QStringLiteral("transparent"));
+        auto *cornerLayout = new QHBoxLayout(corner);
+        cornerLayout->setContentsMargins(0, 12, 14, 0);
+        cornerLayout->setSpacing(0);
+        cornerLayout->addWidget(remove);
+        overlap->addWidget(corner, 0, 0, Qt::AlignTop | Qt::AlignRight);
       }
       flow->addWidget(box);
     }
@@ -4687,7 +4787,12 @@ void MainWindow::tickSession() {
 
 QDialog *MainWindow::activeSheet() const {
   QWidget *modal = QApplication::activeModalWidget();
-  if (modal && modal->objectName() == QLatin1String("sheetDialog")) return static_cast<QDialog *>(modal);
+  if (modal) return modal->objectName() == QLatin1String("sheetDialog") ? static_cast<QDialog *>(modal) : nullptr;
+  // On a bare X server there may be no window manager to hand a sheet the
+  // active-window role; a visible sheet still is the sheet in front.
+  for (QWidget *top : QApplication::topLevelWidgets()) {
+    if (top && top->isVisible() && dynamic_cast<Theme::Sheet *>(top)) return qobject_cast<QDialog *>(top);
+  }
   return nullptr;
 }
 
@@ -4703,6 +4808,7 @@ QWidget *MainWindow::navScope() const {
 
 void MainWindow::noteFocus(QWidget *widget) {
   if (!widget) return;
+  rememberFocus(widget);
   if (auto *tile = dynamic_cast<Theme::CoverTile *>(widget)) {
     // A game the list is at is the one X and Y are about.
     if (libraryContent_ && libraryContent_->isAncestorOf(tile) && stack_ && stack_->currentIndex() == libraryIndex_) {
@@ -4713,6 +4819,43 @@ void MainWindow::noteFocus(QWidget *widget) {
   scrollIntoView(widget);
 }
 
+void MainWindow::rememberFocus(QWidget *widget) {
+  if (!widget || widget->window() != this || !padMode_) return;
+  QWidget *page = nullptr;
+  for (QWidget *candidate : {static_cast<QWidget *>(libraryContent_), static_cast<QWidget *>(detailPage_),
+                             static_cast<QWidget *>(pcsContent_), static_cast<QWidget *>(settingsBody_),
+                             static_cast<QWidget *>(hostContent_)}) {
+    if (candidate && candidate->isAncestorOf(widget)) {
+      page = candidate;
+      break;
+    }
+  }
+  if (!page) return;
+  const int slot = focusableIn(page).indexOf(widget);
+  if (slot < 0) return;
+  focusMemoryPage_ = page;
+  focusMemorySlot_ = slot;
+}
+
+// A screen that is built again keeps the controller on the same row: the
+// layout is put back together in the same order, so the slot still points at
+// the switch or button that was just used.
+void MainWindow::restoreFocusMemory(QWidget *container) {
+  if (!container || container == libraryContent_) return;
+  if (!padMode_ || focusMemoryPage_ != container || focusMemorySlot_ < 0) return;
+  QPointer<QWidget> page(container);
+  const int slot = focusMemorySlot_;
+  QTimer::singleShot(0, this, [this, page, slot]() {
+    if (!page || !padMode_) return;
+    const QList<QWidget *> widgets = focusableIn(page);
+    if (slot < 0 || slot >= widgets.size()) return;
+    QWidget *target = widgets.at(slot);
+    if (!target || !target->isVisible() || !target->isEnabled()) return;
+    target->setFocus(Qt::OtherFocusReason);
+    noteFocus(target);
+  });
+}
+
 void MainWindow::scrollIntoView(QWidget *widget) {
   if (!widget) return;
   QScrollArea *area = scrollerOf(widget);
@@ -4720,8 +4863,31 @@ void MainWindow::scrollIntoView(QWidget *widget) {
   const QRect box = globalArea(widget);
   QWidget *viewport = area->viewport();
   const QRect shown(viewport->mapToGlobal(QPoint(0, 0)), viewport->size());
-  if (box.top() >= shown.top() && box.bottom() <= shown.bottom()) return;
-  area->ensureWidgetVisible(widget, 0, 40);
+  int dock = 0;
+  if (padBar_ && padBar_->isVisible() && padBar_->window() == window() && area->window() == window()) {
+    const QRect bar = globalArea(padBar_);
+    if (bar.intersects(shown)) dock = qMax(0, shown.bottom() - bar.top() + 10);
+  }
+  const int topLimit = shown.top() + 10;
+  const int bottomLimit = shown.bottom() - dock - 10;
+  int delta = 0;
+  if (box.top() < topLimit) delta = box.top() - topLimit;
+  else if (box.bottom() > bottomLimit) delta = box.bottom() - bottomLimit;
+  if (delta == 0) return;
+  if (QScrollBar *bar = area->verticalScrollBar()) bar->setValue(bar->value() + delta);
+}
+
+void MainWindow::scrollSheetPage(int direction) {
+  QDialog *sheet = activeSheet();
+  if (!sheet) return;
+  for (QScrollArea *area : sheet->findChildren<QScrollArea *>()) {
+    if (!area || !area->isVisible()) continue;
+    QScrollBar *bar = area->verticalScrollBar();
+    if (!bar || bar->maximum() <= 0) continue;
+    const int step = qMax(80, area->viewport()->height() * 4 / 5);
+    bar->setValue(bar->value() + direction * step);
+    return;
+  }
 }
 
 void MainWindow::focusPageStart() {
@@ -4729,13 +4895,29 @@ void MainWindow::focusPageStart() {
   if (!scope) return;
   QWidget *chosen = nullptr;
   if (scope == centralWidget()) {
-    if (stack_ && stack_->currentIndex() == libraryIndex_ && libraryContent_) {
+    const int pageIndex = stack_ ? stack_->currentIndex() : -1;
+    if (pageIndex == libraryIndex_ && libraryContent_) {
       // Onto the game the list is at, or the first one.
       const QList<Theme::CoverTile *> tiles = libraryContent_->findChildren<Theme::CoverTile *>();
       for (Theme::CoverTile *tile : tiles) {
         if (!tile->isVisible()) continue;
         if (tile->name() == focusGame_) { chosen = tile; break; }
         if (!chosen) chosen = tile;
+      }
+    } else if (pageIndex == detailIndex_ && detailPage_) {
+      for (QPushButton *button : detailPage_->findChildren<QPushButton *>()) {
+        if (button->isVisible() && button->isEnabled() && button->objectName() == QLatin1String("bigPrimary")) {
+          chosen = button;
+          break;
+        }
+      }
+    } else if (pageIndex == settingsIndex_) {
+      if (QPushButton *pane = paneButtons_.value(settingsPane_)) {
+        if (pane->isVisible() && pane->isEnabled()) chosen = pane;
+      }
+    } else if (pageIndex == hostIndex_ && host_->installed()) {
+      if (QPushButton *screen = hostScreenButtons_.value(hostScreen_)) {
+        if (screen->isVisible() && screen->isEnabled()) chosen = screen;
       }
     }
     if (!chosen) chosen = focusFirst(stack_ ? stack_->currentWidget() : nullptr);
@@ -4744,6 +4926,28 @@ void MainWindow::focusPageStart() {
     chosen = focusFirst(scope);
   }
   if (chosen) noteFocus(chosen);
+}
+
+// After choosing a settings section or a host screen with A, the controller
+// steps into what that section has to offer.
+void MainWindow::focusPageContent() {
+  if (!padMode_) return;
+  QWidget *target = nullptr;
+  if (stack_->currentIndex() == settingsIndex_) {
+    target = focusFirst(settingsBody_);
+  } else if (stack_->currentIndex() == hostIndex_ && hostContent_) {
+    QList<QWidget *> content;
+    for (QWidget *widget : focusableIn(hostContent_)) {
+      if (hostNav_ && hostNav_->isAncestorOf(widget)) continue;
+      content.append(widget);
+    }
+    for (QWidget *widget : content) {
+      if (widget->property("first").toBool()) { target = widget; break; }
+    }
+    if (!target && !content.isEmpty()) target = content.first();
+    if (!target) target = focusFirst(hostContent_);
+  }
+  if (target) noteFocus(target);
 }
 
 void MainWindow::ensurePadFocus() {
@@ -4796,7 +5000,15 @@ bool MainWindow::moveFocus(int key) {
 // One step back: out of the sheet, the overlay or the game's page, then to
 // the top of the list, then to the games themselves.
 void MainWindow::goBack() {
-  if (overlay_ && overlay_->isVisible()) { overlay_->hide(); showingOverlay_ = false; return; }
+  if (overlay_ && overlay_->isVisible()) {
+    if (overlay_->confirming()) {
+      overlay_->cancelConfirm();
+      return;
+    }
+    overlay_->hide();
+    showingOverlay_ = false;
+    return;
+  }
   if (statsCard_ && statsCard_->isVisible()) { statsCard_->hide(); return; }
   if (QDialog *sheet = activeSheet()) {
     sheet->reject();
@@ -4912,6 +5124,137 @@ void MainWindow::cycleGamePreset(const QString &name) {
   rebuildLibrary();
 }
 
+// The games in the order the shelves show them: pinned first, then recent,
+// then the rest. Triggers walk this order on a game's page.
+QStringList MainWindow::browseOrder() const {
+  const Host *host = config_->selectedHost();
+  if (!host) return {};
+  QStringList games = config_->games.value(host->id);
+  auto timeFor = [&](const QString &name) -> qint64 { return config_->recent.value(host->id).value(name, 0); };
+  std::sort(games.begin(), games.end(), [&](const QString &a, const QString &b) {
+    const qint64 ta = timeFor(a);
+    const qint64 tb = timeFor(b);
+    if (ta != tb) return ta > tb;
+    return QString::localeAwareCompare(a, b) < 0;
+  });
+  QStringList ordered;
+  const QStringList pinned = config_->pins.value(host->id);
+  for (const QString &name : pinned) {
+    if (games.contains(name) && !ordered.contains(name)) ordered.append(name);
+  }
+  for (const QString &name : games) {
+    if (!ordered.contains(name) && timeFor(name) > 0) ordered.append(name);
+  }
+  for (const QString &name : games) {
+    if (!ordered.contains(name)) ordered.append(name);
+  }
+  return ordered;
+}
+
+void MainWindow::stepGame(int direction) {
+  const QStringList ordered = browseOrder();
+  if (ordered.size() < 2) return;
+  int at = ordered.indexOf(detailGame_);
+  if (at < 0) at = 0;
+  const int next = (at + direction + ordered.size()) % ordered.size();
+  openGame(ordered.at(next));
+}
+
+void MainWindow::cycleSettingsPane(int direction) {
+  QStringList order = {QStringLiteral("quality"), QStringLiteral("controls"), QStringLiteral("stream"),
+                       QStringLiteral("look"), QStringLiteral("backup"), QStringLiteral("updates"),
+                       QStringLiteral("diagnostics")};
+  if (host_->supported()) order.append(QStringLiteral("role"));
+  int at = order.indexOf(settingsPane_);
+  if (at < 0) at = 0;
+  const QString next = order.at((at + direction + order.size()) % order.size());
+  showSettings(next);
+  if (!padMode_) return;
+  QTimer::singleShot(0, this, [this]() {
+    if (!padMode_) return;
+    if (QPushButton *pane = paneButtons_.value(settingsPane_)) {
+      if (pane->isVisible()) {
+        pane->setFocus(Qt::OtherFocusReason);
+        noteFocus(pane);
+      }
+    }
+  });
+}
+
+void MainWindow::cycleHostScreen(int direction) {
+  if (!host_->supported() || !host_->installed()) return;
+  const QStringList order = {QStringLiteral("overview"), QStringLiteral("games"),
+                             QStringLiteral("devices"), QStringLiteral("settings")};
+  int at = order.indexOf(hostScreen_);
+  if (at < 0) at = 0;
+  showHostScreen(order.at((at + direction + order.size()) % order.size()));
+  if (!padMode_) return;
+  QTimer::singleShot(0, this, [this]() {
+    if (!padMode_) return;
+    if (QPushButton *screen = hostScreenButtons_.value(hostScreen_)) {
+      if (screen->isVisible()) {
+        screen->setFocus(Qt::OtherFocusReason);
+        noteFocus(screen);
+      }
+    }
+  });
+}
+
+// Everything the controller can do, in one sheet, opened with Start.
+void MainWindow::showControllerGuide() {
+  auto *sheet = new Theme::Sheet(this);
+  sheet->setAttribute(Qt::WA_DeleteOnClose);
+  sheet->setSheetTitle(QStringLiteral("Controller"));
+  auto *lead = Theme::label(QStringLiteral("The controller reaches every screen a mouse does. These are the buttons to know."),
+                            QStringLiteral("muted"), sheet);
+  lead->setWordWrap(true);
+  sheet->content()->addWidget(lead);
+  auto addRow = [sheet](const QStringList &glyphs, const QString &title, const QString &hint) {
+    auto *rowWidget = new QWidget(sheet);
+    rowWidget->setObjectName(QStringLiteral("transparent"));
+    auto *line = new QHBoxLayout(rowWidget);
+    line->setContentsMargins(0, 0, 0, 0);
+    line->setSpacing(16);
+    auto *keys = new QWidget(rowWidget);
+    keys->setObjectName(QStringLiteral("transparent"));
+    auto *keyLine = new QHBoxLayout(keys);
+    keyLine->setContentsMargins(0, 0, 0, 2);
+    keyLine->setSpacing(6);
+    for (const QString &glyph : glyphs) keyLine->addWidget(Theme::padGlyph(glyph, keys));
+    keyLine->addStretch();
+    keys->setFixedWidth(150);
+    line->addWidget(keys, 0, Qt::AlignTop);
+    auto *texts = new QVBoxLayout();
+    texts->setContentsMargins(0, 0, 0, 0);
+    texts->setSpacing(1);
+    texts->addWidget(Theme::label(title, QStringLiteral("rowTitle"), rowWidget));
+    auto *hintLabel = Theme::label(hint, QStringLiteral("muted"), rowWidget);
+    hintLabel->setWordWrap(true);
+    texts->addWidget(hintLabel);
+    line->addLayout(texts, 1);
+    sheet->content()->addWidget(rowWidget);
+  };
+  addRow({QStringLiteral("stick")}, QStringLiteral("Move"),
+         QStringLiteral("Move the highlight with the stick or the pad."));
+  addRow({QStringLiteral("a")}, QStringLiteral("Choose"),
+         QStringLiteral("Open the highlighted game, pick an option, or turn a switch on or off."));
+  addRow({QStringLiteral("b")}, QStringLiteral("Back"),
+         QStringLiteral("Leave a sheet, go back a screen, or return to the top of the library."));
+  addRow({QStringLiteral("l1"), QStringLiteral("r1")}, QStringLiteral("Switch screens"),
+         QStringLiteral("Move between Games, PCs, Settings and This PC."));
+  addRow({QStringLiteral("l2"), QStringLiteral("r2")}, QStringLiteral("Switch sections"),
+         QStringLiteral("Change the settings section or host screen. In the library it jumps by letter; on a game's page it steps between games."));
+  addRow({QStringLiteral("x"), QStringLiteral("y")}, QStringLiteral("Pin and quality"),
+         QStringLiteral("X pins or unpins a game. Y cycles its stream quality preset."));
+  addRow({QStringLiteral("start"), QStringLiteral("select")}, QStringLiteral("Menu and stats"),
+         QStringLiteral("Start opens this page, or the stream menu while streaming. Select shows the stream stats."));
+  auto *close = Theme::button(QStringLiteral("Close"), QStringLiteral("primary"), sheet);
+  close->setProperty("first", true);
+  connect(close, &QPushButton::clicked, sheet, &QDialog::reject);
+  sheet->actions()->addWidget(close);
+  sheet->open();
+}
+
 void MainWindow::controllerPress(const QString &press) {
   const bool first = !padMode_;
   if (first) {
@@ -4919,7 +5262,15 @@ void MainWindow::controllerPress(const QString &press) {
     refreshPadBar();
   }
   if (press == QLatin1String("start")) {
-    if (engine_->streaming()) toggleOverlay();
+    if (overlay_ && overlay_->isVisible()) {
+      toggleOverlay();
+      return;
+    }
+    if (engine_->streaming()) {
+      toggleOverlay();
+      return;
+    }
+    if (!activeSheet()) showControllerGuide();
     return;
   }
   if (press == QLatin1String("select")) {
@@ -4978,7 +5329,20 @@ void MainWindow::controllerPress(const QString &press) {
       return;
     }
     if (auto *button = qobject_cast<QAbstractButton *>(focus)) {
-      if (button->isEnabled()) button->click();
+      if (button->isEnabled()) {
+        const QString kind = button->objectName();
+        button->click();
+        if (kind == QLatin1String("pane") || kind == QLatin1String("subtab")) {
+          // A section chosen with the controller opens into its own rows.
+          QTimer::singleShot(0, this, [this]() {
+            if (padMode_ && !activeSheet()) focusPageContent();
+          });
+        } else if (kind == QLatin1String("tab")) {
+          QTimer::singleShot(0, this, [this]() {
+            if (padMode_ && !activeSheet()) focusPageStart();
+          });
+        }
+      }
     } else if (focus) {
       QKeyEvent pressEvent(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
       QCoreApplication::sendEvent(focus, &pressEvent);
@@ -4986,13 +5350,25 @@ void MainWindow::controllerPress(const QString &press) {
     return;
   }
   if (press == QLatin1String("b")) {
-    if (overlay_ && overlay_->isVisible()) { overlay_->hide(); showingOverlay_ = false; return; }
+    if (overlay_ && overlay_->isVisible()) {
+      if (overlay_->confirming()) {
+        overlay_->cancelConfirm();
+        return;
+      }
+      overlay_->hide();
+      showingOverlay_ = false;
+      return;
+    }
     if (statsCard_ && statsCard_->isVisible()) { statsCard_->hide(); return; }
     if (QDialog *sheet = activeSheet()) {
       sheet->reject();
       return;
     }
     goBack();
+    return;
+  }
+  if ((press == QLatin1String("l2") || press == QLatin1String("r2")) && activeSheet()) {
+    scrollSheetPage(press == QLatin1String("r2") ? 1 : -1);
     return;
   }
   // Everything below belongs to the window's own pages, not to a sheet or the
@@ -5015,7 +5391,11 @@ void MainWindow::controllerPress(const QString &press) {
     return;
   }
   if (press == QLatin1String("l2") || press == QLatin1String("r2")) {
-    if (stack_->currentIndex() == libraryIndex_) jumpFirstLetter(press == QLatin1String("r2") ? 1 : -1);
+    const int direction = press == QLatin1String("r2") ? 1 : -1;
+    if (stack_->currentIndex() == libraryIndex_) jumpFirstLetter(direction);
+    else if (stack_->currentIndex() == detailIndex_) stepGame(direction);
+    else if (stack_->currentIndex() == settingsIndex_) cycleSettingsPane(direction);
+    else if (stack_->currentIndex() == hostIndex_) cycleHostScreen(direction);
     return;
   }
   if (press == QLatin1String("x")) {
@@ -5056,11 +5436,19 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
           return true;
         }
         if (key == Qt::Key_Escape) {
-          overlay_->hide();
-          showingOverlay_ = false;
+          if (overlay_->confirming()) {
+            overlay_->cancelConfirm();
+          } else {
+            overlay_->hide();
+            showingOverlay_ = false;
+          }
           return true;
         }
       }
+    }
+  } else if (event->type() == QEvent::FocusIn) {
+    if (auto *widget = qobject_cast<QWidget *>(watched)) {
+      if (widget->window() == this) rememberFocus(widget);
     }
   } else if (event->type() == QEvent::MouseButtonPress) {
     if (padMode_) {
@@ -5084,7 +5472,15 @@ void MainWindow::keyPressEvent(QKeyEvent *event) {
   QWidget *focus = QApplication::focusWidget();
   const bool typing = isTyping(focus);
   if (event->key() == Qt::Key_Escape) {
-    if (overlay_ && overlay_->isVisible()) { overlay_->hide(); showingOverlay_ = false; return; }
+    if (overlay_ && overlay_->isVisible()) {
+      if (overlay_->confirming()) {
+        overlay_->cancelConfirm();
+      } else {
+        overlay_->hide();
+        showingOverlay_ = false;
+      }
+      return;
+    }
     if (statsCard_ && statsCard_->isVisible()) { statsCard_->hide(); return; }
     if (typing && search_ && search_->hasFocus()) { search_->clear(); return; }
     goBack();

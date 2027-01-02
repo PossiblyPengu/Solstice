@@ -26,9 +26,11 @@
 #include <QLabel>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QPainter>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QTimer>
 #include <QWidget>
 #include <cstdio>
@@ -406,9 +408,39 @@ void runShotTest(MainWindow &window, QApplication &app, const QString &folder) {
     {QStringLiteral("wait"), QStringLiteral("library")},
     {QStringLiteral("open"), QStringLiteral("Hades")},
     {QStringLiteral("wait"), QStringLiteral("detail")},
+    {QStringLiteral("press"), QStringLiteral("down")},
+    {QStringLiteral("wait"), QStringLiteral("detail-controller")},
+    {QStringLiteral("press"), QStringLiteral("start")},
+    {QStringLiteral("wait"), QStringLiteral("controller-guide")},
+    {QStringLiteral("press"), QStringLiteral("b")},
+    {QStringLiteral("tab"), QStringLiteral("PCs")},
+    {QStringLiteral("primary"), QStringLiteral("Add by address")},
+    {QStringLiteral("wait"), QStringLiteral("sheet-add-pc")},
+    {QStringLiteral("press"), QStringLiteral("b")},
   };
   auto snap = [&](const QString &name) {
-    window.grab().save(QDir(folder).filePath(name + QStringLiteral(".png")));
+    QWidget *front = QApplication::activeModalWidget();
+    if (!front || !front->isVisible()) {
+      for (QWidget *top : QApplication::topLevelWidgets()) {
+        if (top && top->isVisible() && dynamic_cast<Theme::Sheet *>(top)) { front = top; break; }
+      }
+    }
+    QPixmap shot;
+    if (front && front->isVisible()) {
+      // The window grab leaves the sheet out: take the whole screen, which
+      // shows the dimmed app behind the sheet as it really appears.
+      if (QScreen *screen = QGuiApplication::primaryScreen()) shot = screen->grabWindow(0);
+      if (shot.isNull()) {
+        shot = window.grab();
+        const QPixmap layer = front->grab();
+        if (!layer.isNull()) {
+          QPainter painter(&shot);
+          painter.drawPixmap(front->mapToGlobal(QPoint(0, 0)) - window.mapToGlobal(QPoint(0, 0)), layer);
+        }
+      }
+    }
+    if (shot.isNull()) shot = window.grab();
+    shot.save(QDir(folder).filePath(name + QStringLiteral(".png")));
   };
   QObject::connect(step, &QTimer::timeout, &app, [&window, &app, step, index, script, folder, snap]() {
     const int at = (*index)++;
@@ -420,12 +452,20 @@ void runShotTest(MainWindow &window, QApplication &app, const QString &folder) {
     }
     const auto &plan = script.at(at);
     if (plan.first == QLatin1String("wait") || plan.first == QLatin1String("shot")) { snap(plan.second); return; }
+    if (plan.first == QLatin1String("press")) {
+      window.controllerPress(plan.second);
+      return;
+    }
     if (plan.first == QLatin1String("open")) {
+      Theme::CoverTile *fallback = nullptr;
       for (QAbstractButton *button : window.findChildren<QAbstractButton *>()) {
         if (auto *tile = dynamic_cast<Theme::CoverTile *>(button)) {
-          if (tile->name() == plan.second) { tile->click(); return; }
+          if (tile->name() != plan.second) continue;
+          if (tile->isVisible()) { tile->click(); return; }
+          if (!fallback) fallback = tile;
         }
       }
+      if (fallback) fallback->click();
       return;
     }
     const QString kind = plan.first;
@@ -489,6 +529,21 @@ void runUiTest(MainWindow &window, QApplication &app) {
     {QStringLiteral("tab"), QStringLiteral("Settings")},
     {QStringLiteral("pane"), QStringLiteral("This PC")},
     {QStringLiteral("tab"), QStringLiteral("This PC")},
+    {QStringLiteral("press"), QStringLiteral("start")},
+    {QStringLiteral("press"), QStringLiteral("down")},
+    {QStringLiteral("press"), QStringLiteral("b")},
+    {QStringLiteral("tab"), QStringLiteral("Settings")},
+    {QStringLiteral("press"), QStringLiteral("l2")},
+    {QStringLiteral("press"), QStringLiteral("a")},
+    {QStringLiteral("press"), QStringLiteral("down")},
+    {QStringLiteral("press"), QStringLiteral("b")},
+    {QStringLiteral("press"), QStringLiteral("b")},
+    {QStringLiteral("tab"), QStringLiteral("Games")},
+    {QStringLiteral("open"), QStringLiteral("Hades")},
+    {QStringLiteral("press"), QStringLiteral("down")},
+    {QStringLiteral("press"), QStringLiteral("y")},
+    {QStringLiteral("press"), QStringLiteral("l2")},
+    {QStringLiteral("press"), QStringLiteral("b")},
   };
   const QStringList presses = {QStringLiteral("down"), QStringLiteral("right"), QStringLiteral("l1"),
                                QStringLiteral("r1"), QStringLiteral("up"), QStringLiteral("left"),
@@ -511,6 +566,19 @@ void runUiTest(MainWindow &window, QApplication &app) {
         note(QStringLiteral("press %1").arg(plan.second));
         window.controllerPress(plan.second);
         note(QStringLiteral("press %1 done").arg(plan.second));
+        return;
+      }
+      if (plan.first == QLatin1String("open")) {
+        note(QStringLiteral("open %1").arg(plan.second));
+        Theme::CoverTile *fallback = nullptr;
+        for (QAbstractButton *button : window.findChildren<QAbstractButton *>()) {
+          if (auto *tile = dynamic_cast<Theme::CoverTile *>(button)) {
+            if (tile->name() != plan.second) continue;
+            if (tile->isVisible()) { tile->click(); return; }
+            if (!fallback) fallback = tile;
+          }
+        }
+        if (fallback) fallback->click();
         return;
       }
       for (QPushButton *button : window.findChildren<QPushButton *>()) {

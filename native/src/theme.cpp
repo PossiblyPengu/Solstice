@@ -56,7 +56,10 @@ QLabel#optionTitle { font-weight: 700; font-size: 16px; }
 QLabel#optionHint { color: @muted; font-size: 14px; font-weight: 600; }
 QLabel#rowTitle { font-weight: 700; }
 QLabel#badge { background: @accentSoft; color: @accentSoftText; border-radius: 12px; padding: 4px 12px; font-size: 13px; font-weight: 800; }
+QLabel#streamStatus { background: @accentSoft; color: @accentSoftText; border-radius: 15px; padding: 5px 14px; font-size: 15px; font-weight: 800; }
 QLabel#kbd { background: @raised; color: @text; border: none; border-radius: 12px; padding: 4px 10px; font-weight: 700; font-size: 13px; }
+QLabel#padHint { color: @muted; font-size: 14px; font-weight: 700; }
+QLabel#padScrimHint { color: #f8f4fd; font-size: 14px; font-weight: 700; }
 QLabel#toast { background: @surface; color: @text; border: 1px solid @line; border-radius: 22px; padding: 14px 24px; font-size: 17px; font-weight: 700; }
 QLabel#toast[error="true"] { background: @warn; color: @accentInk; border-color: @warn; }
 QLabel#hintBanner { background: @accentSoft; color: @accentSoftText; border-radius: 14px; padding: 8px 12px; }
@@ -91,7 +94,7 @@ QPushButton#subtab[on="true"] { background: @pill; color: @pillText; border-colo
 QPushButton#subtab:focus { background: @accent; color: @accentInk; border-color: @accentInk; }
 QPushButton#chip { background: @surface; border: 2px solid @line; border-radius: 16px; padding: 0; }
 QPushButton#chip:hover, QPushButton#chip[open="true"] { background: @surface; border-color: @accent; }
-QPushButton#chip:focus { border-color: @accent; }
+QPushButton#chip:focus { border-color: @accent; background: @accentSoft; }
 QPushButton#pane { background: transparent; color: @text; text-align: left; padding: 8px 14px; border: 2px solid transparent; border-radius: 25px; font-family: "Nunito"; font-size: 18px; font-weight: 700; }
 QPushButton#pane:hover { background: @raised; }
 QPushButton#pane[on="true"] { background: @pill; color: @pillText; border-color: @pill; }
@@ -108,8 +111,9 @@ QPushButton#choice:hover { background: @raisedHi; border-color: @raisedHi; }
 QPushButton#choice[on="true"] { border-color: @accent; background: @accentSoft; }
 QPushButton#choice:focus { background: @accentSoft; border-color: @accent; }
 QPushButton#pick { padding: 7px 14px; font-size: 15px; border-radius: 18px; }
-QPushButton#remove { background: @pill; border: 2px solid @pill; border-radius: 16px; padding: 0; color: @pillText; }
+QPushButton#remove { background: @surface; border: 2px solid @line; border-radius: 15px; padding: 0; color: @text; font-size: 18px; font-weight: 800; }
 QPushButton#remove:hover { background: @warn; border-color: @warn; color: @accentInk; }
+QPushButton#remove:focus { background: @accent; border-color: @accentInk; color: @accentInk; }
 QToolButton#coverchoice { background: @menuRaised; color: @text; border: 3px solid @menuRaised; border-radius: 18px; padding: 8px 4px; font-weight: 700; font-size: 14px; }
 QToolButton#coverchoice:hover { background: @raisedHi; border-color: @raisedHi; }
 QToolButton#coverchoice:focus { background: @accentSoft; border-color: @accent; }
@@ -123,6 +127,10 @@ QComboBox QAbstractItemView { background: @surface; color: @text; border: 1px so
 QFrame#card { background: @surface; border: 1px solid @line; border-radius: 30px; }
 QFrame#welcomeCard { background: @surface; border: 1px solid @line; border-radius: 30px; }
 QFrame#glassCard { background: @surface; border: 1px solid @line; border-radius: 30px; }
+QFrame#coverMat { background: @surface; border: 1px solid @line; border-radius: 26px; }
+QFrame#statusStrip { background: @surface; border: 1px solid @line; border-radius: 24px; }
+QFrame#statusStrip[down="true"] { background: @accentSoft; border: 2px solid @warn; }
+QWidget#padBar { background: @surface; border: 1px solid @line; border-radius: 22px; }
 QFrame#sideNav { background: transparent; border: none; border-radius: 0px; }
 QFrame#liveBanner { background: @surface; border: 2px solid @accent; border-radius: 24px; }
 QFrame#alertCard { background: @accentSoft; border: 2px solid @warn; border-radius: 24px; }
@@ -320,6 +328,22 @@ QPainterPath iconPath(const QString &name) {
     path.lineTo(14, 19);
     path.lineTo(17, 12);
     path.lineTo(21, 12);
+  } else if (name == QLatin1String("image")) {
+    path.addRoundedRect(QRectF(4, 5, 16, 14), 3, 3);
+    path.addEllipse(QPointF(8.5, 10), 1.6, 1.6);
+    path.moveTo(5, 16.5);
+    path.lineTo(9.5, 12.5);
+    path.lineTo(13, 15.5);
+    path.lineTo(16, 13);
+    path.lineTo(19.5, 16.5);
+  } else if (name == QLatin1String("terminal")) {
+    path.moveTo(5, 7);
+    path.lineTo(10, 12);
+    path.lineTo(5, 17);
+    path.moveTo(12, 17);
+    path.lineTo(19, 17);
+  } else if (name == QLatin1String("stop")) {
+    path.addRoundedRect(QRectF(6.5, 6.5, 11, 11), 2.5, 2.5);
   }
   return path;
 }
@@ -660,24 +684,42 @@ QWidget *row(const QString &title, const QString &hint, QWidget *control, QWidge
   return container;
 }
 
-QPushButton *optionButton(const QString &title, const QString &hint, QWidget *parent) {
+QPushButton *optionButton(const QString &title, const QString &hint, QWidget *parent,
+                          const QString &iconName, int pastelIndex) {
   auto *widget = new QPushButton(parent);
   widget->setObjectName(QStringLiteral("option"));
   widget->setCursor(Qt::PointingHandCursor);
   widget->setFocusPolicy(Qt::StrongFocus);
-  widget->setMinimumHeight(58);
+  widget->setMinimumHeight(iconName.isEmpty() ? 58 : 66);
   widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-  auto *layout = new QVBoxLayout(widget);
-  layout->setContentsMargins(18, 11, 18, 12);
-  layout->setSpacing(1);
   auto *titleLabel = label(title, QStringLiteral("optionTitle"), widget);
   auto *hintLabel = label(hint, QStringLiteral("optionHint"), widget);
   titleLabel->setWordWrap(true);
   hintLabel->setWordWrap(true);
   titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
   hintLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-  layout->addWidget(titleLabel);
-  layout->addWidget(hintLabel);
+  if (iconName.isEmpty()) {
+    auto *layout = new QVBoxLayout(widget);
+    layout->setContentsMargins(18, 11, 18, 12);
+    layout->setSpacing(1);
+    layout->addWidget(titleLabel);
+    layout->addWidget(hintLabel);
+  } else {
+    auto *row = new QHBoxLayout(widget);
+    row->setContentsMargins(16, 10, 18, 12);
+    row->setSpacing(12);
+    auto *badge = new QLabel(widget);
+    badge->setFixedSize(36, 36);
+    badge->setPixmap(badgeIcon(iconName, pastelAt(pastelIndex < 0 ? 0 : pastelIndex), 36).pixmap(36, 36));
+    badge->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    row->addWidget(badge, 0, Qt::AlignVCenter);
+    auto *text = new QVBoxLayout();
+    text->setContentsMargins(0, 0, 0, 0);
+    text->setSpacing(1);
+    text->addWidget(titleLabel);
+    text->addWidget(hintLabel);
+    row->addLayout(text, 1);
+  }
   return widget;
 }
 
@@ -686,6 +728,98 @@ QLabel *kbd(const QString &text, QWidget *parent) {
 }
 
 } // namespace Theme
+
+// ---- controller buttons ------------------------------------------------------------------
+
+namespace {
+QString padGlyphText(const QString &name) {
+  if (name == QLatin1String("a")) return QStringLiteral("A");
+  if (name == QLatin1String("b")) return QStringLiteral("B");
+  if (name == QLatin1String("x")) return QStringLiteral("X");
+  if (name == QLatin1String("y")) return QStringLiteral("Y");
+  if (name == QLatin1String("l1")) return QStringLiteral("L1");
+  if (name == QLatin1String("r1")) return QStringLiteral("R1");
+  if (name == QLatin1String("l2")) return QStringLiteral("L2");
+  if (name == QLatin1String("r2")) return QStringLiteral("R2");
+  if (name == QLatin1String("start")) return QStringLiteral("Start");
+  if (name == QLatin1String("select")) return QStringLiteral("Select");
+  if (name == QLatin1String("stick")) return QStringLiteral("Stick");
+  if (name == QLatin1String("up")) return QStringLiteral("\u2191");
+  if (name == QLatin1String("down")) return QStringLiteral("\u2193");
+  if (name == QLatin1String("left")) return QStringLiteral("\u2190");
+  if (name == QLatin1String("right")) return QStringLiteral("\u2192");
+  return name;
+}
+
+bool isFaceGlyph(const QString &name) {
+  return name == QLatin1String("a") || name == QLatin1String("b")
+      || name == QLatin1String("x") || name == QLatin1String("y");
+}
+} // namespace
+
+Theme::PadGlyph::PadGlyph(const QString &name, QWidget *parent) : QWidget(parent), name_(name) {
+  setAttribute(Qt::WA_TransparentForMouseEvents, true);
+  setAccessibleName(padGlyphText(name));
+  setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+  setFixedSize(sizeHint());
+}
+
+QSize Theme::PadGlyph::sizeHint() const {
+  if (isFaceGlyph(name_)) return QSize(28, 28);
+  QFont font(QStringLiteral("Nunito"));
+  font.setPixelSize(12);
+  font.setWeight(QFont::ExtraBold);
+  const QFontMetrics metrics(font);
+  return QSize(metrics.horizontalAdvance(padGlyphText(name_)) + 20, 28);
+}
+
+void Theme::PadGlyph::paintEvent(QPaintEvent *) {
+  QPainter painter(this);
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  const QString text = padGlyphText(name_);
+  QFont font(QStringLiteral("Nunito"));
+  font.setPixelSize(isFaceGlyph(name_) ? 13 : 12);
+  font.setWeight(QFont::ExtraBold);
+  painter.setFont(font);
+  if (isFaceGlyph(name_)) {
+    const int pastel = name_ == QLatin1String("a") ? 2
+      : name_ == QLatin1String("b") ? 7
+      : name_ == QLatin1String("x") ? 4 : 1;
+    const Pastel &pair = Theme::pastelAt(pastel);
+    const QRectF circle = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(pair.fill);
+    painter.drawEllipse(circle);
+    painter.setPen(pair.ink);
+    painter.drawText(circle, Qt::AlignCenter, text);
+  } else {
+    const QRectF pill = QRectF(rect()).adjusted(1.0, 2.0, -1.0, -2.0);
+    painter.setPen(QPen(Theme::Line, 1.0));
+    painter.setBrush(Theme::Raised);
+    painter.drawRoundedRect(pill, pill.height() / 2.0, pill.height() / 2.0);
+    painter.setPen(Theme::Text);
+    painter.drawText(pill, Qt::AlignCenter, text);
+  }
+}
+
+QWidget *Theme::padGlyph(const QString &name, QWidget *parent) {
+  return new PadGlyph(name, parent);
+}
+
+QWidget *Theme::padCombo(const QStringList &names, QWidget *parent) {
+  auto *box = new QWidget(parent);
+  box->setObjectName(QStringLiteral("transparent"));
+  auto *row = new QHBoxLayout(box);
+  row->setContentsMargins(0, 0, 0, 0);
+  row->setSpacing(6);
+  bool first = true;
+  for (const QString &name : names) {
+    if (!first) row->addWidget(label(QStringLiteral("+"), QStringLiteral("muted"), box));
+    first = false;
+    row->addWidget(new PadGlyph(name, box));
+  }
+  return box;
+}
 
 // ---- the sun mark -----------------------------------------------------------------
 
@@ -897,6 +1031,14 @@ void Theme::CoverTile::paintEvent(QPaintEvent *) {
     painter.drawText(pill, Qt::AlignCenter, tag_);
   }
   const int nameTop = cover.bottom() + 9;
+  if (hasFocus()) {
+    // The name is part of the tile too: a soft wash behind it keeps the
+    // focused game readable when the cover itself is busy.
+    const QRectF label(2.0, nameTop - 3.0, width_ - 4.0, height() - nameTop + 1.0);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Theme::AccentSoft);
+    painter.drawRoundedRect(label, 10.0, 10.0);
+  }
   int textLeft = 7;
   if (pinned_) {
     painter.save();
@@ -952,21 +1094,26 @@ void Theme::CoverTile::leaveEvent(QEvent *event) {
 
 // ---- a sheet over the window ----------------------------------------------------------------
 
-Theme::Sheet::Sheet(QWidget *parent, bool wide) : QDialog(parent) {
+Theme::Sheet::Sheet(QWidget *parent, bool wide) : QDialog(parent), wide_(wide) {
   setObjectName(QStringLiteral("sheetDialog"));
   setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
   setAttribute(Qt::WA_TranslucentBackground, true);
   setModal(true);
+  ownerWindow_ = parent ? parent->window() : nullptr;
+  if (ownerWindow_) ownerWindow_->installEventFilter(this);
   auto *outer = new QVBoxLayout(this);
-  outer->setContentsMargins(0, 0, 0, 0);
-  auto *card = new QWidget(this);
-  card->setObjectName(QStringLiteral("sheetCard"));
-  card->setAttribute(Qt::WA_StyledBackground, true);
-  outer->addWidget(card);
-  auto *layout = new QVBoxLayout(card);
+  outer->setContentsMargins(24, 24, 24, 20);
+  outer->setSpacing(0);
+  outer->addStretch(1);
+  card_ = new QWidget(this);
+  card_->setObjectName(QStringLiteral("sheetCard"));
+  card_->setAttribute(Qt::WA_StyledBackground, true);
+  outer->addWidget(card_, 0, Qt::AlignCenter);
+  outer->addStretch(1);
+  auto *layout = new QVBoxLayout(card_);
   layout->setContentsMargins(30, 26, 30, 28);
   layout->setSpacing(16);
-  title_ = new QLabel(card);
+  title_ = new QLabel(card_);
   title_->setObjectName(QStringLiteral("sheetTitle"));
   title_->setWordWrap(true);
   layout->addWidget(title_);
@@ -977,25 +1124,85 @@ Theme::Sheet::Sheet(QWidget *parent, bool wide) : QDialog(parent) {
   actions_->setSpacing(10);
   actions_->addStretch();
   layout->addLayout(actions_);
-  if (wide) resize(980, 700);
-  else setMinimumWidth(440);
+  padHints_ = new QWidget(this);
+  padHints_->setObjectName(QStringLiteral("transparent"));
+  padHintsLayout_ = new QHBoxLayout(padHints_);
+  padHintsLayout_->setContentsMargins(0, 10, 0, 0);
+  padHintsLayout_->setSpacing(8);
+  padHints_->hide();
+  outer->addWidget(padHints_, 0, Qt::AlignHCenter);
 }
 
 void Theme::Sheet::setSheetTitle(const QString &title) { title_->setText(title); }
 
+void Theme::Sheet::setPadHints(bool on, const QString &extra) {
+  if (padHintsOn_ == on && padHintsExtra_ == extra) return;
+  padHintsOn_ = on;
+  padHintsExtra_ = extra;
+  if (!padHints_ || !padHintsLayout_) return;
+  while (QLayoutItem *item = padHintsLayout_->takeAt(0)) {
+    if (QWidget *widget = item->widget()) {
+      widget->hide();
+      widget->deleteLater();
+    }
+    delete item;
+  }
+  if (!on) {
+    padHints_->hide();
+    return;
+  }
+  auto addHint = [this](const QString &glyph, const QString &text) {
+    padHintsLayout_->addWidget(new PadGlyph(glyph, padHints_));
+    padHintsLayout_->addWidget(label(text, QStringLiteral("padScrimHint"), padHints_));
+  };
+  addHint(QStringLiteral("a"), QStringLiteral("Choose"));
+  padHintsLayout_->addSpacing(14);
+  addHint(QStringLiteral("b"), QStringLiteral("Close"));
+  if (!extra.isEmpty()) {
+    padHintsLayout_->addSpacing(14);
+    padHintsLayout_->addWidget(new PadGlyph(QStringLiteral("l2"), padHints_));
+    padHintsLayout_->addWidget(new PadGlyph(QStringLiteral("r2"), padHints_));
+    padHintsLayout_->addWidget(label(extra, QStringLiteral("padScrimHint"), padHints_));
+  }
+  padHints_->show();
+}
+
+void Theme::Sheet::adjustGeometry() {
+  if (!ownerWindow_) return;
+  const QRect area = ownerWindow_->geometry();
+  if (area.width() <= 0 || area.height() <= 0) return;
+  setGeometry(area);
+  if (!card_) return;
+  const int availW = qMax(320, area.width() - 64);
+  const int availH = qMax(240, area.height() - 88);
+  if (wide_) {
+    card_->setFixedSize(qMin(980, availW), qMin(700, availH));
+  } else {
+    const int minW = qMin(440, availW);
+    const int maxW = qMin(660, availW);
+    const int wanted = qBound(minW, card_->sizeHint().width(), maxW);
+    card_->setFixedWidth(wanted);
+    card_->setMaximumHeight(availH);
+  }
+}
+
+void Theme::Sheet::paintEvent(QPaintEvent *) {
+  QPainter painter(this);
+  const QColor scrim = Theme::isDusk() ? QColor(0x0d, 0x0b, 0x16, 176) : QColor(0x2a, 0x22, 0x40, 118);
+  painter.fillRect(rect(), scrim);
+}
+
+bool Theme::Sheet::eventFilter(QObject *watched, QEvent *event) {
+  if (watched == ownerWindow_) {
+    const QEvent::Type type = event->type();
+    if (type == QEvent::Resize || type == QEvent::Move || type == QEvent::Show) adjustGeometry();
+  }
+  return QDialog::eventFilter(watched, event);
+}
+
 void Theme::Sheet::showEvent(QShowEvent *event) {
   QDialog::showEvent(event);
-  if (QWidget *owner = parentWidget()) {
-    const QRect window = owner->window()->geometry();
-    if (window.width() > 0 && window.height() > 0) {
-      const int fitWidth = qMax(360, window.width() - 48);
-      const int fitHeight = qMax(280, window.height() - 48);
-      if (width() > fitWidth || height() > fitHeight) {
-        resize(qMin(width(), fitWidth), qMin(height(), fitHeight));
-      }
-    }
-    move(window.center().x() - width() / 2, window.center().y() - height() / 2);
-  }
+  adjustGeometry();
   // The controller has somewhere to start: a marked first, then the choice in
   // hand, then the main button, then whatever comes first. Looked at once the
   // sheet is really on screen, so what was hidden inside it is known.

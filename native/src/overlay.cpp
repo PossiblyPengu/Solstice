@@ -18,6 +18,7 @@ QLabel#oname { font-family: "Fraunces"; font-size: 24px; font-weight: 600; color
 QLabel#ohost { color: @muted; font-size: 15px; }
 QLabel#elapsed { font-family: "Fraunces"; font-size: 20px; font-weight: 600; color: @accentDeep; }
 QLabel#quiet { color: @muted; font-size: 14px; }
+QLabel#padtext { color: @muted; font-size: 13px; font-weight: 700; }
 QLabel#notice { color: @text; font-size: 15px; font-weight: 700; }
 QLabel#num { font-family: "Fraunces"; font-size: 30px; font-weight: 600; color: @text; }
 QLabel#numLabel { color: @muted; font-size: 12px; font-weight: 800; }
@@ -173,6 +174,21 @@ OverlayWindow::OverlayWindow(QWidget *parent) : QWidget(parent) {
   shortcutHint_->setObjectName(QStringLiteral("quiet"));
   shortcutHint_->setWordWrap(true);
   layout->addWidget(shortcutHint_);
+  auto *padRow = new QHBoxLayout();
+  padRow->setSpacing(7);
+  auto addPad = [this, padRow](const QString &glyph, const QString &word) {
+    padRow->addWidget(new Theme::PadGlyph(glyph, this));
+    auto *text = new QLabel(word, this);
+    text->setObjectName(QStringLiteral("padtext"));
+    padRow->addWidget(text);
+    padRow->addSpacing(7);
+  };
+  addPad(QStringLiteral("a"), QStringLiteral("Choose"));
+  addPad(QStringLiteral("b"), QStringLiteral("Close"));
+  addPad(QStringLiteral("start"), QStringLiteral("Hide"));
+  padRow->addStretch();
+  layout->addLayout(padRow);
+  fitHeight();
 }
 
 void OverlayWindow::paintEvent(QPaintEvent *) {

@@ -21,6 +21,8 @@ public:
   void setReconnect(int attempt);
   void setConfirmQuit(bool on) { confirmQuit_ = on; }
   void setShortcutHint(const QString &text);
+  bool confirming() const { return confirmingQuit_ && confirm_ && confirm_->isVisible(); }
+  void cancelConfirm() { hideConfirm(); }
   void clearSession();
 
 signals:
