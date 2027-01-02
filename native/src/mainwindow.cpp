@@ -5232,22 +5232,25 @@ void MainWindow::showControllerGuide() {
     hintLabel->setWordWrap(true);
     texts->addWidget(hintLabel);
     line->addLayout(texts, 1);
+    QSizePolicy policy = rowWidget->sizePolicy();
+    policy.setHeightForWidth(true);
+    rowWidget->setSizePolicy(policy);
     sheet->content()->addWidget(rowWidget);
   };
   addRow({QStringLiteral("stick")}, QStringLiteral("Move"),
          QStringLiteral("Move the highlight with the stick or the pad."));
   addRow({QStringLiteral("a")}, QStringLiteral("Choose"),
-         QStringLiteral("Open the highlighted game, pick an option, or turn a switch on or off."));
+         QStringLiteral("Open a game, pick an option, or flip a switch."));
   addRow({QStringLiteral("b")}, QStringLiteral("Back"),
-         QStringLiteral("Leave a sheet, go back a screen, or return to the top of the library."));
+         QStringLiteral("Leave a sheet or go back a screen."));
   addRow({QStringLiteral("l1"), QStringLiteral("r1")}, QStringLiteral("Switch screens"),
          QStringLiteral("Move between Games, PCs, Settings and This PC."));
   addRow({QStringLiteral("l2"), QStringLiteral("r2")}, QStringLiteral("Switch sections"),
-         QStringLiteral("Change the settings section or host screen. In the library it jumps by letter; on a game's page it steps between games."));
+         QStringLiteral("Change section or step between games."));
   addRow({QStringLiteral("x"), QStringLiteral("y")}, QStringLiteral("Pin and quality"),
-         QStringLiteral("X pins or unpins a game. Y cycles its stream quality preset."));
+         QStringLiteral("X pins a game. Y cycles its quality preset."));
   addRow({QStringLiteral("start"), QStringLiteral("select")}, QStringLiteral("Menu and stats"),
-         QStringLiteral("Start opens this page, or the stream menu while streaming. Select shows the stream stats."));
+         QStringLiteral("Start: controls or stream menu. Select: stats."));
   auto *close = Theme::button(QStringLiteral("Close"), QStringLiteral("primary"), sheet);
   close->setProperty("first", true);
   connect(close, &QPushButton::clicked, sheet, &QDialog::reject);
