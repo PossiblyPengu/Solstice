@@ -10,6 +10,7 @@
 #include "overlay.h"
 #include "streamlog.h"
 #include "streamwatch.h"
+#include "tests.h"
 #include "theme.h"
 #include "version.h"
 
@@ -658,7 +659,9 @@ int main(int argc, char **argv) {
   }
   Theme::apply(&app);
   if (arguments.contains(QStringLiteral("--self-test"))) {
-    return selfTest();
+    const int basic = selfTest();
+    if (basic != 0) return basic;
+    return runExtendedTests();
   }
   if (arguments.contains(QStringLiteral("--version"))) {
     qInfo().noquote() << QStringLiteral("Solstice %1").arg(QString::fromLatin1(SOLSTICE_VERSION));

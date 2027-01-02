@@ -110,6 +110,8 @@ signals:
   void errorReported(const QString &source, const QString &message);
 
 private:
+  // Lets the self-test drive the engine's output handling without a real stream.
+  friend struct EngineProbe;
   struct Command {
     QString program;
     QStringList args;

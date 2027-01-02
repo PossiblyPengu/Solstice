@@ -324,6 +324,7 @@ qt_add_executable(solstice
   src/steam.cpp src/steam.h
   src/streamlog.cpp src/streamlog.h
   src/streamwatch.cpp src/streamwatch.h
+  src/tests.cpp src/tests.h
   src/theme.cpp src/theme.h
   resources.qrc
   moonlight.qrc

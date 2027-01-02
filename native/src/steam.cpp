@@ -160,6 +160,8 @@ void setInt(Entry &entry, const QString &key, quint32 value) {
 
 QStringList steamRoots() {
   QStringList roots;
+  const QString testRoot = qEnvironmentVariable("SOLSTICE_STEAM_DIR");
+  if (!testRoot.isEmpty()) return {testRoot};
 #ifdef Q_OS_WIN
   QString programFiles = qEnvironmentVariable("ProgramFiles(x86)");
   if (programFiles.isEmpty()) programFiles = qEnvironmentVariable("ProgramFiles", QStringLiteral("C:/Program Files (x86)"));
