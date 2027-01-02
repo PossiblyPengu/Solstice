@@ -109,7 +109,7 @@ if(SOLSTICE_HOST)
     endif()
 
     if(WIN32)
-        target_link_libraries(sunshine PRIVATE advapi32 wtsapi32)
+        target_link_libraries(sunshine advapi32 wtsapi32)
     endif()
 endif()
 
