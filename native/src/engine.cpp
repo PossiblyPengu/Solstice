@@ -9,7 +9,6 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -18,15 +17,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
-#include <QJsonValue>
 #include <QList>
 #include <QMutex>
 #include <QMutexLocker>
-#include <QNetworkAccessManager>
 #include <QNetworkDatagram>
 #include <QNetworkInterface>
-#include <QNetworkReply>
-#include <QNetworkRequest>
 #include <QPointer>
 #include <QProcessEnvironment>
 #include <QRandomGenerator>
@@ -70,30 +65,6 @@ double toDouble(const QRegularExpressionMatch &match, int group, bool *ok) {
   if (ok) *ok = parsed;
   return value;
 }
-
-#ifdef Q_OS_WIN
-QString findFileNamed(const QString &directory, const QString &name) {
-  QDirIterator it(directory, QDir::Files, QDirIterator::Subdirectories);
-  while (it.hasNext()) {
-    const QString path = it.next();
-    if (QFileInfo(path).fileName().compare(name, Qt::CaseInsensitive) == 0) return path;
-  }
-  return QString();
-}
-
-bool copyDirectory(const QString &from, const QString &to) {
-  QDir source(from);
-  if (!source.exists()) return false;
-  QDir().mkpath(to);
-  bool ok = true;
-  for (const QFileInfo &entry : source.entryInfoList(QDir::NoDotAndDotDot | QDir::AllEntries)) {
-    const QString target = QDir(to).filePath(entry.fileName());
-    if (entry.isDir()) ok = copyDirectory(entry.absoluteFilePath(), target) && ok;
-    else ok = QFile::copy(entry.absoluteFilePath(), target) && ok;
-  }
-  return ok;
-}
-#endif
 
 // The PC was just spoken to, so Linux knows its network card's address: the
 // one Wake PC needs, and the hardest thing to type on a Deck.
@@ -271,7 +242,6 @@ Engine::Engine(QObject *parent) : QObject(parent) {
     stopping_ = true;
     stopProcess(streamProc_, false);
   });
-  network_ = new QNetworkAccessManager(this);
 }
 
 Engine::~Engine() {
@@ -311,8 +281,7 @@ QStringList Engine::streamArgs(const StreamOptions &options) {
   args << (options.framePacing ? QStringLiteral("--frame-pacing") : QStringLiteral("--no-frame-pacing"));
   args << QStringLiteral("--audio-config") << options.audioConfig;
   args << QStringLiteral("--video-decoder") << options.videoDecoder;
-  // The bundled engine takes the renderer choice; older Moonlight builds do not know the flag.
-  if (options.statusEvents) args << QStringLiteral("--renderer") << options.videoRenderer;
+  args << QStringLiteral("--renderer") << options.videoRenderer;
   args << (options.reverseScroll ? QStringLiteral("--reverse-scroll-direction") : QStringLiteral("--no-reverse-scroll-direction"));
   args << (options.keepAwake ? QStringLiteral("--keep-awake") : QStringLiteral("--no-keep-awake"));
   args << (options.multiController ? QStringLiteral("--multi-controller") : QStringLiteral("--no-multi-controller"));
@@ -335,47 +304,6 @@ QStringList Engine::listingArgs(const QString &address, bool csv) {
   QStringList args{QStringLiteral("list"), address};
   if (csv) args << QStringLiteral("--csv");
   return args;
-}
-
-QString Engine::engineDir() const {
-#ifdef Q_OS_WIN
-  QString base = qEnvironmentVariable("APPDATA");
-  if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/AppData/Roaming");
-  return QDir(base).filePath(QStringLiteral("Solstice/engine"));
-#else
-  QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
-  if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/.config");
-  return QDir(base).filePath(QStringLiteral("Solstice/engine"));
-#endif
-}
-
-QString Engine::downloadedPath() const {
-#ifdef Q_OS_WIN
-  return QDir(engineDir()).filePath(QStringLiteral("moonlight/Moonlight.exe"));
-#else
-  return QDir(engineDir()).filePath(QStringLiteral("moonlight"));
-#endif
-}
-
-QString Engine::bundledPath() const {
-#ifdef Q_OS_WIN
-  const QString name = QStringLiteral("moonlight.exe");
-#else
-  const QString name = QStringLiteral("moonlight");
-#endif
-  const QDir appDir(QCoreApplication::applicationDirPath());
-  QStringList candidates;
-  // Moonlight's Windows build carries its own Qt DLLs, so it lives in a folder
-  // of its own beside Solstice rather than mixing them with Solstice's.
-  candidates << appDir.filePath(QStringLiteral("moonlight/") + name);
-  candidates << appDir.filePath(name);
-  candidates << appDir.filePath(QStringLiteral("../bin/") + name);
-  candidates << appDir.filePath(QStringLiteral("../share/solstice/") + name);
-  candidates << appDir.filePath(QStringLiteral("../Resources/bin/") + name);
-  for (const QString &candidate : candidates) {
-    if (QFileInfo::exists(candidate)) return QFileInfo(candidate).absoluteFilePath();
-  }
-  return QString();
 }
 
 QString Engine::engineConfigFile() const {
@@ -401,16 +329,12 @@ QString Engine::artDir() const {
 
 void Engine::refresh() {
   resolved_ = false;
-  haveCommand_ = false;
-  versionLooked_ = false;
-  version_.clear();
   emit engineChanged();
 }
 
 Engine::Command Engine::resolve() const {
   if (resolved_) return command_;
   resolved_ = true;
-  haveCommand_ = true;
   command_ = Command{QCoreApplication::applicationFilePath(), {}, false};
   return command_;
 }
@@ -1576,105 +1500,6 @@ void Engine::discover() {
         state->swept = true;
         finishIfDone();
       }
-    });
-  });
-}
-
-void Engine::downloadEngine() {
-  QNetworkRequest request{QUrl(QStringLiteral("https://api.github.com/repos/moonlight-stream/moonlight-qt/releases/latest"))};
-  request.setRawHeader("User-Agent", "solstice-native");
-  request.setRawHeader("Accept", "application/vnd.github+json");
-  QNetworkReply *reply = network_->get(request);
-  connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-    reply->deleteLater();
-    if (reply->error() != QNetworkReply::NoError) {
-      emit downloadFinished(false, QStringLiteral("The engine download could not be reached. Check the connection and try again."));
-      return;
-    }
-    const QJsonObject release = QJsonDocument::fromJson(reply->readAll()).object();
-    QString url;
-    for (const QJsonValue &value : release.value(QStringLiteral("assets")).toArray()) {
-      const QJsonObject asset = value.toObject();
-      const QString name = asset.value(QStringLiteral("name")).toString();
-#ifdef Q_OS_WIN
-      if (name.startsWith(QStringLiteral("MoonlightPortable-x64-")) && name.endsWith(QStringLiteral(".zip"))) {
-#else
-      if (name.startsWith(QStringLiteral("Moonlight-")) && name.endsWith(QStringLiteral("-x86_64.AppImage"))) {
-#endif
-        url = asset.value(QStringLiteral("browser_download_url")).toString();
-        break;
-      }
-    }
-    if (url.isEmpty()) {
-      emit downloadFinished(false, QStringLiteral("No engine build was offered for this system."));
-      return;
-    }
-    QDir().mkpath(engineDir());
-    const QString temporary = QDir(engineDir()).filePath(QStringLiteral("moonlight.download"));
-    QNetworkRequest download{QUrl(url)};
-    download.setRawHeader("User-Agent", "solstice-native");
-    QNetworkReply *fileReply = network_->get(download);
-    connect(fileReply, &QNetworkReply::finished, this, [this, fileReply, temporary]() {
-      fileReply->deleteLater();
-      if (fileReply->error() != QNetworkReply::NoError) {
-        QFile::remove(temporary);
-        emit downloadFinished(false, QStringLiteral("The engine download did not finish. Check the connection and try again."));
-        return;
-      }
-      QFile file(temporary);
-      if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        emit downloadFinished(false, QStringLiteral("The engine folder could not be created."));
-        return;
-      }
-      file.write(fileReply->readAll());
-      file.close();
-#ifndef Q_OS_WIN
-      QFile::setPermissions(temporary, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-      const QString target = downloadedPath();
-      QFile::remove(target);
-      if (!QFile::rename(temporary, target)) {
-        QFile::remove(temporary);
-        emit downloadFinished(false, QStringLiteral("The engine download could not be unpacked. Try again."));
-        return;
-      }
-#else
-      const QString unpacked = QDir(engineDir()).filePath(QStringLiteral("unpacked"));
-      QDir(unpacked).removeRecursively();
-      QDir().mkpath(unpacked);
-      QProcess extract;
-      extract.start(QStringLiteral("tar"), {QStringLiteral("-xf"), temporary, QStringLiteral("-C"), unpacked});
-      if (!extract.waitForFinished(90000) || extract.exitCode() != 0) {
-        const QString script = QStringLiteral("Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force")
-          .arg(QDir::toNativeSeparators(temporary), QDir::toNativeSeparators(unpacked));
-        extract.start(QStringLiteral("powershell.exe"),
-                      {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"), QStringLiteral("-Command"), script});
-        extract.waitForFinished(120000);
-      }
-      const QString exe = findFileNamed(unpacked, QStringLiteral("Moonlight.exe"));
-      if (exe.isEmpty()) {
-        QFile::remove(temporary);
-        QDir(unpacked).removeRecursively();
-        emit downloadFinished(false, QStringLiteral("The engine was not in the downloaded build. Try again."));
-        return;
-      }
-      const QString targetDir = QDir(engineDir()).filePath(QStringLiteral("moonlight"));
-      QDir(targetDir).removeRecursively();
-      const QString sourceDir = QFileInfo(exe).absolutePath();
-      if (!QDir().rename(sourceDir, targetDir) && !copyDirectory(sourceDir, targetDir)) {
-        QFile::remove(temporary);
-        QDir(unpacked).removeRecursively();
-        emit downloadFinished(false, QStringLiteral("The engine download could not be unpacked. Try again."));
-        return;
-      }
-      QFile::remove(temporary);
-      QDir(unpacked).removeRecursively();
-      if (!QFileInfo::exists(downloadedPath())) {
-        emit downloadFinished(false, QStringLiteral("The engine download could not be unpacked. Try again."));
-        return;
-      }
-#endif
-      refresh();
-      emit downloadFinished(true, QStringLiteral("The streaming engine is installed."));
     });
   });
 }

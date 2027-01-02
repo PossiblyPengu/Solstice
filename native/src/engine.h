@@ -10,7 +10,6 @@
 #include <memory>
 #include <mutex>
 
-class QNetworkAccessManager;
 class QTcpSocket;
 class QUdpSocket;
 
@@ -92,7 +91,6 @@ public:
   void testConnection(const QString &address, std::function<void(bool, int, const QString &)> done);
   void wake(const QString &address, const QString &mac);
   void discover();
-  void downloadEngine();
 
 signals:
   void engineChanged();
@@ -109,7 +107,6 @@ signals:
   void wakeFinished(bool ok, const QString &message);
   void discovered(const QString &address, const QString &name, const QString &uid, const QString &mac);
   void discoveryFinished();
-  void downloadFinished(bool ok, const QString &message);
   void errorReported(const QString &source, const QString &message);
 
 private:
@@ -125,9 +122,6 @@ private:
 
   Command resolve() const;
   Command commandFor(const QStringList &args, const QHash<QString, QString> &env = {}) const;
-  QString engineDir() const;
-  QString downloadedPath() const;
-  QString bundledPath() const;
   QString engineConfigFile() const;
   QString artDir() const;
   QString configuredServerInfo(const QString &address) const;
@@ -149,9 +143,6 @@ private:
 
   mutable bool resolved_ = false;
   mutable Command command_;
-  mutable bool haveCommand_ = false;
-  mutable bool versionLooked_ = false;
-  mutable QString version_;
   std::shared_ptr<WorkerState> workers_ = std::make_shared<WorkerState>();
 
   QProcess *streamProc_ = nullptr;
@@ -162,7 +153,6 @@ private:
   QTimer *killTimer_ = nullptr;
   QTimer *endingTimer_ = nullptr;
   QElapsedTimer wakeClock_;
-  QNetworkAccessManager *network_ = nullptr;
   std::shared_ptr<std::atomic_bool> pairCancel_;
   int pairGeneration_ = 0;
 

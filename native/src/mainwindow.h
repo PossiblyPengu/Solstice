@@ -217,7 +217,6 @@ private:
   Theme::Switch *confirmQuit_ = nullptr;
   QTextEdit *diagnosticsText_ = nullptr;
   QLabel *engineInfo_ = nullptr;
-  QPushButton *engineDownload_ = nullptr;
   QLabel *updateStatus_ = nullptr;
   QPushButton *updateDownload_ = nullptr;
   QPushButton *updateChip_ = nullptr;

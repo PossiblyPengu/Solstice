@@ -667,16 +667,6 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
     if (stack_->currentIndex() == pcsIndex_) rebuildPcs();
     if (stack_->currentIndex() == libraryIndex_) rebuildLibrary();
   });
-  connect(engine_, &Engine::downloadFinished, this, [this](bool ok, const QString &message) {
-    if (ok) {
-      notify(message);
-    } else {
-      logError(QStringLiteral("Engine"), message);
-      notify(message, true);
-    }
-    rebuildAll();
-    if (stack_->currentIndex() == settingsIndex_) rebuildSettingsPane();
-  });
   connect(engine_, &Engine::errorReported, this, [this](const QString &source, const QString &message) {
     logError(source, message);
     notify(message, true);
@@ -1081,12 +1071,9 @@ void MainWindow::refreshSettings() {
 }
 
 void MainWindow::refreshDiagnostics() {
-  if (engineDownload_) engineDownload_->setEnabled(!engine_->available());
   if (engineInfo_) {
-    engineInfo_->setText(engine_->available()
-      ? QStringLiteral("%1 · %2").arg(engine_->version().isEmpty() ? QStringLiteral("version not reported") : engine_->version(),
-                                     engine_->path())
-      : QStringLiteral("Nothing installed to stream with."));
+    engineInfo_->setText(QStringLiteral("%1 · %2").arg(engine_->version().isEmpty()
+      ? QStringLiteral("version not reported") : engine_->version(), engine_->path()));
   }
   if (diagnosticsText_) {
     QStringList lines;
@@ -2753,7 +2740,6 @@ void MainWindow::rebuildSettingsPane() {
   confirmQuit_ = nullptr;
   diagnosticsText_ = nullptr;
   engineInfo_ = nullptr;
-  engineDownload_ = nullptr;
   updateStatus_ = nullptr;
   updateDownload_ = nullptr;
   for (auto it = paneButtons_.begin(); it != paneButtons_.end(); ++it) {
@@ -3029,18 +3015,7 @@ void MainWindow::rebuildSettingsPane() {
     settingsBodyLayout_->addWidget(Theme::label(QStringLiteral("Streaming engine"), QStringLiteral("subhead"), body));
     QVBoxLayout *engineRows = nullptr;
     QFrame *engineCard = makeCard(body, &engineRows, 20, 8, 0);
-    if (engine_->available()) {
-      engineRows->addWidget(Theme::row(engine_->label(), QStringLiteral("Compiled into Solstice; there is nothing else to install."), nullptr, engineCard));
-    } else {
-      engineDownload_ = Theme::button(QStringLiteral("Download"), QStringLiteral("primary"), engineCard);
-      connect(engineDownload_, &QPushButton::clicked, this, [this]() {
-        notify(QStringLiteral("Downloading the streaming engine…"));
-        if (engineDownload_) engineDownload_->setEnabled(false);
-        engine_->downloadEngine();
-      });
-      engineRows->addWidget(Theme::row(QStringLiteral("Not installed"),
-        QStringLiteral("This build has no bundled Moonlight; it can fetch the official build."), engineDownload_, engineCard));
-    }
+    engineRows->addWidget(Theme::row(engine_->label(), QStringLiteral("Compiled into Solstice; there is nothing else to install."), nullptr, engineCard));
     settingsBodyLayout_->addWidget(engineCard);
     return;
   }
@@ -3126,7 +3101,7 @@ void MainWindow::rebuildSettingsPane() {
     QVBoxLayout *rows = nullptr;
     QFrame *card = makeCard(body, &rows, 20, 8, 0);
     Theme::SunMark *mark = new Theme::SunMark(card);
-    mark->setState(engine_->available() ? 1 : 0);
+    mark->setState(1);
     auto *engineRow = new QWidget(card);
     engineRow->setObjectName(QStringLiteral("transparent"));
     auto *engineLayout = new QHBoxLayout(engineRow);
@@ -3135,21 +3110,11 @@ void MainWindow::rebuildSettingsPane() {
     engineLayout->addWidget(mark, 0, Qt::AlignTop);
     auto *engineText = new QVBoxLayout();
     engineText->setSpacing(2);
-    engineText->addWidget(Theme::label(engine_->available() ? engine_->label() : QStringLiteral("No streaming engine"),
-                                       QStringLiteral("rowTitle"), engineRow));
+    engineText->addWidget(Theme::label(engine_->label(), QStringLiteral("rowTitle"), engineRow));
     engineInfo_ = Theme::label(QString(), QStringLiteral("muted"), engineRow);
     engineInfo_->setWordWrap(true);
     engineText->addWidget(engineInfo_);
     engineLayout->addLayout(engineText, 1);
-    if (!engine_->available()) {
-      engineDownload_ = Theme::button(QStringLiteral("Download engine"), QStringLiteral("small"), engineRow);
-      connect(engineDownload_, &QPushButton::clicked, this, [this]() {
-        notify(QStringLiteral("Downloading the streaming engine…"));
-        if (engineDownload_) engineDownload_->setEnabled(false);
-        engine_->downloadEngine();
-      });
-      engineLayout->addWidget(engineDownload_, 0, Qt::AlignTop);
-    }
     rows->addWidget(engineRow);
     rows->addWidget(Theme::divider(card));
     if (const Host *host = config_->selectedHost()) {
