@@ -291,8 +291,8 @@ namespace system_tray {
     .tooltip = PROJECT_NAME,
     .menu =
       (struct tray_menu[]) {
-        // Tray menu labels currently use the project's English source strings.
-        {.text = "Open Sunshine", .cb = tray_open_ui_cb},
+        // Tray menu labels use the project's own name.
+        {.text = "Open " PROJECT_NAME, .cb = tray_open_ui_cb},
         {.text = "-"},
   #ifdef _WIN32
         {.text = "Virtual HID Driver", .submenu = virtualhid_license_menu.data()},
@@ -530,9 +530,11 @@ namespace system_tray {
     const auto displayed_version = version.empty() ? "unknown" : std::format("v{}", version);
     auto &notification_text = virtualhid_driver_notification_text_storage();
     notification_text = std::format(
-      "Installed Virtual HID Driver {} is not supported by this version of Sunshine. Supported versions: {}. Restart Sunshine after updating. Click for instructions.",
+      "Installed Virtual HID Driver {} is not supported by this version of {}. Supported versions: {}. Restart {} after updating. Click for instructions.",
       displayed_version,
-      supported_versions
+      PROJECT_NAME,
+      supported_versions,
+      PROJECT_NAME
     );
     tray.notification_title = "Update Virtual HID Driver";
     tray.notification_text = notification_text.c_str();

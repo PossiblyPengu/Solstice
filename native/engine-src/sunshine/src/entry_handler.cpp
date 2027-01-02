@@ -221,21 +221,23 @@ namespace service_ctrl {
   bool start_service() {
     service_controller sc {SERVICE_QUERY_STATUS | SERVICE_START};
 
-    std::cout << "Starting Sunshine..."sv;
+    std::cout << "Starting "sv << PROJECT_NAME << "...";
 
     // This operation is asynchronous, so we must wait for it to complete
     if (!sc.start_service()) {
       return false;
     }
 
-    SERVICE_STATUS status;
+    SERVICE_STATUS status {};
+    bool queried = true;
     do {
       Sleep(1000);
       std::cout << '.';
-    } while (sc.query_service_status(status) && status.dwCurrentState == SERVICE_START_PENDING);
+      queried = sc.query_service_status(status);
+    } while (queried && status.dwCurrentState == SERVICE_START_PENDING);
 
-    if (status.dwCurrentState != SERVICE_RUNNING) {
-      BOOST_LOG(error) << std::format("{} failed to start: {}"sv, platf::SERVICE_NAME, status.dwWin32ExitCode);
+    if (!queried || status.dwCurrentState != SERVICE_RUNNING) {
+      BOOST_LOG(error) << std::format("{} failed to start: {}"sv, PROJECT_NAME, status.dwWin32ExitCode);
       return false;
     }
 
@@ -265,7 +267,7 @@ namespace service_ctrl {
         }
       } while (err == ERROR_INSUFFICIENT_BUFFER);
 
-      if (err != NO_ERROR) {
+      if (err != NO_ERROR || !tcp_table) {
         BOOST_LOG(error) << "Failed to query TCP table: "sv << err;
         return false;
       }

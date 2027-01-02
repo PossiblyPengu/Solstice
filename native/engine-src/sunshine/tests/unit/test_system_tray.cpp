@@ -122,7 +122,7 @@ namespace {
     const auto &tray_data = system_tray::tray_data_for_testing();
     ASSERT_NE(tray_data.menu, nullptr);
 
-    EXPECT_STREQ(tray_data.menu[0].text, "Open Sunshine");
+    EXPECT_STREQ(tray_data.menu[0].text, "Open " PROJECT_NAME);
     EXPECT_NE(tray_data.menu[0].cb, nullptr);
     EXPECT_STREQ(tray_data.menu[1].text, "-");
     EXPECT_EQ(tray_data.menu[1].cb, nullptr);
@@ -400,8 +400,10 @@ TEST_F(SystemTrayTest, NotifiesWhenVirtualHidDriverIsUnsupported) {
 
   const auto &tray_data = system_tray::tray_data_for_testing();
   const auto expected_notification = std::format(
-    "Installed Virtual HID Driver v2026.829.2338.54 is not supported by this version of Sunshine. Supported versions: {}. Restart Sunshine after updating. Click for instructions.",
-    supported_versions
+    "Installed Virtual HID Driver v2026.829.2338.54 is not supported by this version of {}. Supported versions: {}. Restart {} after updating. Click for instructions.",
+    PROJECT_NAME,
+    supported_versions,
+    PROJECT_NAME
   );
   EXPECT_STREQ(tray_data.notification_title, "Update Virtual HID Driver");
   EXPECT_STREQ(tray_data.notification_text, expected_notification.c_str());

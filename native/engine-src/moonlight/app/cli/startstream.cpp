@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QObject>
+#include <QPointer>
 #include <QTimer>
 
 #include <atomic>
@@ -28,8 +29,8 @@ namespace {
 struct ControlState {
     std::mutex mutex;
     QJsonObject pending;
-    std::atomic<bool> restartPending { false };
-    std::atomic<Session*> session { nullptr };
+    bool restartPending { false };
+    bool pastePending { false };
 };
 
 }
@@ -68,12 +69,15 @@ class LauncherPrivate
     Q_DECLARE_PUBLIC(Launcher)
 
 public:
-    LauncherPrivate(Launcher *q) : q_ptr(q) {}
+    LauncherPrivate(Launcher *q)
+        : q_ptr(q), m_ComputerManager(nullptr), m_ComputerSeeker(nullptr), m_Computer(nullptr),
+          m_TimeoutTimer(nullptr) {}
 
     void startControlThread()
     {
         auto state = m_Control;
-        std::thread([state]() {
+        QObject *owner = q_ptr;
+        std::thread([this, state, owner]() {
             std::string line;
             while (std::getline(std::cin, line)) {
                 if (line.empty()) {
@@ -87,26 +91,70 @@ public:
                 if (command.isEmpty()) {
                     continue;
                 }
-                if (command.contains(QStringLiteral("paste"))) {
-                    if (command.value(QStringLiteral("paste")).toBool(true)) {
-                        if (Session *session = state->session.load()) {
-                            QMetaObject::invokeMethod(session, "pasteClipboard", Qt::QueuedConnection);
-                        }
-                    }
-                    continue;
-                }
                 {
                     std::lock_guard<std::mutex> lock(state->mutex);
-                    for (auto it = command.begin(); it != command.end(); ++it) {
-                        state->pending.insert(it.key(), it.value());
+                    if (command.contains(QStringLiteral("paste"))) {
+                        if (!command.value(QStringLiteral("paste")).toBool(true)) {
+                            continue;
+                        }
+                        state->pastePending = true;
+                    } else {
+                        for (auto it = command.begin(); it != command.end(); ++it) {
+                            state->pending.insert(it.key(), it.value());
+                        }
+                        state->restartPending = true;
                     }
                 }
-                state->restartPending.store(true);
-                if (Session *session = state->session.load()) {
-                    session->requestStop();
-                }
+                // Session and preference changes belong on the object's own
+                // thread, where the session pointer cannot go stale under us.
+                QMetaObject::invokeMethod(owner, [this]() { handleControl(); }, Qt::QueuedConnection);
             }
         }).detach();
+    }
+
+    void handleControl()
+    {
+        if (!m_Control) {
+            return;
+        }
+        bool paste = false;
+        bool restart = false;
+        {
+            std::lock_guard<std::mutex> lock(m_Control->mutex);
+            paste = m_Control->pastePending;
+            m_Control->pastePending = false;
+            restart = m_Control->restartPending;
+        }
+        if (paste && m_Session) {
+            QMetaObject::invokeMethod(m_Session.data(), "pasteClipboard", Qt::QueuedConnection);
+        }
+        if (restart && m_Session && !m_RestartRequested) {
+            m_RestartRequested = true;
+            m_Session->requestStop();
+        }
+    }
+
+    bool takePendingSettings(QJsonObject *settings)
+    {
+        if (!m_Control) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m_Control->mutex);
+        if (!m_Control->restartPending) {
+            return false;
+        }
+        *settings = m_Control->pending;
+        m_Control->restartPending = false;
+        return true;
+    }
+
+    bool restartPending() const
+    {
+        if (!m_Control) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(m_Control->mutex);
+        return m_Control->restartPending;
     }
 
     void applyControlSettings(const QJsonObject &settings)
@@ -146,18 +194,14 @@ public:
     void startSession(QObject *owner)
     {
         Q_Q(Launcher);
-        if (m_Control && m_Control->restartPending.exchange(false)) {
-            QJsonObject pending;
-            {
-                std::lock_guard<std::mutex> lock(m_Control->mutex);
-                pending = m_Control->pending;
-            }
+        QJsonObject pending;
+        if (takePendingSettings(&pending)) {
             applyControlSettings(pending);
         }
+        m_RestartRequested = false;
+        m_AppQuitRequested = false;
         Session *session = new Session(m_Computer, m_App, m_Preferences, m_StatusJson);
-        if (m_Control) {
-            m_Control->session.store(session);
-        }
+        m_Session = session;
         QObject::connect(session, &Session::readyForDeletion, owner, [owner, this]() {
             onSessionReadyForDeletion(owner);
         }, Qt::QueuedConnection);
@@ -167,20 +211,15 @@ public:
     void onSessionReadyForDeletion(QObject *owner)
     {
         Q_Q(Launcher);
-        if (m_Control) {
-            m_Control->session.store(nullptr);
-        }
-        const bool restart = m_Control && m_Control->restartPending.exchange(false);
+        m_Session = nullptr;
+        QJsonObject pending;
+        const bool restart = takePendingSettings(&pending);
         emit q->restartingChanged();
         if (!restart) {
             return;
         }
-        QJsonObject pending;
-        if (m_Control) {
-            std::lock_guard<std::mutex> lock(m_Control->mutex);
-            pending = m_Control->pending;
-        }
         applyControlSettings(pending);
+        m_RestartRequested = false;
         QTimer::singleShot(700, owner, [owner, this]() {
             if (m_Computer) {
                 startSession(owner);
@@ -225,7 +264,7 @@ public:
                 } else {
                     m_State = StateFailure;
                     QString msg = QObject::tr("Computer %1 has not been paired. "
-                                              "Please open Moonlight to pair before streaming.")
+                                              "Pair with it in Solstice before streaming.")
                             .arg(event.computer->name);
                     emit q->failed(msg);
                 }
@@ -242,7 +281,8 @@ public:
                         m_State = StateStartSession;
                         m_App = app;
                         startSession(q);
-                    } else {
+                    } else if (!m_AppQuitRequested) {
+                        m_AppQuitRequested = true;
                         emit q->appQuitRequired(getCurrentAppName());
                     }
                 }
@@ -315,6 +355,9 @@ public:
     bool m_StatusJson;
     NvApp m_App;
     std::shared_ptr<ControlState> m_Control;
+    QPointer<Session> m_Session;
+    bool m_RestartRequested { false };
+    bool m_AppQuitRequested { false };
     ComputerManager *m_ComputerManager;
     ComputerSeeker *m_ComputerSeeker;
     NvComputer *m_Computer;
@@ -371,7 +414,7 @@ bool Launcher::isExecuted() const
 bool Launcher::isRestarting() const
 {
     Q_D(const Launcher);
-    return d->m_Control && d->m_Control->restartPending.load();
+    return d->restartPending();
 }
 
 void Launcher::onComputerFound(NvComputer *computer)
