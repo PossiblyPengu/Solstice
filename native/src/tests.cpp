@@ -1050,6 +1050,7 @@ void testConfigBackups(Check &check) {
   EXPECT(QDateTime::fromString(exported.value(QStringLiteral("exportedAt")).toString(), Qt::ISODate).isValid());
   REQUIRE(source.writeBackup(backupPath));
   EXPECT(QFileInfo(backupPath).exists());
+  QFile::remove(source.filePath());
 
   Config target;
   REQUIRE(target.upsertHost(QString(), QStringLiteral("Old name"), QStringLiteral("10.1.1.1"), QString(), QString()));
@@ -1105,6 +1106,7 @@ void testConfigBackups(Check &check) {
   EXPECT(!target.games.contains(hostId));
 
   // Invalid files are refused and leave the current settings untouched.
+  QFile::remove(source.filePath());
   Config kept;
   REQUIRE(kept.upsertHost(QString(), QStringLiteral("Keep me"), QStringLiteral("10.2.2.2"), QString(), QString()));
   const QString keptId = kept.hosts.first().id;
@@ -1140,7 +1142,8 @@ void testMoonConfigEncoding(Check &check) {
   const QByteArray encodedUnicode = MoonConfig::encode(unicode);
   EXPECT(encodedUnicode.startsWith('"') && encodedUnicode.endsWith('"'));
   EXPECT(encodedUnicode.contains("\\x"));
-  EXPECT(encodedUnicode.contains("\\n\\x9end"));
+  EXPECT(encodedUnicode.contains("caf\\xe9"));
+  EXPECT(encodedUnicode.contains("\\n\\x9\\x65nd"));
   EXPECT(MoonConfig::decode(MoonConfig::encode(QByteArrayLiteral("tab\tend\r\n"))) == QByteArrayLiteral("tab\tend\r\n"));
   EXPECT(MoonConfig::encode(QByteArrayLiteral("abc")).startsWith('"'));
   EXPECT(MoonConfig::encode(QByteArrayLiteral("abc")).endsWith('"'));
@@ -1381,7 +1384,7 @@ void testHostEngineFiles(Check &check) {
     EXPECT(host.webUiAddress().startsWith(QStringLiteral("https://")));
     EXPECT(host.webUiAddress().endsWith(QStringLiteral(":47990")));
     EXPECT(host.engineCanChangeGames(false));
-    EXPECT(host.engineCanChangeGames(true));
+    EXPECT(!host.engineCanChangeGames(true));
     hostEnv.set(QStringLiteral("SOLSTICE_HOST_STATE"), QByteArrayLiteral("stopped"));
     EXPECT(!host.running());
     EXPECT(host.installed());

@@ -448,7 +448,8 @@ QString Config::streamingPresetMode(const QString &id, const QString &app, bool 
 }
 
 QString Config::launchName(const QString &id, const QString &app) const {
-  return gameCommands.value(id).value(app, app).trimmed().isEmpty() ? app : gameCommands.value(id).value(app).trimmed();
+  const QString command = gameCommands.value(id).value(app).trimmed();
+  return command.isEmpty() ? app : command;
 }
 
 bool Config::isPinned(const QString &id, const QString &app) const {
