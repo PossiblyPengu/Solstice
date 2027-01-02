@@ -25,13 +25,14 @@ set(PROJECT_LICENSE "GPL-3.0-only")
 set(PROJECT_FQDN "dev.lizardbyte.app.Sunshine")
 
 # Solstice's host engine runs under Solstice's own application names so a
-# normal Sunshine install on the same machine is left untouched.
+# normal Sunshine install on the same machine is left untouched. PROJECT_FQDN is
+# left as Sunshine's because it only names Linux desktop and Flatpak packaging,
+# which Solstice does not ship; the names that matter at run time (service,
+# folders, temporary files, NVIDIA profile, mDNS) are Solstice's own.
 option(SOLSTICE_HOST "Build Solstice's host engine executable with the Sunshine core" OFF)
 if(SOLSTICE_HOST)
-    set(PROJECT_FQDN "app.solstice.host")
     set(PROJECT_NAME "Solstice Host")
     set(CMAKE_PROJECT_NAME "Solstice Host")
-    set(PROJECT_BRIEF_DESCRIPTION "Solstice game streaming host")
 endif()
 
 set(PROJECT_BRIEF_DESCRIPTION "GameStream host for Moonlight")  # must be <= 35 characters
