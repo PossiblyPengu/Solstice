@@ -413,9 +413,8 @@ void runShotTest(MainWindow &window, QApplication &app, const QString &folder) {
     {QStringLiteral("press"), QStringLiteral("start")},
     {QStringLiteral("wait"), QStringLiteral("controller-guide")},
     {QStringLiteral("press"), QStringLiteral("b")},
-    {QStringLiteral("tab"), QStringLiteral("PCs")},
-    {QStringLiteral("primary"), QStringLiteral("Add by address")},
-    {QStringLiteral("wait"), QStringLiteral("sheet-add-pc")},
+    {QStringLiteral("option"), QStringLiteral("Quality: Docked")},
+    {QStringLiteral("wait"), QStringLiteral("sheet-quality")},
     {QStringLiteral("press"), QStringLiteral("b")},
   };
   auto snap = [&](const QString &name) {
@@ -471,10 +470,17 @@ void runShotTest(MainWindow &window, QApplication &app, const QString &folder) {
     const QString kind = plan.first;
     for (QPushButton *button : window.findChildren<QPushButton *>()) {
       if (!button->isVisible() || !button->isEnabled()) continue;
-      if (button->objectName() == kind && button->text() == plan.second) {
-        button->click();
-        return;
+      if (button->objectName() != kind) continue;
+      if (button->text() != plan.second) {
+        // A choice carries its words in the labels inside it.
+        bool named = false;
+        for (QLabel *inside : button->findChildren<QLabel *>()) {
+          if (inside->text() == plan.second) { named = true; break; }
+        }
+        if (!named) continue;
       }
+      button->click();
+      return;
     }
   });
   step->start();
