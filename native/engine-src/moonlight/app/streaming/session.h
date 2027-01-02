@@ -1,7 +1,7 @@
 #pragma once
 
 #include <QSemaphore>
-#include <QQuickWindow>
+#include <QWindow>
 #include <QJsonObject>
 
 #include <Limelight.h>
@@ -108,7 +108,7 @@ public:
 
     Q_INVOKABLE void pasteClipboard();
 
-    Q_INVOKABLE bool initialize(QQuickWindow* qtWindow);
+    Q_INVOKABLE bool initialize(QWindow* qtWindow);
     Q_INVOKABLE void start();
     Q_INVOKABLE void interrupt();
     Q_PROPERTY(QStringList launchWarnings MEMBER m_LaunchWarnings NOTIFY launchWarningsChanged);
@@ -265,7 +265,7 @@ private:
     bool m_AudioDisabled;
     bool m_AudioMuted;
     Uint32 m_FullScreenFlag;
-    QQuickWindow* m_QtWindow;
+    QWindow* m_QtWindow;
     bool m_UnexpectedTermination;
     SdlInputHandler* m_InputHandler;
     int m_MouseEmulationRefCount;

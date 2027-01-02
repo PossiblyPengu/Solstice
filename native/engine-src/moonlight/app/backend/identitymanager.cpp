@@ -1,5 +1,6 @@
 #include "identitymanager.h"
 #include "utils.h"
+#include "../moonlightsettings.h"
 
 #include <QDebug>
 
@@ -108,7 +109,7 @@ void IdentityManager::createCredentials(QSettings& settings)
 
 IdentityManager::IdentityManager()
 {
-    QSettings settings;
+    MoonlightSettings settings;
 
     m_CachedPemCert = settings.value(SER_CERT).toByteArray();
     m_CachedPrivateKey = settings.value(SER_KEY).toByteArray();

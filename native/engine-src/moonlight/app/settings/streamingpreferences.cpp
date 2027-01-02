@@ -1,5 +1,6 @@
 #include "streamingpreferences.h"
 #include "utils.h"
+#include "../moonlightsettings.h"
 
 #include <QSettings>
 #include <QTranslator>
@@ -59,22 +60,17 @@ static StreamingPreferences* s_GlobalPrefs;
 
 Q_GLOBAL_STATIC(QReadWriteLock, s_GlobalPrefsLock)
 
-StreamingPreferences::StreamingPreferences(QQmlEngine *qmlEngine)
-    : m_QmlEngine(qmlEngine)
+StreamingPreferences::StreamingPreferences()
 {
     reload();
 }
 
-StreamingPreferences* StreamingPreferences::get(QQmlEngine *qmlEngine)
+StreamingPreferences* StreamingPreferences::get()
 {
     {
         QReadLocker readGuard(s_GlobalPrefsLock);
 
-        // If we have a preference object and it's associated with a QML engine or
-        // if the caller didn't specify a QML engine, return the existing object.
-        if (s_GlobalPrefs && (s_GlobalPrefs->m_QmlEngine || !qmlEngine)) {
-            // The lifetime logic here relies on the QML engine also being a singleton.
-            Q_ASSERT(!qmlEngine || s_GlobalPrefs->m_QmlEngine == qmlEngine);
+        if (s_GlobalPrefs) {
             return s_GlobalPrefs;
         }
     }
@@ -82,20 +78,8 @@ StreamingPreferences* StreamingPreferences::get(QQmlEngine *qmlEngine)
     {
         QWriteLocker writeGuard(s_GlobalPrefsLock);
 
-        // If we already have an preference object but the QML engine is now available,
-        // associate the QML engine with the preferences.
-        if (s_GlobalPrefs) {
-            if (!s_GlobalPrefs->m_QmlEngine) {
-                s_GlobalPrefs->m_QmlEngine = qmlEngine;
-            }
-            else {
-                // We could reach this codepath if another thread raced with us
-                // and created the object while we were outside the pref lock.
-                Q_ASSERT(!qmlEngine || s_GlobalPrefs->m_QmlEngine == qmlEngine);
-            }
-        }
-        else {
-            s_GlobalPrefs = new StreamingPreferences(qmlEngine);
+        if (!s_GlobalPrefs) {
+            s_GlobalPrefs = new StreamingPreferences();
         }
 
         return s_GlobalPrefs;
@@ -104,7 +88,7 @@ StreamingPreferences* StreamingPreferences::get(QQmlEngine *qmlEngine)
 
 void StreamingPreferences::reload()
 {
-    QSettings settings;
+    MoonlightSettings settings;
 
     int defaultVer = settings.value(SER_DEFAULTVER, 0).toInt();
 
@@ -199,13 +183,6 @@ bool StreamingPreferences::retranslate()
 {
     static QTranslator* translator = nullptr;
 
-#if QT_VERSION < QT_VERSION_CHECK(5, 10, 0)
-    if (m_QmlEngine != nullptr) {
-        // Dynamic retranslation is not supported until Qt 5.10
-        return false;
-    }
-#endif
-
     QTranslator* newTranslator = new QTranslator();
     QString languageSuffix = getSuffixFromLanguage(language);
 
@@ -227,21 +204,6 @@ bool StreamingPreferences::retranslate()
     else {
         qInfo() << "No translation available for" << languageSuffix;
         delete newTranslator;
-    }
-
-    if (m_QmlEngine != nullptr) {
-#if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
-        // This is a dynamic retranslation from the settings page.
-        // We have to kick the QML engine into reloading our text.
-        m_QmlEngine->retranslate();
-#else
-        // Unreachable below Qt 5.10 due to the check above
-        Q_ASSERT(false);
-#endif
-    }
-    else {
-        // This is a translation from a non-QML context, which means
-        // it is probably app startup. There's nothing to refresh.
     }
 
     return true;
@@ -321,7 +283,7 @@ QString StreamingPreferences::getSuffixFromLanguage(StreamingPreferences::Langua
 
 void StreamingPreferences::save()
 {
-    QSettings settings;
+    MoonlightSettings settings;
 
     settings.setValue(SER_WIDTH, width);
     settings.setValue(SER_HEIGHT, height);

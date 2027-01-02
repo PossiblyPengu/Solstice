@@ -159,7 +159,7 @@ namespace platf::virtualhid {
 
     std::string gamepad_stable_id(const gamepad_id_t &id, const lvh::DeviceProfile &profile) {
       if (profile.gamepad_kind != lvh::GamepadProfileKind::dualshock4 && profile.gamepad_kind != lvh::GamepadProfileKind::dualsense) {
-        return std::format("sunshine-gamepad-{}", id.globalIndex);
+        return std::format("solstice-gamepad-{}", id.globalIndex);
       }
 
       if (config::input.virtualhid_randomize_mac || id.globalIndex < 0 || id.globalIndex > 255) {
@@ -465,7 +465,7 @@ namespace platf::virtualhid {
 
     lvh::CreateKeyboardOptions options;
     options.profile = lvh::profiles::keyboard();
-    options.stable_id = "sunshine-keyboard";
+    options.stable_id = "solstice-keyboard";
     auto created = runtime->create_keyboard(options);
     if (created) {
       keyboard = std::move(created.keyboard);
@@ -482,7 +482,7 @@ namespace platf::virtualhid {
 
     lvh::CreateMouseOptions options;
     options.profile = lvh::profiles::mouse();
-    options.stable_id = "sunshine-mouse";
+    options.stable_id = "solstice-mouse";
     auto created = runtime->create_mouse(options);
     if (created) {
       mouse = std::move(created.mouse);
@@ -501,7 +501,7 @@ namespace platf::virtualhid {
     if (capabilities.supports_touchscreen) {
       lvh::CreateTouchscreenOptions options;
       options.profile = lvh::profiles::touchscreen();
-      options.stable_id = "sunshine-touchscreen";
+      options.stable_id = "solstice-touchscreen";
       auto created = global->runtime->create_touchscreen(options);
       if (created) {
         touch = std::move(created.touchscreen);
@@ -512,7 +512,7 @@ namespace platf::virtualhid {
     if (capabilities.supports_pen_tablet) {
       lvh::CreatePenTabletOptions options;
       options.profile = lvh::profiles::pen_tablet();
-      options.stable_id = "sunshine-pen-tablet";
+      options.stable_id = "solstice-pen-tablet";
       auto created = global->runtime->create_pen_tablet(options);
       if (created) {
         pen = std::move(created.pen_tablet);
@@ -613,7 +613,7 @@ namespace platf::virtualhid {
 
     const auto &selection = profile_for_metadata(metadata);
     auto profile = selection.profile();
-    profile.name = std::format("Sunshine {}", profile.name);
+    profile.name = std::format("Solstice {}", profile.name);
     if (config::input.gamepad != "auto"sv) {
       BOOST_LOG(info) << "Gamepad "sv << id.globalIndex << " will be "sv << profile.name << " (manual selection)"sv;
     } else {

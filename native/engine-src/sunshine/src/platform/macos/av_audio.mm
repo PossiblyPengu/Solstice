@@ -629,13 +629,13 @@ namespace platf {
   CATapDescription *tapDescription = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:excludeProcesses];
 
   // Set unique name and UUID for this instance
-  NSString *uniqueName = [NSString stringWithFormat:@"SunshineAVAudio-Tap-%p", (void *) self];
+  NSString *uniqueName = [NSString stringWithFormat:@"SolsticeHostAVAudio-Tap-%p", (void *) self];
   NSUUID *uniqueUUID = [[NSUUID alloc] init];
 
   tapDescription.name = uniqueName;
   tapDescription.UUID = uniqueUUID;
 
-  if (std::getenv("SUNSHINE_PUBLIC_AUDIO_TAP")) {
+  if (std::getenv("SOLSTICE_PUBLIC_AUDIO_TAP")) {
     // Shows the tap in Audio MIDI Setup and HALLab where it's easier to inspect
     BOOST_LOG(debug) << "Setting tap as public (visible in Audio MIDI Setup and HALLab)"sv;
     [tapDescription setPrivate:NO];
@@ -691,12 +691,12 @@ namespace platf {
   };
 
   NSDictionary *aggregateProperties = @{
-    @kAudioAggregateDeviceNameKey: [NSString stringWithFormat:@"SunshineAggregate-%p", (void *) self],
-    @kAudioAggregateDeviceUIDKey: [NSString stringWithFormat:@"com.lizardbyte.sunshine.aggregate-%p", (void *) self],
+    @kAudioAggregateDeviceNameKey: [NSString stringWithFormat:@"SolsticeHostAggregate-%p", (void *) self],
+    @kAudioAggregateDeviceUIDKey: [NSString stringWithFormat:@"app.solstice.host.aggregate-%p", (void *) self],
     @kAudioAggregateDeviceTapListKey: @[subTapDictionary],
     @kAudioAggregateDeviceTapAutoStartKey: @NO,
     // Shows the tap in Audio MIDI Setup and HALLab where it's easier to inspect when set
-    @kAudioAggregateDeviceIsPrivateKey: std::getenv("SUNSHINE_PUBLIC_AUDIO_TAP") ? @NO : @YES,
+    @kAudioAggregateDeviceIsPrivateKey: std::getenv("SOLSTICE_PUBLIC_AUDIO_TAP") ? @NO : @YES,
   };
 
   BOOST_LOG(debug) << "Creating aggregate device with tap UID: "sv << [tapUIDString UTF8String];

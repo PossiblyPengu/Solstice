@@ -1,5 +1,6 @@
 #include "mappingmanager.h"
 #include "path.h"
+#include "../moonlightsettings.h"
 
 #include <QDir>
 
@@ -14,7 +15,7 @@ MappingFetcher* MappingManager::s_MappingFetcher;
 
 MappingManager::MappingManager()
 {
-    QSettings settings;
+    MoonlightSettings settings;
 
     // Load updated mappings from the Internet once per Moonlight launch
     if (s_MappingFetcher == nullptr) {
@@ -52,7 +53,7 @@ MappingManager::MappingManager()
 
 void MappingManager::save()
 {
-    QSettings settings;
+    MoonlightSettings settings;
 
     settings.remove(SER_GAMEPADMAPPING);
     settings.beginWriteArray(SER_GAMEPADMAPPING);

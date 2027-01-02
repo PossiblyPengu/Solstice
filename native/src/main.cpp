@@ -5,6 +5,7 @@
 #include "host.h"
 #include "hotkeys.h"
 #include "mainwindow.h"
+#include "moonlightengine.h"
 #include "moonconfig.h"
 #include "overlay.h"
 #include "streamlog.h"
@@ -243,6 +244,12 @@ int selfTest() {
       qCritical() << "connection watch did not warn after a reset";
       return 1;
     }
+    // A missing RTT is not evidence of recovery, even with low loss.
+    if (at(37000, true, 0, false, 0) || at(47000, true, 0, false, 0)
+        || at(48000, true, 3, true, 20) || at(53000, true, 3, true, 20)) {
+      qCritical() << "connection watch rearmed without both readings";
+      return 1;
+    }
     // Exactly at the limits is good, and nothing reported is never poor.
     watch.reset();
     if (at(40000, true, 2.0, true, 80) || at(46000, true, 2.0, true, 80)
@@ -325,7 +332,7 @@ void prepareUiTest() {
   const QString engine = root + QStringLiteral("/host");
   QDir().mkpath(engine + QStringLiteral("/config"));
   writeFile(engine + QStringLiteral("/version.txt"), "test\n");
-  writeFile(engine + QStringLiteral("/sunshine.exe"), "");
+  writeFile(engine + QStringLiteral("/solstice-host.exe"), "");
   writeFile(engine + QStringLiteral("/config/sunshine.conf"), "gamepad = auto\n");
   writeFile(engine + QStringLiteral("/config/apps.json"),
             QJsonDocument(QJsonObject{{QStringLiteral("apps"), QJsonArray{
@@ -568,8 +575,14 @@ int main(int argc, char **argv) {
   app.setApplicationName(QStringLiteral("Solstice"));
   app.setOrganizationName(QStringLiteral("PossiblyPengu"));
   app.setApplicationDisplayName(QStringLiteral("Solstice"));
-  Theme::apply(&app);
   const QStringList arguments = QCoreApplication::arguments();
+  // Solstice's own streaming engine: the Moonlight core compiled into this
+  // executable runs in a process of its own, so its SDL window and event loop
+  // stay out of the app window's way.
+  if (isMoonlightEngineArgs(arguments)) {
+    return runMoonlightEngine(arguments);
+  }
+  Theme::apply(&app);
   if (arguments.contains(QStringLiteral("--self-test"))) {
     return selfTest();
   }

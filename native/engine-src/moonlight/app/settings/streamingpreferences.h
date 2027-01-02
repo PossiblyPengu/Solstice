@@ -2,14 +2,13 @@
 
 #include <QObject>
 #include <QRect>
-#include <QQmlEngine>
 
 class StreamingPreferences : public QObject
 {
     Q_OBJECT
 
 public:
-    static StreamingPreferences* get(QQmlEngine *qmlEngine = nullptr);
+    static StreamingPreferences* get();
 
     Q_INVOKABLE static int
     getDefaultBitrate(int width, int height, int fps, bool yuv444);
@@ -241,10 +240,8 @@ signals:
     void rendererSelectionChanged();
 
 private:
-    explicit StreamingPreferences(QQmlEngine *qmlEngine);
+    explicit StreamingPreferences();
 
     QString getSuffixFromLanguage(Language lang);
-
-    QQmlEngine* m_QmlEngine;
 };
 

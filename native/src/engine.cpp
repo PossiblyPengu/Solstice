@@ -3,6 +3,7 @@
 #include "gamestream.h"
 #include "moonconfig.h"
 #include "streamlog.h"
+#include "version.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -409,108 +410,36 @@ void Engine::refresh() {
 Engine::Command Engine::resolve() const {
   if (resolved_) return command_;
   resolved_ = true;
-  haveCommand_ = false;
-  auto binary = [this](const QString &path) -> Command {
-    haveCommand_ = true;
-    return Command{path, {}, false};
-  };
-  const QString overridePath = qEnvironmentVariable("SOLSTICE_ENGINE_BIN");
-  if (!overridePath.isEmpty() && QFileInfo::exists(overridePath)) {
-    command_ = binary(QFileInfo(overridePath).absoluteFilePath());
-    return command_;
-  }
-  const QString bundled = bundledPath();
-  if (!bundled.isEmpty()) {
-    command_ = binary(bundled);
-    return command_;
-  }
-  const QString downloaded = downloadedPath();
-  if (QFileInfo::exists(downloaded)) {
-    command_ = binary(downloaded);
-    return command_;
-  }
-  const QString onPath = QStandardPaths::findExecutable(QStringLiteral("moonlight"));
-  if (!onPath.isEmpty()) {
-    command_ = binary(onPath);
-    return command_;
-  }
-#ifndef Q_OS_WIN
-  const QString flatpak = QStandardPaths::findExecutable(QStringLiteral("flatpak"));
-  if (!flatpak.isEmpty()) {
-    QProcess info;
-    info.start(flatpak, {QStringLiteral("info"), QStringLiteral("com.moonlight_stream.Moonlight")});
-    if (info.waitForFinished(5000) && info.exitCode() == 0) {
-      haveCommand_ = true;
-      command_ = Command{flatpak, {QStringLiteral("run"), QStringLiteral("com.moonlight_stream.Moonlight")}, true};
-      return command_;
-    }
-  }
-#endif
-  command_ = Command{};
+  haveCommand_ = true;
+  command_ = Command{QCoreApplication::applicationFilePath(), {}, false};
   return command_;
 }
 
 Engine::Command Engine::commandFor(const QStringList &args, const QHash<QString, QString> &env) const {
+  Q_UNUSED(env);
   Command base = resolve();
-  if (base.program.isEmpty()) return {};
-  if (!base.flatpak) {
-    base.args = args;
-    return base;
-  }
-  QStringList flatpakArgs{QStringLiteral("run")};
-  for (auto it = env.begin(); it != env.end(); ++it) {
-    flatpakArgs << QStringLiteral("--env=%1=%2").arg(it.key(), it.value());
-  }
-  flatpakArgs << QStringLiteral("com.moonlight_stream.Moonlight") << args;
-  base.args = flatpakArgs;
+  base.args = QStringList{QStringLiteral("--solstice-moonlight-engine")} + args;
   return base;
 }
 
 bool Engine::available() const {
-  return !resolve().program.isEmpty();
+  return true;
 }
 
 bool Engine::supportsStatusEvents() const {
-  const Command command = resolve();
-  if (command.program.isEmpty() || command.flatpak) return false;
-  const QString bundled = bundledPath();
-  return !bundled.isEmpty() && command.program == bundled;
+  return true;
 }
 
 QString Engine::label() const {
-  const Command command = resolve();
-  if (command.program.isEmpty()) return QStringLiteral("Not installed");
-  if (command.flatpak) return QStringLiteral("Moonlight Flatpak");
-  const QString bundled = bundledPath();
-  if (!bundled.isEmpty() && command.program == bundled) return QStringLiteral("Bundled Moonlight");
-  if (command.program == downloadedPath()) return QStringLiteral("Downloaded Moonlight");
-  if (command.program == qEnvironmentVariable("SOLSTICE_ENGINE_BIN")) return QStringLiteral("Engine override");
-  return QStringLiteral("Moonlight on PATH");
+  return QStringLiteral("Built-in Moonlight");
 }
 
 QString Engine::path() const {
-  const Command command = resolve();
-  if (command.program.isEmpty()) return QString();
-  if (command.flatpak) return command.program + QStringLiteral(" ") + command.args.join(QLatin1Char(' '));
-  return command.program;
+  return QStringLiteral("Built into Solstice");
 }
 
 QString Engine::version() {
-  if (versionLooked_) return version_;
-  versionLooked_ = true;
-  const Command command = commandFor({QStringLiteral("--version")});
-  if (command.program.isEmpty()) return QString();
-  QProcess process;
-  process.setProcessChannelMode(QProcess::MergedChannels);
-  process.start(command.program, command.args);
-  if (!process.waitForFinished(5000)) {
-    process.kill();
-    process.waitForFinished(1000);
-    return QString();
-  }
-  if (process.exitCode() != 0) return QString();
-  version_ = firstLine(QString::fromUtf8(process.readAllStandardOutput()));
-  return version_;
+  return QStringLiteral("Moonlight %1").arg(QString::fromLatin1(SOLSTICE_MOONLIGHT_VERSION));
 }
 
 void Engine::listApps(const QString &address) {
@@ -936,6 +865,7 @@ void Engine::launchStream() {
   lastStreamError_.clear();
   qmlError_.clear();
   onScreen_ = false;
+  resetStats();
   streamProc_ = new QProcess(this);
   streamProc_->setProcessChannelMode(QProcess::SeparateChannels);
   QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
@@ -987,11 +917,9 @@ void Engine::launchStream() {
     // A start that failed before the stream ever reached the screen, with the
     // engine's own interface saying why: tell the user instead of retrying the
     // same thing twice without a word.
-    bool launchFailure = false;
-    if (!onScreen_ && lastStreamError_.isEmpty() && !qmlError_.isEmpty()
-        && !stats_.hasFps && !stats_.hasMbps) {
+    const bool launchFailure = !onScreen_ && !userStop_ && !quitting_ && reconnectAttempts_ == 0;
+    if (launchFailure && lastStreamError_.isEmpty() && !qmlError_.isEmpty()) {
       lastStreamError_ = qmlError_;
-      launchFailure = true;
     }
     const bool crashed = status != QProcess::NormalExit || code != 0;
     const bool hadError = !lastStreamError_.isEmpty();
@@ -1129,6 +1057,8 @@ void Engine::handleStatusEvent(const QString &json) {
       stats_.mbps = event.value(QStringLiteral("mbps")).toDouble();
       stats_.hasMbps = true;
     }
+    stats_.hasRtt = event.value(QStringLiteral("rtt_ms")).toDouble() > 0;
+    stats_.hasMs = false;
     if (event.contains(QStringLiteral("rtt_ms"))) {
       const double rtt = event.value(QStringLiteral("rtt_ms")).toDouble();
       if (rtt > 0) {
@@ -1143,7 +1073,8 @@ void Engine::handleStatusEvent(const QString &json) {
         stats_.hasMs = true;
       }
     }
-    if (event.contains(QStringLiteral("loss_percent"))) {
+    stats_.hasLoss = false;
+    if (event.value(QStringLiteral("loss_percent")).toDouble(-1) >= 0) {
       stats_.loss = event.value(QStringLiteral("loss_percent")).toDouble();
       stats_.hasLoss = true;
     }
@@ -1221,8 +1152,9 @@ void Engine::parseStatsLine(const QString &line) {
   match = latency.match(line);
   if (match.hasMatch()) {
     stats_.ms = toDouble(match, 1, &ok);
+    stats_.hasRtt = ok && stats_.ms > 0;
     if (ok) stats_.hasMs = true;
-  } else {
+  } else if (!stats_.hasRtt) {
     const QRegularExpression host(QStringLiteral("Host processing latency min/max/average:\\s*([\\d.]+)/([\\d.]+)/([\\d.]+)\\s*ms"));
     match = host.match(line);
     if (match.hasMatch()) {

@@ -9,7 +9,11 @@
    * @def TRAY_ICON
    * @brief Path to the default system tray icon.
    */
-  #define TRAY_ICON WEB_DIR "images/logo-sunshine.svg"
+  #if defined SOLSTICE_EMBEDDED
+    #define TRAY_ICON WEB_DIR "images/logo-solstice-host.svg"
+  #else
+    #define TRAY_ICON WEB_DIR "images/logo-sunshine.svg"
+  #endif
   /**
    * @def TRAY_ICON_PLAYING
    * @brief Path to the system tray icon used while streaming.

@@ -23,6 +23,7 @@ struct StatsInfo {
   bool hasFps = false;
   bool hasMbps = false;
   bool hasMs = false;
+  bool hasRtt = false;
   bool hasLoss = false;
   qint64 reportedAt = 0;
 };

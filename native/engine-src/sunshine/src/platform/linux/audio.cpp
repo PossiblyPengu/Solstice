@@ -120,7 +120,7 @@ namespace platf {
     int status;
 
     mic->mic.reset(
-      pa_simple_new(nullptr, "sunshine", pa_stream_direction_t::PA_STREAM_RECORD, source_name.c_str(), "sunshine-record", &ss, &pa_map, &pa_attr, &status)
+      pa_simple_new(nullptr, "solstice-host", pa_stream_direction_t::PA_STREAM_RECORD, source_name.c_str(), "solstice-host-record", &ss, &pa_map, &pa_attr, &status)
     );
 
     if (!mic->mic) {
@@ -312,7 +312,7 @@ namespace platf {
       int init() {
         events = std::make_unique<safe::event_t<ctx_event_e>>();
         loop.reset(pa_mainloop_new());
-        ctx.reset(pa_context_new(pa_mainloop_get_api(loop.get()), "sunshine"));
+        ctx.reset(pa_context_new(pa_mainloop_get_api(loop.get()), "solstice-host"));
 
         events_cb = std::make_unique<std::function<void(ctx_t::pointer)>>([this](ctx_t::pointer ctx) {
           switch (pa_context_get_state(ctx)) {
@@ -424,9 +424,9 @@ namespace platf {
        * @return Host and virtual sink names when the backend can report them.
        */
       std::optional<sink_t> sink_info() override {
-        constexpr auto stereo = "sink-sunshine-stereo";
-        constexpr auto surround51 = "sink-sunshine-surround51";
-        constexpr auto surround71 = "sink-sunshine-surround71";
+        constexpr auto stereo = "sink-solstice-host-stereo";
+        constexpr auto surround51 = "sink-solstice-host-surround51";
+        constexpr auto surround71 = "sink-solstice-host-surround71";
 
         auto alarm = safe::make_alarm<int>();
 

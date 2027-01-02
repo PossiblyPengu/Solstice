@@ -28,7 +28,10 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins \
-            libsdl2-dev libssl-dev libx11-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libsdl2-dev libsdl2-ttf-dev libavcodec-dev libavutil-dev libswscale-dev libopus-dev \
+            libplacebo-dev libvulkan-dev libegl1-mesa-dev libgles2-mesa-dev libegl-dev libgles-dev \
+            libva-dev libvdpau-dev \
+            libssl-dev libx11-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
             libegl1 libgl1 libopengl0 xvfb
 
@@ -80,6 +83,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Download Moonlight Windows dependencies
+        shell: powershell
+        working-directory: native/engine-src/moonlight
+        run: ./setup-deps.ps1
+
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
@@ -113,198 +121,9 @@ jobs:
             if (Test-Path $log) { Get-Content $log | Write-Host }
           }
 
-  # Moonlight is built from Solstice's own source tree in native/engine-src
-  # with Moonlight's Linux toolchain and packaged as the client AppImage.
-  moonlight-linux:
-    runs-on: ubuntu-22.04
-    env:
-      CI_VERSION: 6.2.0
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Moonlight build dependencies
-        run: |
-          wget -qO - https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo apt-key add -
-          sudo wget -qO /etc/apt/sources.list.d/lunarg-vulkan-1.4.313-jammy.list https://packages.lunarg.com/vulkan/1.4.313/lunarg-vulkan-1.4.313-jammy.list
-          sudo apt update
-          sudo apt install -y qt6-base-dev qt6-declarative-dev libqt6svg6-dev qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-layouts \
-            qml6-module-qtqml-workerscript qml6-module-qtquick-window qml6-module-qtquick python3-pip nasm libgbm-dev libdrm-dev libfreetype-dev libasound2-dev \
-            libdbus-1-dev libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libglu1-mesa-dev libibus-1.0-dev libpulse-dev libudev-dev libx11-dev libxcursor-dev \
-            libxext-dev libxi-dev libxinerama-dev libxkbcommon-dev libxrandr-dev libxss-dev libxt-dev libxv-dev libxxf86vm-dev libxcb-dri3-dev libx11-xcb-dev \
-            libxfixes-dev libxtst-dev wayland-protocols libopus-dev libvdpau-dev libgl-dev libpipewire-0.3-dev liburing-dev libexpat1-dev vulkan-sdk cmake
-          sudo pip3 install meson
-          mkdir -p dep_root/{bin,include,lib}
-          echo "DEP_ROOT=$PWD/dep_root" >> "${GITHUB_ENV}"
-          echo "$PWD/dep_root/bin" >> "${GITHUB_PATH}"
-
-      - name: Checkout SDL3
-        uses: actions/checkout@v5
-        with:
-          repository: libsdl-org/SDL
-          ref: release-3.4.18
-          path: engine-deps/SDL
-
-      - name: Build SDL3
-        working-directory: engine-deps/SDL
-        run: |
-          cmake -DSDL_KMSDRM=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_INSTALL_DOCS=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON -S . -B build
-          cmake --build build -j
-          sudo cmake --install build
-
-      - name: Checkout sdl2-compat
-        uses: actions/checkout@v5
-        with:
-          repository: libsdl-org/sdl2-compat
-          ref: release-2.32.74
-          path: engine-deps/sdl2-compat
-
-      - name: Build sdl2-compat
-        working-directory: engine-deps/sdl2-compat
-        run: |
-          cmake -DSDL2COMPAT_TESTS=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON -S . -B build
-          cmake --build build -j
-          sudo cmake --install build
-
-      - name: Checkout SDL_ttf
-        uses: actions/checkout@v5
-        with:
-          repository: libsdl-org/SDL_ttf
-          ref: a883e490e30fb44a5336ea3dcb990c6982c5216f
-          path: engine-deps/SDL_ttf
-          submodules: recursive
-
-      - name: Build SDL_ttf
-        working-directory: engine-deps/SDL_ttf
-        run: |
-          ./autogen.sh
-          ./configure
-          make -j$(nproc)
-          sudo make install
-
-      - name: Checkout libva
-        uses: actions/checkout@v5
-        with:
-          repository: intel/libva
-          ref: 2.24.1
-          path: engine-deps/libva
-
-      - name: Build libva
-        working-directory: engine-deps/libva
-        run: |
-          ./autogen.sh
-          ./configure --enable-x11=yes --enable-glx=no --enable-drm=no --enable-wayland=no
-          make -j$(nproc)
-          sudo make install
-
-      - name: Checkout libplacebo
-        uses: actions/checkout@v5
-        with:
-          repository: haasn/libplacebo
-          ref: 92b5ac6db79f4d680eb656692f7bf51e9606f42a
-          path: engine-deps/libplacebo
-          submodules: recursive
-
-      - name: Build libplacebo
-        working-directory: engine-deps/libplacebo
-        run: |
-          git apply ../../native/engine-src/moonlight/app/deploy/linux/appimage/*.patch
-          meson setup build -Dvulkan=enabled -Dopengl=disabled -Ddemos=false
-          ninja -C build
-          sudo ninja install -C build
-
-      - name: Build dav1d
-        working-directory: engine-deps
-        env:
-          DAV1D_VER: 1.5.4
-        run: |
-          git clone --branch $DAV1D_VER --depth 1 https://code.videolan.org/videolan/dav1d.git
-          pushd dav1d
-          meson setup build -Ddefault_library=static -Dbuildtype=release -Denable_tools=false -Denable_tests=false
-          ninja -C build
-          sudo ninja install -C build
-          popd
-
-      - name: Checkout FFmpeg
-        uses: actions/checkout@v5
-        with:
-          repository: FFmpeg/FFmpeg
-          ref: n9.0.2
-          path: engine-deps/FFmpeg
-
-      - name: Build FFmpeg
-        working-directory: engine-deps/FFmpeg
-        run: |
-          ./configure --enable-pic --enable-lto --disable-static --enable-shared --disable-all --disable-autodetect \
-            --enable-avcodec --enable-avformat --enable-swscale \
-            --enable-decoder=h264 --enable-decoder=hevc --enable-decoder=av1 \
-            --enable-vaapi --enable-hwaccel=h264_vaapi --enable-hwaccel=hevc_vaapi --enable-hwaccel=av1_vaapi \
-            --enable-vdpau --enable-hwaccel=h264_vdpau --enable-hwaccel=hevc_vdpau --enable-hwaccel=av1_vdpau \
-            --enable-libdrm --enable-vulkan --enable-hwaccel=h264_vulkan --enable-hwaccel=hevc_vulkan --enable-hwaccel=av1_vulkan \
-            --enable-libdav1d --enable-decoder=libdav1d
-          make -j$(nproc)
-          sudo make install
-
-      - name: Install linuxdeploy
-        working-directory: dep_root/bin
-        run: |
-          wget https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-          wget https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
-          chmod +x linuxdeploy*.AppImage
-
-      - name: Build Moonlight from source
-        working-directory: native/engine-src/moonlight
-        run: |
-          sudo ldconfig
-          scripts/build-appimage.sh
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: moonlight-linux
-          path: native/engine-src/moonlight/build/installer-release/Moonlight-*.AppImage
-          if-no-files-found: error
-
-  # The Windows client carries its own Moonlight build and the host carries
-  # Sunshine, both compiled from their source in native/engine-src.
-  moonlight-windows:
-    runs-on: windows-2025
-    env:
-      CI_VERSION: 6.2.0
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Download Moonlight Windows dependencies
-        shell: powershell
-        working-directory: native/engine-src/moonlight
-        run: ./setup-deps.ps1
-
-      - name: Install Qt for Moonlight
-        id: qt_moonlight
-        uses: jurplel/install-qt-action@v4
-        with:
-          cache: true
-          set-env: false
-          add-tools-to-path: false
-          tools: tools_qtcreator_gui
-          version: '6.12.0'
-          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@073e34d7c2ab4ae6961ed7cca690b3abd5ba5a7e'
-
-      - name: Build Moonlight for Windows from source
-        shell: cmd
-        working-directory: native/engine-src/moonlight
-        run: |
-          set "PATH=%QT_PATH%;%PATH%"
-          scripts\build-arch.bat Release x64
-        env:
-          QT_PATH: ${{ steps.qt_moonlight.outputs.qt-root-dir }}\bin
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: moonlight-windows
-          path: native/engine-src/moonlight/build/deploy-x64-release/*
-          if-no-files-found: error
-
   # Sunshine is the Windows host engine; build it from Solstice's own source
   # tree with MSYS2 UCRT64, matching Sunshine's Windows release toolchain.
+  # Solstice links it into its own host engine executable (solstice-host.exe).
   sunshine-windows:
     runs-on: windows-2022
     steps:
@@ -365,6 +184,7 @@ jobs:
           export PATH="$PATH:$NODEJS_PATH"
           cmake -B build -G Ninja -S . \
             -DCMAKE_BUILD_TYPE=Release \
+            -DSOLSTICE_HOST=ON \
             -DBUILD_TESTS=OFF \
             -DBUILD_DOCS=OFF \
             -DBUILD_WERROR=OFF \
@@ -384,7 +204,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: sunshine-windows
-          path: native/engine-src/sunshine/build/cpack_artifacts/Sunshine.zip
+          path: native/engine-src/sunshine/build/cpack_artifacts/Solstice Host.zip
           if-no-files-found: error
 
   # Sunshine for Linux is built from Solstice's own source tree so changes to
@@ -430,6 +250,7 @@ jobs:
         run: |
           cmake -B build -G Ninja -S . \
             -DCMAKE_BUILD_TYPE=Release \
+            -DSOLSTICE_HOST=ON \
             -DCMAKE_INSTALL_PREFIX=/usr \
             -DBUILD_TESTS=OFF \
             -DBUILD_DOCS=OFF \
@@ -451,7 +272,6 @@ jobs:
           cmake --build build
 
   linux:
-    needs: moonlight-linux
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -462,25 +282,14 @@ jobs:
         with:
           node-version: 22
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: moonlight-linux
-          path: native/bin
-
-      - name: Stage the Moonlight built from source
-        run: |
-          set -euo pipefail
-          built="$(find native/bin -maxdepth 1 -name 'Moonlight-*.AppImage' -print -quit)"
-          test -n "$built"
-          mv "$built" native/bin/moonlight
-          chmod +x native/bin/moonlight
-          printf '%s\n' 'v6.2.0' > native/bin/version.txt
-
       - name: Install Qt build dependencies
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy cmake ninja-build qt6-base-dev qt6-base-dev-tools qt6-qpa-plugins \
-            libsdl2-dev libssl-dev libx11-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libsdl2-dev libsdl2-ttf-dev libavcodec-dev libavutil-dev libswscale-dev libopus-dev \
+            libplacebo-dev libvulkan-dev libegl1-mesa-dev libgles2-mesa-dev libegl-dev libgles-dev \
+            libva-dev libvdpau-dev \
+            libssl-dev libx11-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
             libegl1 libgl1 libopengl0 xvfb
 
@@ -505,12 +314,11 @@ jobs:
           set -euo pipefail
           APPDIR="$GITHUB_WORKSPACE/native/AppDir"
           rm -rf "$APPDIR"
-          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/solstice" \
+          mkdir -p "$APPDIR/usr/bin" \
             "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/512x512/apps"
           cp native/build/solstice "$APPDIR/usr/bin/solstice"
-          cp native/bin/moonlight "$APPDIR/usr/share/solstice/moonlight"
           cp native/resources/solstice.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/solstice.png"
-          chmod +x "$APPDIR/usr/bin/solstice" "$APPDIR/usr/share/solstice/moonlight"
+          chmod +x "$APPDIR/usr/bin/solstice"
           cat > "$APPDIR/usr/share/applications/solstice.desktop" <<'EOF'
           [Desktop Entry]
           Type=Application
@@ -531,7 +339,9 @@ jobs:
           cd "$TOOLS"
           APPIMAGE_EXTRACT_AND_RUN=1 linuxdeploy --appdir "$APPDIR" --plugin qt \
             --desktop-file "$APPDIR/usr/share/applications/solstice.desktop" \
-            --icon-file "$APPDIR/usr/share/icons/hicolor/512x512/apps/solstice.png" --output appimage
+            --icon-file "$APPDIR/usr/share/icons/hicolor/512x512/apps/solstice.png" \
+            --exclude-library='libva.so*' --exclude-library='libva-x11.so*' \
+            --exclude-library='libva-drm.so*' --exclude-library='libva-wayland.so*' --output appimage
           built="$(find "$TOOLS" -maxdepth 1 -type f -name '*.AppImage' ! -name 'linuxdeploy*' | head -n 1)"
           if [ -z "$built" ]; then
             echo "linuxdeploy did not produce an AppImage."
@@ -543,11 +353,10 @@ jobs:
           node "$GITHUB_WORKSPACE/native/scripts/make-update-yml.cjs" "$VERSION" \
             "$GITHUB_WORKSPACE/native/dist/release/Solstice-$VERSION.AppImage" "$GITHUB_WORKSPACE/native/dist/release/latest-linux.yml"
 
-      - name: Check the bundled Moonlight engine
+      - name: Check the folder layout
         run: |
-          engine="$GITHUB_WORKSPACE/native/AppDir/usr/share/solstice/moonlight"
-          test -x "$engine"
-          xvfb-run -a -s '-screen 0 1280x800x24' env APPIMAGE_EXTRACT_AND_RUN=1 "$engine" --version
+          test -x "$GITHUB_WORKSPACE/native/build/solstice"
+          test -d "$GITHUB_WORKSPACE/native/AppDir/usr/bin"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -558,7 +367,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: [moonlight-windows, sunshine-windows]
+    needs: [sunshine-windows]
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -569,35 +378,34 @@ jobs:
         with:
           node-version: 22
 
-      - uses: actions/download-artifact@v4
-        with:
-          name: moonlight-windows
-          path: native/bin
+      - name: Download Moonlight Windows dependencies
+        shell: powershell
+        working-directory: native/engine-src/moonlight
+        run: ./setup-deps.ps1
 
       - uses: actions/download-artifact@v4
         with:
           name: sunshine-windows
           path: engine-package
 
-      - name: Stage the engines built from source
+      - name: Stage the host engine built from source
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not (Test-Path native\bin\Moonlight.exe)) { throw 'The Moonlight build is missing Moonlight.exe.' }
-          # The build is portable like the official portable ZIP: keep Moonlight's
-          # paired PCs and settings beside its executable inside Solstice.
-          New-Item -ItemType File -Force native\bin\portable.dat | Out-Null
-          Set-Content native\bin\version.txt 'v6.2.0'
           New-Item -ItemType Directory -Force engine-package\unpacked | Out-Null
-          Expand-Archive -Path engine-package\Sunshine.zip -DestinationPath engine-package\unpacked -Force
-          $sunshine = Get-ChildItem engine-package\unpacked -Recurse -Filter sunshine.exe | Select-Object -First 1
-          if (-not $sunshine) { throw 'The Sunshine build is missing sunshine.exe.' }
+          Expand-Archive -Path 'engine-package\Solstice Host.zip' -DestinationPath engine-package\unpacked -Force
+          Copy-Item 'engine-package\unpacked\Solstice Host\*' engine-package\unpacked -Recurse -Force
+          $hostExe = Get-ChildItem engine-package\unpacked -Recurse -Filter solstice-host.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'The host engine build is missing solstice-host.exe.' }
+          $built = $hostExe.Directory.FullName
           Remove-Item -Recurse -Force native\host-engine -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force native\host-engine | Out-Null
-          Copy-Item (Join-Path $sunshine.Directory.FullName '*') native\host-engine -Recurse -Force
+          Copy-Item $hostExe.FullName native\host-engine -Force
+          Copy-Item (Join-Path $built 'assets') native\host-engine\assets -Recurse -Force
+          $zlib = Get-ChildItem $built -Filter 'zlib*.dll' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($zlib) { Copy-Item $zlib.FullName native\host-engine -Force }
           Set-Content native\host-engine\version.txt 'v2026.914.233613'
-          if (-not (Test-Path native\host-engine\tools\sunshinesvc.exe)) { throw 'The Sunshine build is missing tools\sunshinesvc.exe.' }
-          if (-not (Test-Path native\host-engine\assets)) { throw 'The Sunshine build is missing its assets.' }
+          if (-not (Test-Path native\host-engine\assets)) { throw 'The host engine is missing its assets.' }
 
       - name: Set release version
         id: version
@@ -621,14 +429,14 @@ jobs:
         shell: pwsh
         run: |
           cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw 'cmake configure failed.' }
           cmake --build native/build
+          if ($LASTEXITCODE -ne 0) { throw 'build failed.' }
           $dist = 'native\dist\windows'
           Remove-Item -Recurse -Force $dist -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $dist | Out-Null
           Copy-Item native\build\solstice.exe $dist
-          # Moonlight's build carries its own Qt DLLs; keep them in a folder of
-          # their own so they cannot be picked up instead of Solstice's.
-          Copy-Item native\bin $dist\moonlight -Recurse -Force
+          Copy-Item native\engine-src\moonlight\libs\windows\lib\x64\*.dll $dist -Force
           Copy-Item native\host-engine $dist\host-engine -Recurse -Force
           $windeployqt = Join-Path $env:QT_ROOT_DIR 'bin\windeployqt.exe'
           if (-not (Test-Path $windeployqt)) { $windeployqt = (Get-Command windeployqt).Source }
@@ -641,12 +449,12 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $dist = 'native\dist\windows'
-          foreach ($name in @('solstice.exe', 'moonlight\Moonlight.exe', 'host-engine\sunshine.exe')) {
+          foreach ($name in @('solstice.exe', 'host-engine\solstice-host.exe')) {
             $file = Join-Path $dist $name
             if (-not (Test-Path $file)) { throw "The installer is missing $name" }
             if ((Get-Item $file).Length -lt 100KB) { throw "The bundled file is empty: $name" }
           }
-          if (-not (Test-Path (Join-Path $dist 'host-engine\version.txt'))) { throw 'Sunshine has no bundled version marker.' }
+          if (-not (Test-Path (Join-Path $dist 'host-engine\version.txt'))) { throw 'The host engine has no bundled version marker.' }
           $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
           if (-not $makensis) {
             choco install nsis -y --no-progress
@@ -665,7 +473,7 @@ jobs:
           $setup = (Get-ChildItem native\dist\release\Solstice-Setup-*.exe | Select-Object -First 1).FullName
           $engine = Join-Path $env:ProgramFiles 'Solstice Host'
           Copy-Item native\host-engine $engine -Recurse
-          New-Service -Name SolsticeHost -StartupType Manual -BinaryPathName "`"$engine\tools\sunshinesvc.exe`"" | Out-Null
+          New-Service -Name SolsticeHost -StartupType Manual -BinaryPathName "`"$engine\solstice-host.exe`"" | Out-Null
           Start-Service SolsticeHost
           foreach ($run in 'install', 'update') {
             Start-Process $setup -ArgumentList '/S' -Wait
@@ -679,7 +487,7 @@ jobs:
             if ($sun.R -lt 220 -or $sun.B -gt 110 -or $moon.B -lt 220 -or $moon.R -gt 225) { throw "$what doesn't have Solstice's icon." }
           }
           $folder = Join-Path $env:LOCALAPPDATA 'Programs\solstice'
-          if (-not (Test-Path (Join-Path $folder 'moonlight\Moonlight.exe'))) { throw 'The installer is missing its Moonlight folder.' }
+          if (-not (Test-Path (Join-Path $folder 'host-engine\solstice-host.exe'))) { throw 'The installer is missing its host engine.' }
           $app = Start-Process -FilePath (Join-Path $folder 'solstice.exe') -ArgumentList '--version' -PassThru -Wait
           Write-Host "Solstice started and exited with $($app.ExitCode)"
           if ($app.ExitCode -ne 0) { throw "Solstice did not start after installing (exit code $($app.ExitCode))." }

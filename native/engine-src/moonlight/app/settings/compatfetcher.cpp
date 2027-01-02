@@ -1,5 +1,6 @@
 #include "compatfetcher.h"
 #include "path.h"
+#include "../moonlightsettings.h"
 
 #include <QNetworkReply>
 #include <QSettings>
@@ -52,7 +53,7 @@ void CompatFetcher::start()
 
 bool CompatFetcher::isGfeVersionSupported(QString gfeVersion)
 {
-    QSettings settings;
+    MoonlightSettings settings;
 
     if (gfeVersion.trimmed().isEmpty()) {
         // If we don't have a GFE version, just allow it
@@ -136,7 +137,7 @@ void CompatFetcher::handleCompatInfoFetched(QNetworkReply* reply)
 
         QString version = QString(reply->readAll()).trimmed();
 
-        QSettings settings;
+        MoonlightSettings settings;
         settings.setValue(COMPAT_KEY COMPAT_VERSION, version);
 
         qInfo() << "Latest supported GFE server:" << version;

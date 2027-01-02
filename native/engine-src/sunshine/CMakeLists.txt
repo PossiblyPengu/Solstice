@@ -24,6 +24,16 @@ set(PROJECT_LICENSE "GPL-3.0-only")
 
 set(PROJECT_FQDN "dev.lizardbyte.app.Sunshine")
 
+# Solstice's host engine runs under Solstice's own application names so a
+# normal Sunshine install on the same machine is left untouched.
+option(SOLSTICE_HOST "Build Solstice's host engine executable with the Sunshine core" OFF)
+if(SOLSTICE_HOST)
+    set(PROJECT_FQDN "app.solstice.host")
+    set(PROJECT_NAME "Solstice Host")
+    set(CMAKE_PROJECT_NAME "Solstice Host")
+    set(PROJECT_BRIEF_DESCRIPTION "Solstice game streaming host")
+endif()
+
 set(PROJECT_BRIEF_DESCRIPTION "GameStream host for Moonlight")  # must be <= 35 characters
 
 set(PROJECT_LONG_DESCRIPTION "Offering low latency, cloud gaming server capabilities with support for AMD, Intel, \
@@ -87,6 +97,21 @@ include(${CMAKE_MODULE_PATH}/compile_definitions/common.cmake)
 
 # target definitions
 include(${CMAKE_MODULE_PATH}/targets/common.cmake)
+
+# Solstice's host engine: the same Sunshine code linked into an executable whose
+# entry point lives in Solstice's own source tree.
+if(SOLSTICE_HOST)
+    target_sources(sunshine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../host/hostmain.cpp")
+    target_compile_definitions(sunshine PRIVATE SOLSTICE_EMBEDDED=1)
+    set_target_properties(sunshine PROPERTIES OUTPUT_NAME "solstice-host")
+    if(UNIX AND NOT APPLE)
+        set(SUNSHINE_EXECUTABLE_PATH "/usr/bin/solstice-host")
+    endif()
+
+    if(WIN32)
+        target_link_libraries(sunshine PRIVATE advapi32 wtsapi32)
+    endif()
+endif()
 
 # packaging
 include(${CMAKE_MODULE_PATH}/packaging/common.cmake)

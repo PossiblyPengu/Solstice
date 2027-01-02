@@ -2,6 +2,7 @@
 #include "boxartmanager.h"
 #include "nvhttp.h"
 #include "nvpairingmanager.h"
+#include "../moonlightsettings.h"
 
 #include <Limelight.h>
 #include <QtEndian>
@@ -165,7 +166,7 @@ ComputerManager::ComputerManager(StreamingPreferences* prefs)
       m_CompatFetcher(nullptr),
       m_NeedsDelayedFlush(false)
 {
-    QSettings settings;
+    MoonlightSettings settings;
 
     // If there's a hosts backup copy, we must have failed to commit
     // a previous update before exiting. Restore the backup now.
@@ -278,7 +279,7 @@ void DelayedFlushThread::run() {
 
         // Perform the flush
         {
-            QSettings settings;
+            MoonlightSettings settings;
 
             // First, write to the backup location
             settings.beginWriteArray(SER_HOSTS_BACKUP);

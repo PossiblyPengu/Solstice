@@ -10,8 +10,7 @@
 
 namespace {
 
-const char *kFlatpakId = "com.moonlight_stream.Moonlight";
-const char *kPlace = "Moonlight Game Streaming Project/Moonlight.conf";
+const char *kPlace = "PossiblyPengu/Solstice.conf";
 const char *kAddressKeys[] = {"manualaddress", "localaddress", "remoteaddress", "ipv6address"};
 
 QList<QByteArray> readLines(const QString &where) {
@@ -124,10 +123,9 @@ QString file(bool flatpak) {
   Q_UNUSED(flatpak);
   return QString();
 #else
-  if (flatpak) {
-    return QDir::home().filePath(QStringLiteral(".var/app/") + QString::fromLatin1(kFlatpakId)
-                                 + QStringLiteral("/config/") + QString::fromLatin1(kPlace));
-  }
+  // Solstice's embedded Moonlight keeps its own settings store, so a normal
+  // Moonlight installation is never read or changed by Solstice.
+  Q_UNUSED(flatpak);
   QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
   if (base.isEmpty()) base = QDir::home().filePath(QStringLiteral(".config"));
   return QDir(base).filePath(QString::fromLatin1(kPlace));

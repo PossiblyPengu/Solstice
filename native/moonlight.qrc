@@ -1,0 +1,20 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+  <qresource prefix="/res">
+    <file alias="no_app_image.png">engine-src/moonlight/app/res/no_app_image.png</file>
+  </qresource>
+  <qresource prefix="/data">
+    <file alias="gamecontrollerdb.txt">engine-src/moonlight/app/SDL_GameControllerDB/gamecontrollerdb.txt</file>
+    <file alias="ModeSeven.ttf">engine-src/moonlight/app/ModeSeven.ttf</file>
+    <file alias="egl_nv12.frag">engine-src/moonlight/app/shaders/egl_nv12.frag</file>
+    <file alias="egl_opaque.frag">engine-src/moonlight/app/shaders/egl_opaque.frag</file>
+    <file alias="egl_overlay.frag">engine-src/moonlight/app/shaders/egl_overlay.frag</file>
+    <file alias="egl.vert">engine-src/moonlight/app/shaders/egl.vert</file>
+    <file alias="d3d11_vertex.fxc">engine-src/moonlight/app/shaders/d3d11_vertex.fxc</file>
+    <file alias="d3d11_overlay_pixel.fxc">engine-src/moonlight/app/shaders/d3d11_overlay_pixel.fxc</file>
+    <file alias="d3d11_yuv420_pixel.fxc">engine-src/moonlight/app/shaders/d3d11_yuv420_pixel.fxc</file>
+    <file alias="d3d11_ayuv_pixel.fxc">engine-src/moonlight/app/shaders/d3d11_ayuv_pixel.fxc</file>
+    <file alias="d3d11_y410_pixel.fxc">engine-src/moonlight/app/shaders/d3d11_y410_pixel.fxc</file>
+    <file alias="vt_renderer.metal">engine-src/moonlight/app/shaders/vt_renderer.metal</file>
+  </qresource>
+</RCC>

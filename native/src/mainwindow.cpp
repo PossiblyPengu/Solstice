@@ -551,7 +551,8 @@ MainWindow::MainWindow(Config *config, Engine *engine, HostManager *host, Global
   connect(engine_, &Engine::statsChanged, this, [this](const StatsInfo &stats) {
     statsCard_->setStats(stats);
     if (!engine_->streaming() || reconnectAttempt_ > 0) return;
-    if (streamWatch_.feed(QDateTime::currentMSecsSinceEpoch(), stats.hasLoss, stats.loss, stats.hasMs, stats.ms)) {
+    static const auto clock = [] { QElapsedTimer timer; timer.start(); return timer; }();
+    if (streamWatch_.feed(clock.elapsed(), stats.hasLoss, stats.loss, stats.hasRtt, stats.ms)) {
       showStreamNotice(QStringLiteral("The connection is struggling. Use a wired or 5 GHz connection, or switch to the Handheld preset."));
     }
   });
@@ -1722,6 +1723,11 @@ void MainWindow::rebuildDetail() {
       column->addWidget(Theme::label(QStringLiteral("%1: %2").arg(presetLabel(mode), qualityText(mode)),
                                      QStringLiteral("muted"), body));
     }
+  } else if (failedHere && reconnectAttempt_ == 0) {
+    auto *reason = Theme::label(failedReason_, QStringLiteral("hintBanner"), body);
+    reason->setTextFormat(Qt::PlainText);
+    reason->setWordWrap(true);
+    column->addWidget(reason);
   } else if (!failedHere && reconnectAttempt_ == 0) {
     const int answer = answers_.value(host->id, 0);
     column->addWidget(Theme::label(streamingOther
@@ -3024,7 +3030,7 @@ void MainWindow::rebuildSettingsPane() {
     QVBoxLayout *engineRows = nullptr;
     QFrame *engineCard = makeCard(body, &engineRows, 20, 8, 0);
     if (engine_->available()) {
-      engineRows->addWidget(Theme::row(engine_->label(), QStringLiteral("Solstice runs it for you."), nullptr, engineCard));
+      engineRows->addWidget(Theme::row(engine_->label(), QStringLiteral("Compiled into Solstice; there is nothing else to install."), nullptr, engineCard));
     } else {
       engineDownload_ = Theme::button(QStringLiteral("Download"), QStringLiteral("primary"), engineCard);
       connect(engineDownload_, &QPushButton::clicked, this, [this]() {
@@ -3135,13 +3141,15 @@ void MainWindow::rebuildSettingsPane() {
     engineInfo_->setWordWrap(true);
     engineText->addWidget(engineInfo_);
     engineLayout->addLayout(engineText, 1);
-    engineDownload_ = Theme::button(QStringLiteral("Download engine"), QStringLiteral("small"), engineRow);
-    connect(engineDownload_, &QPushButton::clicked, this, [this]() {
-      notify(QStringLiteral("Downloading the streaming engine…"));
-      if (engineDownload_) engineDownload_->setEnabled(false);
-      engine_->downloadEngine();
-    });
-    engineLayout->addWidget(engineDownload_, 0, Qt::AlignTop);
+    if (!engine_->available()) {
+      engineDownload_ = Theme::button(QStringLiteral("Download engine"), QStringLiteral("small"), engineRow);
+      connect(engineDownload_, &QPushButton::clicked, this, [this]() {
+        notify(QStringLiteral("Downloading the streaming engine…"));
+        if (engineDownload_) engineDownload_->setEnabled(false);
+        engine_->downloadEngine();
+      });
+      engineLayout->addWidget(engineDownload_, 0, Qt::AlignTop);
+    }
     rows->addWidget(engineRow);
     rows->addWidget(Theme::divider(card));
     if (const Host *host = config_->selectedHost()) {
@@ -4031,8 +4039,8 @@ void MainWindow::rebuildHostSettings() {
   reinstall->setEnabled(!busy);
   connect(reinstall, &QPushButton::clicked, this, [this]() { host_->install(); });
   const QString installedVersion = host_->installedVersion();
-  engineLayout->addWidget(Theme::row(QStringLiteral("Sunshine %1").arg(installedVersion).trimmed(),
-    QStringLiteral("Runs as administrator. Games start without those rights. If something is wrong with it, setting it up again keeps your games and paired Decks."),
+  engineLayout->addWidget(Theme::row(QStringLiteral("Host engine %1").arg(installedVersion).trimmed(),
+    QStringLiteral("Comes with Solstice and runs as administrator. Games start without those rights. If something is wrong with it, setting it up again keeps your games and paired Decks."),
     reinstall, engineCard));
   const bool hasAccount = !host_->webUiUser().isEmpty();
   auto *webPage = Theme::button(hasAccount ? QStringLiteral("Open") : QStringLiteral("Create account"),
@@ -4551,6 +4559,7 @@ void MainWindow::startStreamNow(const QString &hostId, const QString &name) {
     openHostId_.clear();
   }
   engine_->startStream(options);
+  if (!engine_->streaming()) return;
   overlay_->setElapsed(0);
   if (engine_->streaming()) sessionTimer_->start();
   refreshOverlaySession();

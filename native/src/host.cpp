@@ -485,7 +485,7 @@ QString HostManager::bundledRoot() const {
     QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../Resources/host-engine")),
   };
   for (const QString &candidate : candidates) {
-    if (QFileInfo::exists(QDir(candidate).filePath(QStringLiteral("sunshine.exe")))) return QFileInfo(candidate).absoluteFilePath();
+    if (QFileInfo::exists(QDir(candidate).filePath(QStringLiteral("solstice-host.exe")))) return QFileInfo(candidate).absoluteFilePath();
   }
   return QString();
 }
@@ -545,7 +545,7 @@ void HostManager::stopStrayEngines(std::function<void()> done) {
   const QString script = QStringLiteral(
     "$ErrorActionPreference = 'SilentlyContinue'\n"
     "$folders = @(%1)\n"
-    "function Get-Ours { @(Get-Process sunshine -ErrorAction SilentlyContinue | Where-Object { $p = $_.Path; $p -and ($folders | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) }) }\n"
+    "function Get-Ours { @(Get-Process sunshine, solstice-host -ErrorAction SilentlyContinue | Where-Object { $p = $_.Path; $p -and ($folders | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) }) }\n"
     "$ours = @(Get-Ours)\n"
     "if ($ours) { $ours | Stop-Process -Force -ErrorAction SilentlyContinue }\n"
     "for ($i = 0; $i -lt 20 -and (Get-Ours); $i++) { Start-Sleep -Milliseconds 150 }\n"
@@ -630,7 +630,7 @@ QString HostManager::serviceState() const {
 }
 
 bool HostManager::installed() const {
-  return !installedVersion().isEmpty() && QFileInfo::exists(QDir(engineDir()).filePath(QStringLiteral("sunshine.exe")))
+  return !installedVersion().isEmpty() && QFileInfo::exists(QDir(engineDir()).filePath(QStringLiteral("solstice-host.exe")))
     && serviceState() != QLatin1String("missing");
 }
 
@@ -641,7 +641,8 @@ bool HostManager::updateAvailable() const {
 
 bool HostManager::upgradeAvailable() const {
   return supported() && installedVersion().isEmpty()
-    && QFileInfo::exists(QDir(baseDir()).filePath(QStringLiteral("engine/sunshine.exe")));
+    && (QFileInfo::exists(QDir(baseDir()).filePath(QStringLiteral("engine/solstice-host.exe")))
+        || QFileInfo::exists(QDir(baseDir()).filePath(QStringLiteral("engine/sunshine.exe"))));
 }
 
 bool HostManager::running() {
@@ -1006,6 +1007,10 @@ try {
   $step = 2
   New-Item -ItemType Directory -Force -Path $config | Out-Null
   if (Test-Path -LiteralPath $version) { Remove-Item -LiteralPath $version -Force }
+  foreach ($stale in 'sunshine.exe', 'tools') {
+    $oldPath = Join-Path $target $stale
+    if (Test-Path -LiteralPath $oldPath) { Remove-Item -LiteralPath $oldPath -Recurse -Force -ErrorAction SilentlyContinue }
+  }
   Get-ChildItem -LiteralPath $source | Where-Object { 'config', 'version.txt' -notcontains $_.Name } |
     ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force }
 
@@ -1032,12 +1037,18 @@ try {
   [IO.File]::WriteAllLines($settings, [string[]]($lines + 'system_tray = disabled'))
 
   $step = 4
-  & (Join-Path $target 'sunshine.exe') $settings --creds @USER@ @PASS@ | Out-Null
+  & (Join-Path $target 'solstice-host.exe') $settings --creds @USER@ @PASS@ | Out-Null
   if ($LASTEXITCODE) { throw 'creds' }
 
   $step = 5
-  if (-not (Get-Service -Name '@NAME@' -ErrorAction SilentlyContinue)) {
-    New-Service -Name '@NAME@' -DisplayName 'Solstice Host' -StartupType Manual -BinaryPathName ('"' + (Join-Path $target 'tools\sunshinesvc.exe') + '"') -Description 'Streams games from this PC to a Steam Deck. Solstice starts and stops it.' | Out-Null
+  $service = Get-CimInstance Win32_Service -Filter "Name='@NAME@'" -ErrorAction SilentlyContinue
+  if ($service -and $service.PathName -notlike '*solstice-host.exe*') {
+    & sc.exe delete '@NAME@' | Out-Null
+    for ($i = 0; $i -lt 40 -and (Get-Service -Name '@NAME@' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
+    $service = $null
+  }
+  if (-not $service) {
+    New-Service -Name '@NAME@' -DisplayName 'Solstice Host' -StartupType Manual -BinaryPathName ('"' + (Join-Path $target 'solstice-host.exe') + '"') -Description 'Streams games from this PC to a Steam Deck. Solstice starts and stops it.' | Out-Null
   }
   & sc.exe sdset '@NAME@' 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)' | Out-Null
   if ($LASTEXITCODE) { throw 'sdset' }
